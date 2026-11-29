@@ -1,0 +1,447 @@
+// The table grid editor. A Markdown table is shown as a real table whose
+// cells can be typed in. Editing one cell changes only that cell's text in the
+// file; adding or removing rows and columns rewrites just that one table.
+
+import { EditorView, WidgetType } from '@codemirror/view';
+import { h, icon } from '../ui/dom';
+import { renderInline } from '../render/markdown';
+import { sanitizeHtml } from '../render/blocks';
+import { previewMode } from './context';
+
+export type Align = null | 'left' | 'center' | 'right';
+
+export interface TCell {
+  text: string;
+  from: number;
+  to: number;
+}
+
+export interface TRow {
+  cells: TCell[];
+  from: number;
+  to: number;
+}
+
+export interface TableModel {
+  rows: TRow[]; // rows[0] is the header
+  align: Align[];
+  cols: number;
+}
+
+function splitRow(text: string, base: number): TCell[] {
+  const pipes: number[] = [];
+  let inCode = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (ch === '`') inCode = !inCode;
+    else if (ch === '|' && !inCode) pipes.push(i);
+  }
+  const bounds = [-1, ...pipes, text.length];
+  const segs: { from: number; to: number }[] = [];
+  for (let i = 0; i < bounds.length - 1; i++) segs.push({ from: bounds[i] + 1, to: bounds[i + 1] });
+  if (segs.length > 1 && !text.slice(segs[0].from, segs[0].to).trim()) segs.shift();
+  if (segs.length > 1 && !text.slice(segs[segs.length - 1].from, segs[segs.length - 1].to).trim()) segs.pop();
+  return segs.map((s) => {
+    const raw = text.slice(s.from, s.to);
+    const lead = raw.length - raw.trimStart().length;
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      const at = s.from + Math.min(1, raw.length);
+      return { text: '', from: base + at, to: base + at };
+    }
+    return { text: trimmed, from: base + s.from + lead, to: base + s.from + lead + trimmed.length };
+  });
+}
+
+export function parseTable(src: string): TableModel | null {
+  const lines: { text: string; from: number }[] = [];
+  let pos = 0;
+  for (const text of src.split('\n')) {
+    lines.push({ text, from: pos });
+    pos += text.length + 1;
+  }
+  while (lines.length && !lines[lines.length - 1].text.trim()) lines.pop();
+  if (lines.length < 2) return null;
+  const delim = splitRow(lines[1].text, lines[1].from);
+  if (!delim.length || !delim.every((c) => /^:?-+:?$/.test(c.text))) return null;
+  const align: Align[] = delim.map((c) => {
+    const l = c.text.startsWith(':');
+    const r = c.text.endsWith(':');
+    return l && r ? 'center' : r ? 'right' : l ? 'left' : null;
+  });
+  const rows: TRow[] = [];
+  lines.forEach((ln, i) => {
+    if (i === 1) return;
+    rows.push({ cells: splitRow(ln.text, ln.from), from: ln.from, to: ln.from + ln.text.length });
+  });
+  return { rows, align, cols: Math.max(align.length, rows[0].cells.length) };
+}
+
+const unescapeCell = (s: string) => s.replace(/\\\|/g, '|').replace(/<br\s*\/?>/gi, '\n');
+const escapeCell = (s: string) => s.replace(/\r?\n/g, '<br>').replace(/\\?\|/g, '\\|').trim();
+
+export function serializeTable(rows: string[][], align: Align[]): string {
+  const cols = Math.max(align.length, ...rows.map((r) => r.length));
+  const widths: number[] = [];
+  for (let c = 0; c < cols; c++) widths[c] = Math.max(3, ...rows.map((r) => (r[c] ?? '').length));
+  const pad = (s: string, c: number) => {
+    const gap = widths[c] - s.length;
+    if (gap <= 0) return s;
+    if (align[c] === 'right') return ' '.repeat(gap) + s;
+    if (align[c] === 'center') return ' '.repeat(Math.floor(gap / 2)) + s + ' '.repeat(Math.ceil(gap / 2));
+    return s + ' '.repeat(gap);
+  };
+  const line = (cells: string[]) => '| ' + Array.from({ length: cols }, (_, c) => pad(cells[c] ?? '', c)).join(' | ') + ' |';
+  const delim = Array.from({ length: cols }, (_, c) => {
+    const w = widths[c];
+    const a = align[c];
+    if (a === 'center') return ':' + '-'.repeat(Math.max(1, w - 2)) + ':';
+    if (a === 'right') return '-'.repeat(Math.max(2, w - 1)) + ':';
+    if (a === 'left') return ':' + '-'.repeat(Math.max(2, w - 1));
+    return '-'.repeat(w);
+  });
+  return [line(rows[0] ?? []), '| ' + delim.join(' | ') + ' |', ...rows.slice(1).map(line)].join('\n');
+}
+
+export function tableToMatrix(model: TableModel): string[][] {
+  return model.rows.map((r) => Array.from({ length: model.cols }, (_, c) => r.cells[c]?.text ?? ''));
+}
+
+interface TableDom extends HTMLDivElement {
+  _src: string;
+  _model: TableModel;
+  _active?: { r: number; c: number };
+}
+
+let pendingFocus: { r: number; c: number } | null = null;
+
+function cellHtml(text: string): string {
+  if (!text) return '';
+  return sanitizeHtml(renderInline(unescapeCell(text).replace(/\n/g, '<br>')));
+}
+
+function isPlain(text: string): boolean {
+  return !/[*_`\[\]<>~=$\\!]/.test(text);
+}
+
+function cellEl(wrap: TableDom, r: number, c: number): HTMLElement | null {
+  return wrap.querySelector(`[data-r="${r}"][data-c="${c}"]`);
+}
+
+function focusCell(wrap: TableDom, r: number, c: number) {
+  const el = cellEl(wrap, r, c);
+  if (!el) return;
+  el.focus();
+  const sel = window.getSelection();
+  if (sel) {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+}
+
+function tableRange(view: EditorView, wrap: TableDom): { from: number; to: number } {
+  const from = view.posAtDOM(wrap);
+  return { from, to: from + wrap._src.length };
+}
+
+function replaceTable(view: EditorView, wrap: TableDom, rows: string[][], align: Align[], focus?: { r: number; c: number }) {
+  const { from, to } = tableRange(view, wrap);
+  pendingFocus = focus ?? null;
+  view.dispatch({ changes: { from, to, insert: serializeTable(rows, align) }, userEvent: 'input.table' });
+}
+
+function commitCell(view: EditorView, wrap: TableDom, r: number, c: number, value: string) {
+  const model = wrap._model;
+  const row = model.rows[r];
+  if (!row) return;
+  const next = escapeCell(value);
+  const cell = row.cells[c];
+  if (!cell) {
+    if (!next) return;
+    // The row is shorter than the header: rewrite just this row.
+    const texts = Array.from({ length: model.cols }, (_, i) => row.cells[i]?.text ?? '');
+    texts[c] = next;
+    const base = view.posAtDOM(wrap);
+    view.dispatch({ changes: { from: base + row.from, to: base + row.to, insert: '| ' + texts.join(' | ') + ' |' }, userEvent: 'input.table' });
+    return;
+  }
+  if (next === cell.text) return;
+  const base = view.posAtDOM(wrap);
+  let insert = next;
+  if (cell.from === cell.to) {
+    const src = wrap._src;
+    const before = src[cell.from - 1];
+    const after = src[cell.from];
+    insert = (before === '|' ? ' ' : '') + next + (after === '|' || after === undefined || after === '\n' ? ' ' : '');
+  }
+  view.dispatch({ changes: { from: base + cell.from, to: base + cell.to, insert }, userEvent: 'input.table' });
+}
+
+function build(wrap: TableDom, view: EditorView) {
+  const model = wrap._model;
+  const readOnly = view.state.facet(previewMode) === 'read' || view.state.readOnly;
+  wrap.textContent = '';
+  const table = h('table', { class: 'cm-table' });
+  const makeRow = (r: number) => {
+    const tr = h('tr');
+    for (let c = 0; c < model.cols; c++) {
+      const text = model.rows[r].cells[c]?.text ?? '';
+      const cell = h(r === 0 ? 'th' : 'td', { style: model.align[c] ? { textAlign: model.align[c] } : null });
+      const inner = h('div', {
+        class: 'cm-cell',
+        dataset: { r: String(r), c: String(c) },
+        contentEditable: readOnly ? 'false' : 'plaintext-only',
+        spellcheck: false,
+        html: cellHtml(text),
+      });
+      cell.appendChild(inner);
+      tr.appendChild(cell);
+    }
+    return tr;
+  };
+  const thead = h('thead', null, makeRow(0));
+  const tbody = h('tbody');
+  for (let r = 1; r < model.rows.length; r++) tbody.appendChild(makeRow(r));
+  table.append(thead, tbody);
+  wrap.appendChild(h('div', { class: 'cm-table-scroll' }, table));
+
+  if (!readOnly) {
+    const act = (title: string, name: string, fn: (m: string[][], a: Align[], r: number, c: number) => { r: number; c: number } | void) =>
+      h(
+        'button',
+        {
+          class: 'cm-table-btn',
+          title,
+          'aria-label': title,
+          onmousedown: (e: MouseEvent) => e.preventDefault(),
+          onclick: () => {
+            const m = tableToMatrix(wrap._model);
+            const a = [...wrap._model.align];
+            while (a.length < wrap._model.cols) a.push(null);
+            const at = wrap._active ?? { r: m.length - 1, c: wrap._model.cols - 1 };
+            const focus = fn(m, a, at.r, at.c) ?? at;
+            replaceTable(view, wrap, m, a, focus);
+          },
+        },
+        icon(name, 14),
+      );
+    const tools = h(
+      'div',
+      { class: 'cm-table-tools' },
+      act('Add row below', 'rows', (m, _a, r) => {
+        m.splice(r + 1, 0, []);
+        return { r: r + 1, c: 0 };
+      }),
+      act('Add column to the right', 'columns', (m, a, r, c) => {
+        m.forEach((row) => row.splice(c + 1, 0, ''));
+        a.splice(c + 1, 0, null);
+        return { r, c: c + 1 };
+      }),
+      act('Delete row', 'minus', (m, _a, r, c) => {
+        if (r > 0 && m.length > 2) m.splice(r, 1);
+        return { r: Math.min(r, m.length - 1), c };
+      }),
+      act('Delete column', 'x', (m, a, r, c) => {
+        if (a.length > 1) {
+          m.forEach((row) => row.splice(c, 1));
+          a.splice(c, 1);
+        }
+        return { r, c: Math.max(0, c - 1) };
+      }),
+      act('Align left', 'alignLeft', (_m, a, _r, c) => void (a[c] = 'left')),
+      act('Align centre', 'alignCenter', (_m, a, _r, c) => void (a[c] = 'center')),
+      act('Align right', 'alignRight', (_m, a, _r, c) => void (a[c] = 'right')),
+      h(
+        'button',
+        {
+          class: 'cm-table-btn',
+          title: 'Edit as text',
+          'aria-label': 'Edit as text',
+          onmousedown: (e: MouseEvent) => e.preventDefault(),
+          onclick: () => {
+            const { from } = tableRange(view, wrap);
+            view.dispatch({ selection: { anchor: from } });
+            view.focus();
+          },
+        },
+        icon('code', 14),
+      ),
+    );
+    wrap.appendChild(tools);
+  }
+}
+
+function attach(wrap: TableDom, view: EditorView) {
+  wrap.addEventListener('focusin', (e) => {
+    const el = e.target as HTMLElement;
+    if (!el.classList?.contains('cm-cell')) return;
+    const r = +el.dataset.r!;
+    const c = +el.dataset.c!;
+    wrap._active = { r, c };
+    wrap.classList.add('is-active');
+    const text = wrap._model.rows[r]?.cells[c]?.text ?? '';
+    if (!isPlain(text)) {
+      el.textContent = unescapeCell(text);
+      const sel = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      range.collapse(false);
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    }
+    el.classList.add('editing');
+  });
+  wrap.addEventListener('focusout', (e) => {
+    const el = e.target as HTMLElement;
+    if (!el.classList?.contains('cm-cell')) return;
+    el.classList.remove('editing');
+    const r = +el.dataset.r!;
+    const c = +el.dataset.c!;
+    const value = el.textContent ?? '';
+    if (!wrap.contains(e.relatedTarget as Node)) wrap.classList.remove('is-active');
+    commitCell(view, wrap, r, c, value);
+    // Re-render from the model (commitCell may have updated it through updateDOM).
+    const text = wrap._model.rows[r]?.cells[c]?.text ?? escapeCell(value);
+    if (document.activeElement !== el) el.innerHTML = cellHtml(text);
+  });
+  wrap.addEventListener('keydown', (e) => {
+    const el = e.target as HTMLElement;
+    if (!el.classList?.contains('cm-cell')) return;
+    const r = +el.dataset.r!;
+    const c = +el.dataset.c!;
+    const model = wrap._model;
+    const go = (nr: number, nc: number) => {
+      e.preventDefault();
+      commitCell(view, wrap, r, c, el.textContent ?? '');
+      if (nr >= wrap._model.rows.length) {
+        const m = tableToMatrix(wrap._model);
+        m.push([]);
+        replaceTable(view, wrap, m, [...wrap._model.align], { r: nr, c: nc });
+        return;
+      }
+      focusCell(wrap, nr, nc);
+    };
+    if (e.key === 'Tab') {
+      if (e.shiftKey) {
+        if (c > 0) go(r, c - 1);
+        else if (r > 0) go(r - 1, model.cols - 1);
+        else e.preventDefault();
+      } else if (c < model.cols - 1) go(r, c + 1);
+      else go(r + 1, 0);
+    } else if (e.key === 'Enter' && !e.shiftKey) {
+      go(r + 1, c);
+    } else if (e.key === 'ArrowDown' && !e.shiftKey) {
+      if (r < model.rows.length - 1) go(r + 1, c);
+      else {
+        e.preventDefault();
+        el.blur();
+        const { to } = tableRange(view, wrap);
+        const pos = Math.min(to + 1, view.state.doc.length);
+        if (to >= view.state.doc.length) view.dispatch({ changes: { from: to, insert: '\n' }, selection: { anchor: to + 1 } });
+        else view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+        view.focus();
+      }
+    } else if (e.key === 'ArrowUp' && !e.shiftKey) {
+      if (r > 0) go(r - 1, c);
+      else {
+        e.preventDefault();
+        el.blur();
+        const { from } = tableRange(view, wrap);
+        view.dispatch({ selection: { anchor: Math.max(0, from - 1) }, scrollIntoView: true });
+        view.focus();
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      el.textContent = unescapeCell(model.rows[r]?.cells[c]?.text ?? '');
+      el.blur();
+      view.focus();
+    } else if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'y' || e.key === 's')) {
+      // Let the editor handle undo/redo/save after storing this cell.
+      commitCell(view, wrap, r, c, el.textContent ?? '');
+    }
+    e.stopPropagation();
+  });
+  // Keep typed characters, pastes and drops inside the cell.
+  for (const type of ['keypress', 'keyup', 'input', 'beforeinput', 'paste', 'cut', 'copy', 'mousedown', 'compositionstart', 'compositionend']) {
+    wrap.addEventListener(type, (e) => e.stopPropagation());
+  }
+}
+
+export class TableWidget extends WidgetType {
+  constructor(readonly src: string) {
+    super();
+  }
+
+  eq(other: TableWidget) {
+    return other.src === this.src;
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const wrap = h('div', { class: 'cm-table-wrap' }) as TableDom;
+    wrap._src = this.src;
+    const model = parseTable(this.src);
+    if (!model) {
+      wrap.textContent = this.src;
+      return wrap;
+    }
+    wrap._model = model;
+    build(wrap, view);
+    attach(wrap, view);
+    if (pendingFocus) {
+      const target = pendingFocus;
+      pendingFocus = null;
+      setTimeout(() => focusCell(wrap, Math.min(target.r, model.rows.length - 1), Math.min(target.c, model.cols - 1)), 0);
+    }
+    return wrap;
+  }
+
+  updateDOM(dom: HTMLElement, view: EditorView): boolean {
+    const wrap = dom as TableDom;
+    const prev = wrap._model;
+    const next = parseTable(this.src);
+    if (!prev || !next || next.cols !== prev.cols || next.rows.length !== prev.rows.length) return false;
+    if (next.align.some((a, i) => a !== prev.align[i])) return false;
+    wrap._src = this.src;
+    wrap._model = next;
+    const active = document.activeElement;
+    for (let r = 0; r < next.rows.length; r++) {
+      for (let c = 0; c < next.cols; c++) {
+        const el = cellEl(wrap, r, c);
+        if (!el || el === active) continue;
+        const text = next.rows[r].cells[c]?.text ?? '';
+        if ((prev.rows[r].cells[c]?.text ?? '') !== text) el.innerHTML = cellHtml(text);
+      }
+    }
+    void view;
+    return true;
+  }
+
+  get estimatedHeight() {
+    return Math.max(2, this.src.split('\n').length - 1) * 38 + 8;
+  }
+
+  ignoreEvent() {
+    return true;
+  }
+}
+
+/** Put the keyboard focus into the first (or last) cell of the table widget at `from`. */
+export function focusTableAt(view: EditorView, from: number, last = false): boolean {
+  for (const el of Array.from(view.contentDOM.querySelectorAll('.cm-table-wrap'))) {
+    const wrap = el as TableDom;
+    if (!wrap._model) continue;
+    if (view.posAtDOM(wrap) === from) {
+      const r = last ? wrap._model.rows.length - 1 : 0;
+      focusCell(wrap, r, 0);
+      return true;
+    }
+  }
+  return false;
+}

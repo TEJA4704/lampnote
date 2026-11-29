@@ -1,0 +1,512 @@
+/* Theme tokens. Every colour in the app comes from these variables, so a
+   theme is just one block of values. Custom themes can override any of them. */
+
+:root {
+  --font-ui: 'Inter Variable', 'Noto Sans Telugu Variable', 'Segoe UI Variable Text', 'Segoe UI', 'Nirmala UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'Cascadia Code', Consolas, 'Noto Sans Telugu Variable', monospace;
+  --font-serif: 'Literata Variable', 'Noto Serif Telugu Variable', Georgia, Cambria, 'Nirmala UI', serif;
+  --font-sans: 'Inter Variable', 'Noto Sans Telugu Variable', 'Segoe UI Variable Text', 'Segoe UI', 'Nirmala UI', system-ui, sans-serif;
+
+  /* The four text controls (set from Settings). */
+  --font-size: 17px;
+  --line-height: 1.7;
+  --line-chars: 72;
+  --para-space: 0.55;
+
+  --li-step: 1.7em;
+  --radius: 8px;
+  --radius-sm: 5px;
+  --danger: #c0392b;
+  --ok: #2e8b57;
+  --warn: #b7791f;
+  --heading-weight: 600;
+  --heading-tracking: -0.011em;
+  --h1-size: 1.9em;
+  --h2-size: 1.5em;
+  --h3-size: 1.24em;
+  --h4-size: 1.08em;
+  --heading-rule: none;
+  --body-weight: 400;
+  --shadow: 0 10px 38px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+/* Paper: warm, serif, book-like. */
+:root,
+:root[data-theme='paper'],
+.theme-paper {
+  --bg: #f7f2e8;
+  --surface: #f0eadd;
+  --surface-2: #e7dfcf;
+  --text: #2a2622;
+  --muted: #6e665a;
+  --faint: #a29a8a;
+  --border: #ddd4c2;
+  --accent: #b4532a;
+  --accent-soft: #f1dccd;
+  --selection: rgba(180, 83, 42, 0.18);
+  --highlight: #f6e3a1;
+  --font-body: var(--font-serif);
+  --font-heading: var(--font-serif);
+  --code-bg: #efe8da;
+  --code-keyword: #a3441f;
+  --code-string: #5f7a2a;
+  --code-number: #9a5b13;
+  --code-comment: #9a917f;
+  --code-function: #2f6f8f;
+  --code-type: #7a4f9e;
+  --code-property: #3f6f6a;
+  --code-punct: #6e665a;
+}
+
+/* Mist: cool, sans, modern. */
+:root[data-theme='mist'],
+.theme-mist {
+  --bg: #f5f8fc;
+  --surface: #ebf1f8;
+  --surface-2: #dfe8f3;
+  --text: #14243a;
+  --muted: #55687f;
+  --faint: #8ea0b6;
+  --border: #d4dfec;
+  --accent: #1f6fb5;
+  --accent-soft: #d7e7f7;
+  --selection: rgba(31, 111, 181, 0.18);
+  --highlight: #ffe9a6;
+  --font-body: var(--font-sans);
+  --font-heading: var(--font-sans);
+  --heading-tracking: -0.02em;
+  --code-bg: #e9f0f8;
+  --code-keyword: #1f6fb5;
+  --code-string: #2f7d57;
+  --code-number: #b0622a;
+  --code-comment: #8ea0b6;
+  --code-function: #7a4fb0;
+  --code-type: #0f7c86;
+  --code-property: #3a5f9a;
+  --code-punct: #55687f;
+}
+
+/* Ink: dark, calm, mono headings. */
+:root[data-theme='ink'],
+.theme-ink {
+  --bg: #1d1d1b;
+  --surface: #252523;
+  --surface-2: #2f2f2c;
+  --text: #ebe7dd;
+  --muted: #a9a497;
+  --faint: #77736a;
+  --border: #3a3a36;
+  --accent: #5dcaa5;
+  --accent-soft: #1f4035;
+  --selection: rgba(93, 202, 165, 0.24);
+  --highlight: #6b5a16;
+  --font-body: var(--font-sans);
+  --font-heading: var(--font-mono);
+  --heading-weight: 550;
+  --heading-tracking: -0.02em;
+  --h1-size: 1.7em;
+  --h2-size: 1.38em;
+  --h3-size: 1.16em;
+  --code-bg: #262624;
+  --code-keyword: #e8a06a;
+  --code-string: #a8cf8a;
+  --code-number: #e3cb6b;
+  --code-comment: #77736a;
+  --code-function: #8fb4e8;
+  --code-type: #d79be0;
+  --code-property: #7fd0c8;
+  --code-punct: #a9a497;
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --danger: #ef7d6f;
+  --ok: #6fcf97;
+  --warn: #e3b55a;
+}
+
+/* GitHub: the familiar look of a rendered README. */
+:root[data-theme='github'],
+.theme-github {
+  --bg: #ffffff;
+  --surface: #f6f8fa;
+  --surface-2: #eaeef2;
+  --text: #1f2328;
+  --muted: #59636e;
+  --faint: #8c959f;
+  --border: #d1d9e0;
+  --accent: #0969da;
+  --accent-soft: #ddf4ff;
+  --selection: rgba(9, 105, 218, 0.18);
+  --highlight: #fff8c5;
+  --font-body: -apple-system, 'Segoe UI', 'Noto Sans', 'Noto Sans Telugu Variable', Helvetica, Arial, sans-serif;
+  --font-heading: var(--font-body);
+  --heading-tracking: 0;
+  --h1-size: 2em;
+  --h2-size: 1.5em;
+  --h3-size: 1.25em;
+  --h4-size: 1em;
+  --heading-rule: 1px solid var(--border);
+  --code-bg: #f6f8fa;
+  --code-keyword: #cf222e;
+  --code-string: #0a3069;
+  --code-number: #0550ae;
+  --code-comment: #59636e;
+  --code-function: #6639ba;
+  --code-type: #953800;
+  --code-property: #0550ae;
+  --code-punct: #1f2328;
+}
+
+:root[data-theme='github-dark'],
+.theme-github-dark {
+  --bg: #0d1117;
+  --surface: #151b23;
+  --surface-2: #212830;
+  --text: #f0f6fc;
+  --muted: #9198a1;
+  --faint: #656c76;
+  --border: #3d444d;
+  --accent: #4493f8;
+  --accent-soft: #12305c;
+  --selection: rgba(68, 147, 248, 0.3);
+  --highlight: #5c4a00;
+  --font-body: -apple-system, 'Segoe UI', 'Noto Sans', 'Noto Sans Telugu Variable', Helvetica, Arial, sans-serif;
+  --font-heading: var(--font-body);
+  --heading-tracking: 0;
+  --h1-size: 2em;
+  --h2-size: 1.5em;
+  --h3-size: 1.25em;
+  --h4-size: 1em;
+  --heading-rule: 1px solid var(--border);
+  --code-bg: #151b23;
+  --code-keyword: #ff7b72;
+  --code-string: #a5d6ff;
+  --code-number: #79c0ff;
+  --code-comment: #9198a1;
+  --code-function: #d2a8ff;
+  --code-type: #ffa657;
+  --code-property: #79c0ff;
+  --code-punct: #f0f6fc;
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --danger: #f85149;
+  --ok: #3fb950;
+  --warn: #d29922;
+}
+
+/* ------------------------------------------------------------------ more light themes */
+
+/* Chalk: pure white, light and airy, thin large headings. */
+:root[data-theme='chalk'],
+.theme-chalk {
+  --bg: #ffffff;
+  --surface: #f6f7f8;
+  --surface-2: #eceef0;
+  --text: #33383e;
+  --muted: #68707a;
+  --faint: #a3aab2;
+  --border: #e3e6e9;
+  --accent: #2b7499;
+  --accent-soft: #e1f0f7;
+  --selection: rgba(43, 116, 153, 0.16);
+  --highlight: #fdf0b4;
+  --font-body: var(--font-sans);
+  --font-heading: var(--font-sans);
+  --heading-weight: 300;
+  --heading-tracking: -0.022em;
+  --h1-size: 2.2em;
+  --h2-size: 1.62em;
+  --h3-size: 1.26em;
+  --code-bg: #f4f5f6;
+  --code-keyword: #a33a6e;
+  --code-string: #3c7a4a;
+  --code-number: #a05a16;
+  --code-comment: #8d949c;
+  --code-function: #2f6fa8;
+  --code-type: #7a53a8;
+  --code-property: #2c7a80;
+  --code-punct: #68707a;
+}
+
+/* Journal: a blog page. Serif text, bold sans headings, blue links. */
+:root[data-theme='journal'],
+.theme-journal {
+  --bg: #fffdf9;
+  --surface: #f6f3ec;
+  --surface-2: #ebe7de;
+  --text: #2e2e2e;
+  --muted: #6a6763;
+  --faint: #a09c95;
+  --border: #e3dfd6;
+  --accent: #1769c2;
+  --accent-soft: #dbe9f8;
+  --selection: rgba(23, 105, 194, 0.16);
+  --highlight: #fbe9a5;
+  --font-body: var(--font-serif);
+  --font-heading: var(--font-sans);
+  --heading-weight: 700;
+  --heading-tracking: -0.018em;
+  --h1-size: 2.1em;
+  --h2-size: 1.55em;
+  --code-bg: #f3f0e8;
+  --code-keyword: #b3352f;
+  --code-string: #2f7a4d;
+  --code-number: #9c5a12;
+  --code-comment: #8f8a81;
+  --code-function: #1769c2;
+  --code-type: #7a4aa0;
+  --code-property: #2d6f7a;
+  --code-punct: #6a6763;
+}
+
+/* Gazette: newsprint. Grey paper, strong serif, ruled headings. */
+:root[data-theme='gazette'],
+.theme-gazette {
+  --bg: #f3f1ea;
+  --surface: #e9e6dc;
+  --surface-2: #dedacd;
+  --text: #1c1b19;
+  --muted: #5c5850;
+  --faint: #948f84;
+  --border: #cfcabb;
+  --accent: #8a1f1f;
+  --accent-soft: #ecd6d0;
+  --selection: rgba(138, 31, 31, 0.15);
+  --highlight: #f0dc8a;
+  --font-body: Constantia, Cambria, Georgia, 'Noto Serif Telugu Variable', 'Times New Roman', 'Nirmala UI', serif;
+  --font-heading: var(--font-body);
+  --heading-weight: 700;
+  --heading-tracking: 0;
+  --h1-size: 2.15em;
+  --h2-size: 1.5em;
+  --heading-rule: 1px solid var(--faint);
+  --code-bg: #e8e5da;
+  --code-keyword: #8a1f1f;
+  --code-string: #3f6b2a;
+  --code-number: #855510;
+  --code-comment: #827c70;
+  --code-function: #1f4f7a;
+  --code-type: #6a3f86;
+  --code-property: #2f6460;
+  --code-punct: #5c5850;
+}
+
+/* Sepia: the page of an old book. */
+:root[data-theme='sepia'],
+.theme-sepia {
+  --bg: #f3e9d2;
+  --surface: #eadfc5;
+  --surface-2: #e0d3b6;
+  --text: #45372a;
+  --muted: #705e48;
+  --faint: #a89679;
+  --border: #d6c7a8;
+  --accent: #8a5420;
+  --accent-soft: #ead6b4;
+  --selection: rgba(138, 84, 32, 0.18);
+  --highlight: #f2d77e;
+  --font-body: 'Palatino Linotype', 'Book Antiqua', Palatino, 'Literata Variable', 'Noto Serif Telugu Variable', Georgia, 'Nirmala UI', serif;
+  --font-heading: var(--font-body);
+  --code-bg: #eadfc6;
+  --code-keyword: #9a4a1c;
+  --code-string: #566a20;
+  --code-number: #8c5914;
+  --code-comment: #94835f;
+  --code-function: #2d6a80;
+  --code-type: #7a4c8c;
+  --code-property: #3d6b5c;
+  --code-punct: #705e48;
+}
+
+/* Blossom: soft rose, sans text with serif headings. */
+:root[data-theme='blossom'],
+.theme-blossom {
+  --bg: #fcf5f4;
+  --surface: #f6eae9;
+  --surface-2: #eedddc;
+  --text: #3a2a30;
+  --muted: #765d64;
+  --faint: #b09aa0;
+  --border: #ead6d6;
+  --accent: #b03561;
+  --accent-soft: #f7dbe4;
+  --selection: rgba(176, 53, 97, 0.16);
+  --highlight: #fbe3a1;
+  --font-body: var(--font-sans);
+  --font-heading: var(--font-serif);
+  --code-bg: #f5e9e8;
+  --code-keyword: #b03561;
+  --code-string: #45784a;
+  --code-number: #a05c1c;
+  --code-comment: #a08a90;
+  --code-function: #3a68a8;
+  --code-type: #8450a8;
+  --code-property: #2b7474;
+  --code-punct: #765d64;
+}
+
+/* Typewriter: one fixed-width font for everything, small plain headings. */
+:root[data-theme='typewriter'],
+.theme-typewriter {
+  --bg: #f7f6f2;
+  --surface: #eeede7;
+  --surface-2: #e3e1d9;
+  --text: #2a2a28;
+  --muted: #66645e;
+  --faint: #9c9a92;
+  --border: #d9d6cc;
+  --accent: #3d5a80;
+  --accent-soft: #dde5ef;
+  --selection: rgba(61, 90, 128, 0.18);
+  --highlight: #f4e08c;
+  --font-body: var(--font-mono);
+  --font-heading: var(--font-mono);
+  --heading-weight: 700;
+  --heading-tracking: 0;
+  --h1-size: 1.5em;
+  --h2-size: 1.25em;
+  --h3-size: 1.1em;
+  --h4-size: 1em;
+  --code-bg: #ecebe4;
+  --code-keyword: #9a3f2c;
+  --code-string: #4c7030;
+  --code-number: #8a5912;
+  --code-comment: #8a887f;
+  --code-function: #3d5a80;
+  --code-type: #70488f;
+  --code-property: #2f6a66;
+  --code-punct: #66645e;
+}
+
+/* ------------------------------------------------------------------ more dark themes */
+
+/* Midnight: deep blue. */
+:root[data-theme='midnight'],
+.theme-midnight {
+  --bg: #0f1628;
+  --surface: #161f36;
+  --surface-2: #1f2a46;
+  --text: #dde5f4;
+  --muted: #94a1bd;
+  --faint: #66738f;
+  --border: #2b3757;
+  --accent: #7aa7f7;
+  --accent-soft: #1b2f57;
+  --selection: rgba(122, 167, 247, 0.28);
+  --highlight: #5a4a12;
+  --font-body: var(--font-sans);
+  --font-heading: var(--font-sans);
+  --heading-tracking: -0.02em;
+  --code-bg: #141c31;
+  --code-keyword: #f08fa8;
+  --code-string: #9ed59a;
+  --code-number: #f0b871;
+  --code-comment: #7481a0;
+  --code-function: #7aa7f7;
+  --code-type: #c6a0f6;
+  --code-property: #6fd3d6;
+  --code-punct: #94a1bd;
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --danger: #f2857a;
+  --ok: #72d199;
+  --warn: #e6b85e;
+}
+
+/* Charcoal: neutral grey with an amber accent. */
+:root[data-theme='charcoal'],
+.theme-charcoal {
+  --bg: #26282b;
+  --surface: #2e3135;
+  --surface-2: #383c41;
+  --text: #d9dbde;
+  --muted: #a0a5ab;
+  --faint: #767b82;
+  --border: #43484e;
+  --accent: #e3a857;
+  --accent-soft: #4a3a1f;
+  --selection: rgba(227, 168, 87, 0.26);
+  --highlight: #655314;
+  --font-body: var(--font-sans);
+  --font-heading: var(--font-sans);
+  --code-bg: #2c2f33;
+  --code-keyword: #e3a857;
+  --code-string: #a5c98b;
+  --code-number: #e08b7a;
+  --code-comment: #868b92;
+  --code-function: #86b5e6;
+  --code-type: #cf9fe0;
+  --code-property: #77cfc4;
+  --code-punct: #a0a5ab;
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --danger: #ef7d6f;
+  --ok: #6fcf97;
+  --warn: #e3b55a;
+}
+
+/* Forest: dark green with a gold accent, serif. */
+:root[data-theme='forest'],
+.theme-forest {
+  --bg: #121c17;
+  --surface: #18251e;
+  --surface-2: #213228;
+  --text: #dbe8df;
+  --muted: #9bb0a2;
+  --faint: #6a8072;
+  --border: #2c4034;
+  --accent: #d9b65c;
+  --accent-soft: #3d3516;
+  --selection: rgba(217, 182, 92, 0.24);
+  --highlight: #5d4e12;
+  --font-body: var(--font-serif);
+  --font-heading: var(--font-serif);
+  --code-bg: #17231c;
+  --code-keyword: #e6a36a;
+  --code-string: #a3d48f;
+  --code-number: #d9b65c;
+  --code-comment: #76907f;
+  --code-function: #86c5e0;
+  --code-type: #d6a0d8;
+  --code-property: #7fd4b8;
+  --code-punct: #9bb0a2;
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --danger: #ef8d7a;
+  --ok: #7fd4a0;
+  --warn: #e3c05a;
+}
+
+/* Dusk: dark violet. */
+:root[data-theme='dusk'],
+.theme-dusk {
+  --bg: #1c1829;
+  --surface: #241f35;
+  --surface-2: #2f2944;
+  --text: #e7e2f3;
+  --muted: #a79fc0;
+  --faint: #776f92;
+  --border: #3a3355;
+  --accent: #c59cf2;
+  --accent-soft: #3a2a59;
+  --selection: rgba(197, 156, 242, 0.26);
+  --highlight: #5c4a14;
+  --font-body: var(--font-sans);
+  --font-heading: var(--font-sans);
+  --heading-tracking: -0.02em;
+  --code-bg: #221d32;
+  --code-keyword: #f092b8;
+  --code-string: #a6dba0;
+  --code-number: #f1c27a;
+  --code-comment: #857da3;
+  --code-function: #8fb8f5;
+  --code-type: #c59cf2;
+  --code-property: #78d6d0;
+  --code-punct: #a79fc0;
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --danger: #f2857a;
+  --ok: #7ad19a;
+  --warn: #e6b85e;
+}
+
+/* Used for print and PDF: the chosen light theme on plain white paper. */
+.theme-print {
+  --bg: #ffffff;
+  --surface: #f5f4f1;
+  --surface-2: #ebe9e4;
+  --code-bg: #f4f3ef;
+}

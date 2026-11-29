@@ -1,0 +1,626 @@
+// Start-up: pick the backend, build the window, register the core commands,
+// then restore the last session.
+
+import '@fontsource-variable/literata/wght.css';
+import '@fontsource-variable/literata/wght-italic.css';
+import '@fontsource-variable/inter/wght.css';
+import '@fontsource-variable/inter/wght-italic.css';
+import '@fontsource-variable/jetbrains-mono/wght.css';
+import '@fontsource-variable/noto-sans-telugu/wght.css';
+import '@fontsource-variable/noto-serif-telugu/wght.css';
+import './styles/themes.css';
+import './styles/app.css';
+import './styles/editor.css';
+import './styles/content.css';
+
+import { EditorView } from '@codemirror/view';
+import { foldAll, foldCode, unfoldAll, unfoldCode } from '@codemirror/language';
+import { openSearchPanel } from '@codemirror/search';
+import { redo, undo } from '@codemirror/commands';
+import { backend, setBackend } from './backend/api';
+import { createElectronBackend, hasElectron } from './backend/electron';
+import { createWebBackend } from './backend/web';
+import { emit, on } from './app/bus';
+import { commands, handleKey, register, run, setErrorSink } from './app/commands';
+import { loadSettings, runtime, setSetting, settings } from './app/settings';
+import { missingMenuCommands } from './ui/menubar';
+import { THEMES, themeById, themeCommandId } from './app/themes';
+import {
+  active, activate, clearRecovery, closeDoc, convertToUtf8, docs, findDoc, goTo, handleFsEvent, initDocs, loadSideData, newDoc,
+  openFile, recoverable, retarget, saveAll, saveDoc, saveDocAs, setFolderGetter, setReplaceOpenPrompt, setUnsavedPrompt, type Doc,
+} from './app/docs';
+import { addAsset, index, inRoot, removeIndexed, resolveWiki, updateIndexed } from './app/index';
+import { rewatch, saveSession, setFolder, workspace } from './app/workspace';
+import { basename, decodeTarget, dirname, extname, isAbsolute, isImage, isMarkdown, isRemote, join, norm, stem } from './core/path';
+import { scanOf } from './editor/context';
+import { EditorState } from '@codemirror/state';
+import { splitEol } from './core/fidelity';
+import { eolField, eolStateFor, narrowToSection, serializeDoc, setNarrow } from './editor/extras';
+import {
+  insertCallout, insertCodeBlock, insertComment, insertFootnote, insertLink, insertMathBlock, insertMermaid, insertRule,
+  insertTable, insertToc, resolveSuggestions, setHeading, suggestChange, toggleLinePrefix, toggleWrap,
+} from './editor/format';
+import { setCompletionProvider } from './editor/complete';
+import { allTags } from './app/index';
+import { applyLayout, applyTheme, buildShell, refreshPanels, shellEls } from './ui/shell';
+import { confirmDialog, initOverlays, openModal, openPalette, overlayOpen, promptDialog, toast, type PaletteItem } from './ui/overlays';
+import { registerCorePanels, revealInTree } from './ui/panels';
+import { h } from './ui/dom';
+import { initUnread } from './features/unread';
+import { registerFeatures } from './features/all';
+
+const view = (): EditorView | null => active()?.view ?? null;
+const withView = (fn: (v: EditorView) => unknown) => () => {
+  const v = view();
+  if (v) fn(v);
+};
+
+// ---------- navigation ----------
+
+const backStack: { path: string | null; id: number; pos: number }[] = [];
+const fwdStack: typeof backStack = [];
+
+function pushHistory() {
+  const d = active();
+  if (!d) return;
+  backStack.push({ path: d.path, id: d.id, pos: d.view.state.selection.main.head });
+  if (backStack.length > 60) backStack.shift();
+  fwdStack.length = 0;
+}
+
+async function jump(from: typeof backStack, to: typeof backStack) {
+  const target = from.pop();
+  if (!target) return;
+  const d = active();
+  if (d) to.push({ path: d.path, id: d.id, pos: d.view.state.selection.main.head });
+  const doc = docs.find((x) => x.id === target.id) ?? (target.path ? await openFile(target.path) : null);
+  if (doc) {
+    activate(doc);
+    goTo(doc, { pos: target.pos });
+  }
+}
+
+async function openLink(doc: Doc, href: string) {
+  if (!href) return;
+  if (href.startsWith('ref:')) {
+    const label = href.slice(4).replace(/^\[|\]$/g, '').toLowerCase();
+    const re = /^ {0,3}\[([^\]]+)\]:\s*(<[^>]*>|\S+)/gm;
+    const text = doc.view.state.doc.toString();
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text))) if (m[1].toLowerCase() === label) return openLink(doc, m[2].replace(/^<|>$/g, ''));
+    toast(`No link definition found for [${label}].`);
+    return;
+  }
+  if (href.startsWith('#')) {
+    pushHistory();
+    goTo(doc, { anchor: href.slice(1) });
+    return;
+  }
+  if (isRemote(href) || /^(mailto:|tel:)/i.test(href)) {
+    await backend().openExternal(href);
+    return;
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^[a-z]:[\\/]/i.test(href)) {
+    toast('This kind of link is not opened for safety: ' + href.split(':')[0]);
+    return;
+  }
+  const [rawPath, anchor] = href.split('#');
+  const clean = decodeTarget(rawPath.split('?')[0]);
+  const base = doc.path ? dirname(doc.path) : workspace.folder;
+  if (!base && !isAbsolute(clean)) {
+    toast('Save this document first so relative links can be followed.');
+    return;
+  }
+  let target = isAbsolute(clean) ? norm(clean) : join(base!, clean);
+  if (!extname(target) && !(await backend().exists(target)) && (await backend().exists(target + '.md'))) target += '.md';
+  if (!(await backend().exists(target))) {
+    if (isMarkdown(target) || !extname(target)) {
+      const path = extname(target) ? target : target + '.md';
+      if (await confirmDialog('Create this document?', `${basename(path)} does not exist yet.\n\n${path}`, 'Create')) {
+        await backend().mkdir(dirname(path));
+        await backend().writeText(path, `# ${stem(path)}\n\n`);
+        pushHistory();
+        await openFile(path);
+      }
+    } else toast('File not found: ' + target);
+    return;
+  }
+  pushHistory();
+  if (isMarkdown(target)) await openFile(target, anchor ? { anchor } : {});
+  else await backend().showInFolder(target);
+}
+
+async function openWiki(doc: Doc, target: string) {
+  const [name, anchor] = target.split('#');
+  if (!name.trim()) {
+    if (anchor) goTo(doc, { anchor });
+    return;
+  }
+  const found = resolveWiki(name, doc.path);
+  if (found) {
+    pushHistory();
+    await openFile(found, anchor ? { anchor } : {});
+    return;
+  }
+  const dir = doc.path ? dirname(doc.path) : workspace.folder;
+  if (!dir) {
+    toast('Open a folder first so new notes have somewhere to live.');
+    return;
+  }
+  const path = join(dir, name.trim().replace(/[\\:*?"<>|]/g, '-') + '.md');
+  if (await confirmDialog('Create this note?', `There is no note called "${name.trim()}" yet.\n\n${path}`, 'Create')) {
+    await backend().mkdir(dirname(path));
+    await backend().writeText(path, `# ${basename(name.trim())}\n\n`);
+    updateIndexed(path, `# ${basename(name.trim())}\n\n`);
+    pushHistory();
+    await openFile(path);
+  }
+}
+
+// ---------- palettes ----------
+
+function commandPalette() {
+  const items: PaletteItem[] = [];
+  for (const c of commands.values()) {
+    if (c.title.startsWith('_') || (c.when && !c.when())) continue;
+    items.push({ label: c.group ? `${c.group}: ${c.title}` : c.title, hint: c.keys?.split(',')[0], run: () => run(c.id) });
+  }
+  items.sort((a, b) => a.label.localeCompare(b.label));
+  openPalette({ placeholder: 'Type a command', items });
+}
+
+function filePalette() {
+  const cur = active()?.path;
+  const recent = docs.filter((d) => d.path && d.path !== cur).map((d) => d.path!) as string[];
+  const all = [...index.files.values()].sort((a, b) => b.mtime - a.mtime);
+  const seen = new Set<string>();
+  const items: PaletteItem[] = [];
+  for (const p of [...recent, ...all.map((f) => f.path)]) {
+    if (seen.has(p)) continue;
+    seen.add(p);
+    const rel = workspace.folder && inRoot(p) ? p.slice(workspace.folder.length + 1) : p;
+    items.push({ label: stem(p), hint: dirname(rel) === '' ? '' : dirname(rel), icon: 'fileText', search: rel, run: () => { pushHistory(); openFile(p); } });
+  }
+  openPalette({
+    placeholder: index.building ? 'Find a document (still reading the folder…)' : 'Find a document by name',
+    items,
+    fallback: (q) =>
+      q && workspace.folder
+        ? { label: `Create "${q}.md"`, icon: 'plus', run: () => run('file.create', join(workspace.folder!, q.replace(/[\\:*?"<>|]/g, '-') + '.md')) }
+        : null,
+  });
+}
+
+function headingPalette() {
+  const d = active();
+  if (!d) return;
+  const heads = scanOf(d.view.state).headings;
+  openPalette({
+    placeholder: 'Jump to a section (type a name or a number such as 2.1)',
+    keepOrder: false,
+    items: heads.map((hd) => ({
+      label: `${hd.number}  ${hd.text}`,
+      hint: `line ${hd.line + 1}`,
+      icon: 'hash',
+      run: () => {
+        pushHistory();
+        goTo(d, { pos: hd.from });
+      },
+    })),
+  });
+}
+
+// ---------- start ----------
+
+async function start() {
+  setBackend(hasElectron() ? createElectronBackend() : createWebBackend());
+  const init = await backend().init();
+  loadSettings(init.settings);
+  document.documentElement.dataset.platform = init.platform;
+
+  const root = document.getElementById('app')!;
+  buildShell(root);
+  initOverlays(shellEls().overlayHost);
+  setErrorSink((m) => toast(m));
+  on('toast', (m: string) => toast(m));
+  initDocs(shellEls().editors, { openLink, openWiki });
+  setFolderGetter(() => workspace.folder);
+  setUnsavedPrompt(
+    (doc) =>
+      new Promise((resolve) => {
+        let done = false;
+        const m = openModal('Save changes?', { onClose: () => !done && resolve('cancel') });
+        m.body.append(h('p', { style: { margin: '0' } }, `"${doc.title}" has changes that are not saved.`));
+        const finish = (v: 'save' | 'discard' | 'cancel') => {
+          done = true;
+          m.close();
+          resolve(v);
+        };
+        m.foot.append(
+          h('button', { class: 'btn', onclick: () => finish('discard') }, "Don't save"),
+          h('button', { class: 'btn', onclick: () => finish('cancel') }, 'Cancel'),
+          h('button', { class: 'btn primary', onclick: () => finish('save') }, 'Save'),
+        );
+      }),
+  );
+  setReplaceOpenPrompt(
+    (other) =>
+      new Promise((resolve) => {
+        let done = false;
+        const m = openModal('That document is open and not saved', { onClose: () => !done && resolve('cancel') });
+        m.body.append(
+          h('p', { style: { margin: '0 0 8px' } }, `"${other.title}" is open in another tab and has changes that are not saved.`),
+          h('p', { style: { margin: '0', color: 'var(--muted)' } }, 'Saving over it replaces the file. Its unsaved changes would be kept only under Versions, not in the file.'),
+        );
+        const finish = (v: 'replace' | 'cancel') => {
+          done = true;
+          m.close();
+          resolve(v);
+        };
+        m.foot.append(
+          h('button', { class: 'btn', onclick: () => finish('cancel') }, 'Cancel'),
+          h(
+            'button',
+            {
+              class: 'btn',
+              onclick: () => {
+                finish('cancel');
+                activate(other);
+              },
+            },
+            'Go to that tab',
+          ),
+          h('button', { class: 'btn primary', style: { background: 'var(--danger)', borderColor: 'var(--danger)' }, onclick: () => finish('replace') }, 'Replace it'),
+        );
+      }),
+  );
+  runtime.safeMode = !!init.safeMode;
+  runtime.version = init.version;
+  applyTheme();
+  registerCorePanels();
+  registerCoreCommands();
+  await registerFeatures();
+  applyLayout();
+  refreshPanels();
+
+  setCompletionProvider({
+    files: () => [...index.files.values()].map((f) => ({ name: f.name, path: workspace.folder ? f.path.slice(workspace.folder.length + 1) : f.path })),
+    tags: () => [...allTags().keys()],
+    citations: () => (window as any).__citations?.() ?? [],
+  });
+
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (overlayOpen() && !(e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'p')) return;
+      handleKey(e);
+    },
+    true,
+  );
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => settings.appearance === 'auto' && applyTheme());
+
+  on('settings', (key: string) => {
+    const themeKeys = ['textWidth', 'tableStyle', 'typewriter','appearance', 'lightTheme', 'darkTheme', 'fontSize', 'lineHeight', 'lineWidth', 'paragraphSpacing', 'fontBody', 'fontMono', 'showAuthorship', 'customCss', 'remoteImages'];
+    const editorKeys = ['syntax', 'vim', 'spellcheck', 'focusMode', 'typewriter', 'sectionNumbers', 'lineNumbersInSource', 'remoteImages'];
+    if (themeKeys.includes(key)) applyTheme();
+    if (editorKeys.includes(key)) for (const d of docs) d.handle.applySettings();
+  });
+  on('docs:changed', () => {
+    saveSession();
+    rewatch();
+  });
+  on('doc:active', (d: Doc | null) => {
+    saveSession();
+    if (d?.path) revealInTree(d.path);
+  });
+  on('files:dropped', (files: File[]) => {
+    for (const f of files) {
+      const p = ((window as any).lampnote?.pathForFile?.(f) as string | undefined) || ((f as any).path as string | undefined);
+      if (p) openFile(p);
+    }
+  });
+
+  backend().onFsEvent((e) => {
+    emit('fs:tree');
+    if (e.type === 'unlink' || e.type === 'unlinkDir') {
+      if (!findDoc(e.path)) removeIndexed(e.path);
+    } else if (isMarkdown(e.path) && !findDoc(e.path) && inRoot(e.path)) {
+      backend()
+        .readTexts([e.path])
+        .then((r) => r[0] && updateIndexed(e.path, r[0].text))
+        .catch(() => {});
+    } else if (e.type === 'add' && !isMarkdown(e.path)) addAsset(e.path);
+    handleFsEvent(e);
+  });
+  backend().onOpenFile((path, line) => {
+    openFile(path, line ? { line } : {});
+  });
+  backend().onCommand((id) => run(id));
+
+  await loadSideData();
+  await initUnread();
+
+  // Restore the last session, then open anything passed on the command line.
+  if (init.session.folder && (await backend().exists(init.session.folder))) await setFolder(init.session.folder);
+  for (const f of init.session.files ?? []) if (await backend().exists(f)) await openFile(f, { background: true });
+  const last = init.session.active && findDoc(init.session.active);
+  if (last) activate(last);
+  else if (docs.length) activate(docs[docs.length - 1]);
+  for (const f of init.cliFiles) {
+    const m = /^(.*?)(?::(\d+))?$/.exec(f)!;
+    await openFile(m[1], m[2] ? { line: +m[2] } : {});
+  }
+
+  const lost = (await recoverable()).filter((r) => !r.path || !findDoc(r.path) || findDoc(r.path)!.view.state.doc.toString() !== r.text.replace(/\r\n?/g, '\n'));
+  if (lost.length) {
+    toast(`${lost.length} document${lost.length === 1 ? ' was' : 's were'} not saved last time.`, {
+      label: 'Restore',
+      run: async () => {
+        for (const r of lost) {
+          if (r.path) {
+            const d = await openFile(r.path);
+            if (d) d.view.dispatch({ changes: { from: 0, to: d.view.state.doc.length, insert: r.text.replace(/\r\n?/g, '\n') } });
+          } else newDoc(r.text.replace(/\r\n?/g, '\n'));
+        }
+        clearRecovery();
+      },
+    });
+  }
+  // A small handle for the automated checks (scripts/app-smoke.mjs).
+  (window as any).__lampnote ={ docs, active, run, settings, index, workspace, openFile, fidelityCheck, missingMenuCommands, themes: THEMES, backend: backend() };
+  document.documentElement.dataset.ready = 'true';
+}
+
+function registerCoreCommands() {
+  register(
+    { id: 'palette.commands', title: 'Show all commands', keys: 'Ctrl+Shift+P', run: commandPalette },
+    { id: 'palette.files', title: 'Find a document', group: 'Go', keys: 'Ctrl+P', run: filePalette },
+    { id: 'palette.headings', title: 'Jump to a section', group: 'Go', keys: 'Ctrl+Shift+O', run: headingPalette, when: () => !!active() },
+    { id: 'nav.back', title: 'Back', group: 'Go', keys: 'Alt+ArrowLeft', run: () => jump(backStack, fwdStack) },
+    { id: 'nav.forward', title: 'Forward', group: 'Go', keys: 'Alt+ArrowRight', run: () => jump(fwdStack, backStack) },
+
+    { id: 'file.new', title: 'New document', group: 'File', keys: 'Ctrl+N', run: () => newDoc() },
+    {
+      id: 'file.newIn',
+      title: '_New document in folder',
+      run: async (dir: string) => {
+        const name = await promptDialog('New document', 'Name', 'Untitled.md', 'Create');
+        if (!name) return;
+        const path = join(dir, /\.\w+$/.test(name) ? name : name + '.md');
+        run('file.create', path);
+      },
+    },
+    {
+      id: 'file.create',
+      title: '_Create file',
+      run: async (path: string) => {
+        if (await backend().exists(path)) return openFile(path);
+        await backend().mkdir(dirname(path));
+        const text = `# ${stem(path)}\n\n`;
+        await backend().writeText(path, text);
+        updateIndexed(path, text);
+        emit('fs:tree');
+        const d = await openFile(path);
+        if (d) d.view.dispatch({ selection: { anchor: d.view.state.doc.length } });
+      },
+    },
+    {
+      id: 'file.newFolder',
+      title: '_New folder',
+      run: async (dir: string) => {
+        const name = await promptDialog('New folder', 'Name', 'New folder', 'Create');
+        if (!name) return;
+        await backend().mkdir(join(dir, name));
+        emit('fs:tree');
+      },
+    },
+    {
+      id: 'file.open',
+      title: 'Open a file…',
+      group: 'File',
+      keys: 'Ctrl+O',
+      run: async () => {
+        const files = await backend().pickFiles();
+        for (const f of files ?? []) await openFile(f);
+      },
+    },
+    {
+      id: 'file.openFolder',
+      title: 'Open a folder…',
+      group: 'File',
+      keys: 'Ctrl+Shift+N',
+      run: async () => {
+        const dir = await backend().pickFolder();
+        if (dir) {
+          await setFolder(dir);
+          setSetting('sidebar', true);
+          setSetting('sidebarTab', 'files');
+        }
+      },
+    },
+    { id: 'file.save', title: 'Save', group: 'File', keys: 'Ctrl+S', run: () => active() && saveDoc(active()!), when: () => !!active() },
+    { id: 'file.saveAs', title: 'Save as…', group: 'File', keys: 'Ctrl+Shift+S', run: () => active() && saveDocAs(active()!), when: () => !!active() },
+    { id: 'file.saveAll', title: 'Save all', group: 'File', run: saveAll },
+    {
+      id: 'file.toUtf8',
+      title: 'Convert this file to UTF-8',
+      group: 'File',
+      run: async () => {
+        const d = active();
+        if (d && (await convertToUtf8(d))) toast('Saved as UTF-8. The file as it was is kept under Versions.');
+      },
+      when: () => active()?.encoding === 'latin1' && !!active()?.path,
+    },
+    { id: 'file.close', title: 'Close document', group: 'File', keys: 'Ctrl+W', run: () => active() && closeDoc(active()!), when: () => !!active() },
+    {
+      id: 'file.nextTab',
+      title: 'Next document',
+      group: 'Go',
+      keys: 'Ctrl+Tab,Ctrl+PageDown',
+      run: () => {
+        const i = docs.indexOf(active()!);
+        if (docs.length > 1) activate(docs[(i + 1) % docs.length]);
+      },
+    },
+    {
+      id: 'file.prevTab',
+      title: 'Previous document',
+      group: 'Go',
+      keys: 'Ctrl+Shift+Tab,Ctrl+PageUp',
+      run: () => {
+        const i = docs.indexOf(active()!);
+        if (docs.length > 1) activate(docs[(i - 1 + docs.length) % docs.length]);
+      },
+    },
+    {
+      id: 'file.delete',
+      title: '_Delete file',
+      run: async (path: string) => {
+        if (!(await confirmDialog('Move to Recycle Bin?', `${basename(path)} will be moved to the Recycle Bin. You can restore it from there.`, 'Move to Recycle Bin', true))) return;
+        const d = findDoc(path);
+        if (d) await closeDoc(d, true);
+        await backend().trash(path);
+        removeIndexed(path);
+        emit('fs:tree');
+      },
+    },
+    { id: 'file.reveal', title: 'Show this file in its folder', group: 'File', run: () => active()?.path && backend().showInFolder(active()!.path!), when: () => !!active()?.path },
+    { id: 'file.copyPath', title: 'Copy file path', group: 'File', run: () => active()?.path && navigator.clipboard.writeText(active()!.path!), when: () => !!active()?.path },
+    {
+      id: 'app.requestClose',
+      title: '_Close window',
+      run: async () => {
+        await saveAll();
+        for (const d of [...docs]) if (d.dirty && !(await closeDoc(d))) return;
+        await backend().closeWindow();
+      },
+    },
+
+    { id: 'view.sidebar', title: 'Show or hide the sidebar', group: 'View', keys: 'Ctrl+\\', run: () => setSetting('sidebar', !settings.sidebar) },
+    {
+      id: 'view.mode',
+      title: '_Set view mode',
+      run: (mode: 'live' | 'read' | 'source') => {
+        const d = active();
+        if (!d || d.handle.reviewing) return;
+        d.handle.setMode(mode);
+        emit('doc:mode', d);
+        d.view.focus();
+      },
+    },
+    { id: 'view.live', title: 'Writing view (live preview)', group: 'View', run: () => run('view.mode', 'live') },
+    { id: 'view.read', title: 'Reading view', group: 'View', keys: 'Alt+R', run: () => run('view.mode', active()?.handle.mode === 'read' ? 'live' : 'read') },
+    { id: 'view.source', title: 'Source view (plain Markdown)', group: 'View', keys: 'Ctrl+/', run: () => run('view.mode', active()?.handle.mode === 'source' ? 'live' : 'source') },
+    { id: 'view.focus', title: 'Focus mode (dim other paragraphs)', group: 'View', keys: 'F8', run: () => setSetting('focusMode', !settings.focusMode) },
+    { id: 'view.typewriter', title: 'Typewriter mode (keep the cursor centred)', group: 'View', keys: 'F9', run: () => setSetting('typewriter', !settings.typewriter) },
+    { id: 'view.numbers', title: 'Show or hide section numbers', group: 'View', run: () => setSetting('sectionNumbers', !settings.sectionNumbers) },
+    {
+      id: 'view.width',
+      title: 'Text width: fill the window, wide column, or narrow column',
+      group: 'View',
+      keys: 'Ctrl+Alt+W',
+      run: () => {
+        const next = { full: 'wide', wide: 'column', column: 'full' } as const;
+        const to = next[settings.textWidth] ?? 'full';
+        setSetting('textWidth', to);
+        toast({ full: 'Text fills the window', wide: 'Wide centred column', column: 'Narrow reading column' }[to]);
+      },
+    },
+    { id: 'view.authorship', title: 'Show or hide who wrote what', group: 'View', run: () => setSetting('showAuthorship', !settings.showAuthorship) },
+    { id: 'view.narrow', title: 'Show only this section', group: 'View', keys: 'Ctrl+Shift+L', run: withView((v) => narrowToSection(v) || toast('Put the cursor under a heading first.')) },
+    { id: 'view.widen', title: 'Show the whole document', group: 'View', run: withView((v) => v.dispatch({ effects: setNarrow.of(null) })) },
+    { id: 'view.fullscreen', title: 'Full screen', group: 'View', keys: 'F11', run: () => backend().setWindow({ fullscreen: true }) },
+    { id: 'view.bigger', title: 'Larger text', group: 'View', keys: 'Ctrl+Shift+=', run: () => setSetting('fontSize', Math.min(28, settings.fontSize + 1)) },
+    { id: 'view.smaller', title: 'Smaller text', group: 'View', keys: 'Ctrl+Shift+-', run: () => setSetting('fontSize', Math.max(12, settings.fontSize - 1)) },
+    { id: 'view.syntaxHidden', title: 'Markdown symbols: hidden until the cursor is on them', group: 'View', run: () => setSetting('syntax', 'hidden') },
+    { id: 'view.syntaxDimmed', title: 'Markdown symbols: always shown, dimmed', group: 'View', run: () => setSetting('syntax', 'dimmed') },
+    { id: 'view.syntaxShown', title: 'Markdown symbols: always shown', group: 'View', run: () => setSetting('syntax', 'shown') },
+    { id: 'view.foldAll', title: 'Fold all sections', group: 'View', run: withView((v) => foldAll(v)) },
+    { id: 'view.unfoldAll', title: 'Unfold all sections', group: 'View', run: withView((v) => unfoldAll(v)) },
+    { id: 'view.fold', title: 'Fold this section', group: 'View', run: withView((v) => foldCode(v)) },
+    { id: 'view.unfold', title: 'Unfold this section', group: 'View', run: withView((v) => unfoldCode(v)) },
+
+    // One command per built-in theme (theme.paper, theme.githubDark, …), from the list in app/themes.ts.
+    ...THEMES.map((th) => ({ id: themeCommandId(th.id), title: `${th.name} (${th.dark ? 'dark' : 'light'}: ${th.blurb})`, group: 'Theme', run: () => pickTheme(th.id) })),
+    { id: 'theme.auto', title: 'Follow Windows light and dark', group: 'Theme', run: () => setSetting('appearance', 'auto') },
+
+    { id: 'edit.undo', title: 'Undo', group: 'Edit', run: withView((v) => undo(v)) },
+    { id: 'edit.redo', title: 'Redo', group: 'Edit', run: withView((v) => redo(v)) },
+    { id: 'edit.find', title: 'Find and replace in this document', group: 'Edit', run: withView((v) => openSearchPanel(v)) },
+    { id: 'edit.bold', title: 'Bold', group: 'Format', keys: '', run: withView(toggleWrap('**')) },
+    { id: 'edit.italic', title: 'Italic', group: 'Format', run: withView(toggleWrap('*')) },
+    { id: 'edit.strike', title: 'Strikethrough', group: 'Format', run: withView(toggleWrap('~~')) },
+    { id: 'edit.highlight', title: 'Highlight', group: 'Format', run: withView(toggleWrap('==')) },
+    { id: 'edit.code', title: 'Inline code', group: 'Format', run: withView(toggleWrap('`')) },
+    { id: 'edit.link', title: 'Link', group: 'Insert', run: withView(insertLink) },
+    { id: 'edit.h1', title: 'Heading 1', group: 'Format', run: withView(setHeading(1)) },
+    { id: 'edit.h2', title: 'Heading 2', group: 'Format', run: withView(setHeading(2)) },
+    { id: 'edit.h3', title: 'Heading 3', group: 'Format', run: withView(setHeading(3)) },
+    { id: 'edit.paragraph', title: 'Plain paragraph', group: 'Format', run: withView(setHeading(0)) },
+    { id: 'edit.bullets', title: 'Bulleted list', group: 'Format', run: withView(toggleLinePrefix('bullet')) },
+    { id: 'edit.numbers', title: 'Numbered list', group: 'Format', run: withView(toggleLinePrefix('number')) },
+    { id: 'edit.tasks', title: 'Task list', group: 'Format', run: withView(toggleLinePrefix('task')) },
+    { id: 'edit.quote', title: 'Quote', group: 'Format', run: withView(toggleLinePrefix('quote')) },
+    { id: 'insert.table', title: 'Table', group: 'Insert', run: withView(insertTable) },
+    { id: 'insert.code', title: 'Code block', group: 'Insert', run: withView(insertCodeBlock) },
+    { id: 'insert.math', title: 'Maths block', group: 'Insert', run: withView(insertMathBlock) },
+    { id: 'insert.diagram', title: 'Diagram (Mermaid)', group: 'Insert', run: withView(insertMermaid) },
+    { id: 'insert.rule', title: 'Divider line', group: 'Insert', run: withView(insertRule) },
+    { id: 'insert.toc', title: 'Table of contents', group: 'Insert', run: withView(insertToc) },
+    { id: 'insert.footnote', title: 'Footnote', group: 'Insert', run: withView(insertFootnote) },
+    { id: 'insert.note', title: 'Note box', group: 'Insert', run: withView(insertCallout('note')) },
+    { id: 'insert.warning', title: 'Warning box', group: 'Insert', run: withView(insertCallout('warning')) },
+    { id: 'review.comment', title: 'Add a comment (for a reviewer or an AI helper)', group: 'Review', keys: 'Ctrl+Alt+M', run: withView(insertComment) },
+    { id: 'review.suggestInsert', title: 'Suggest an insertion', group: 'Review', run: withView(suggestChange('insert')) },
+    { id: 'review.suggestDelete', title: 'Suggest deleting the selection', group: 'Review', run: withView(suggestChange('delete')) },
+    { id: 'review.suggestReplace', title: 'Suggest replacing the selection', group: 'Review', run: withView(suggestChange('replace')) },
+    { id: 'review.acceptSuggestions', title: 'Accept all suggestions (selection or whole document)', group: 'Review', run: withView(resolveSuggestions(true)) },
+    { id: 'review.rejectSuggestions', title: 'Reject all suggestions (selection or whole document)', group: 'Review', run: withView(resolveSuggestions(false)) },
+    {
+      id: 'write.goal',
+      title: 'Set a word goal',
+      group: 'Write',
+      run: async () => {
+        const v = await promptDialog('Word goal', 'Words to aim for in a document (0 turns it off)', String(settings.wordGoal), 'Set');
+        if (v !== null) setSetting('wordGoal', Math.max(0, parseInt(v, 10) || 0));
+      },
+    },
+  );
+}
+
+/**
+ * Self-test: load each file the way the editor does, write it back out in
+ * memory, and compare with the bytes on disk. Nothing is written to disk.
+ */
+async function fidelityCheck(paths: string[]): Promise<{ checked: number; failed: string[] }> {
+  const failed: string[] = [];
+  let checked = 0;
+  for (const p of paths) {
+    try {
+      const file = await backend().readText(p);
+      const { text, eol } = splitEol(file.text);
+      const state = EditorState.create({ doc: text, extensions: [eolField.init((s) => eolStateFor(s.doc, eol))] });
+      const same = await backend().sameBytes(p, serializeDoc(state), { bom: file.bom, encoding: file.encoding });
+      checked++;
+      if (!same) failed.push(p);
+    } catch (err: any) {
+      failed.push(`${p} (${err?.message ?? err})`);
+    }
+  }
+  return { checked, failed };
+}
+
+function pickTheme(name: string) {
+  const dark = themeById(name)?.dark ?? (name === 'ink' || name.endsWith('dark'));
+  if (dark) setSetting('darkTheme', name);
+  else setSetting('lightTheme', name);
+  setSetting('appearance', dark ? 'dark' : 'light');
+  applyTheme();
+}
+
+export { pushHistory, retarget, isImage };
+
+start().catch((err) => {
+  console.error(err);
+  document.body.textContent = 'Lampnote could not start: ' + (err?.message ?? err);
+});

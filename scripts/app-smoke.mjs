@@ -1,0 +1,716 @@
+// Launches the real desktop app and checks the promises that matter most:
+//   1. Opening and saving never changes a file's bytes (tested on synthetic
+//      edge cases and, read-only, on every Markdown file under ../ ).
+//   2. Editing one sentence changes one line and nothing else.
+//   3. A change made by another program shows up live.
+//   4. PDF export produces a file.
+// Uses a temporary settings folder and a temporary work folder.
+
+import { _electron as electron } from 'playwright-core';
+import electronPath from 'electron';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const outDir = path.join(root, 'scripts', 'out');
+fs.mkdirSync(outDir, { recursive: true });
+const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'lampnote-test-data-'));
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'lampnote-test-work-'));
+const fwd = (p) => p.replace(/\\/g, '/');
+const results = [];
+const check = (name, ok, detail = '') => {
+  results.push({ name, ok, detail });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`);
+};
+
+// ---- synthetic edge cases ----
+const sample = '# Title\n\nFirst paragraph with *style*.\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nతెలుగు వచనం here.\n';
+const cases = {
+  'lf.md': Buffer.from(sample, 'utf8'),
+  'crlf.md': Buffer.from(sample.replace(/\n/g, '\r\n'), 'utf8'),
+  'mixed.md': Buffer.from(sample.replace(/\n/g, (m, i) => (i % 3 === 0 ? '\r\n' : '\n')), 'utf8'),
+  'lonecr.md': Buffer.from('a\rb\rc', 'utf8'),
+  'bom.md': Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(sample, 'utf8')]),
+  'utf16le.md': Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(sample.replace(/\n/g, '\r\n'), 'utf16le')]),
+  'no-final-newline.md': Buffer.from('# No newline at end\n\nlast line', 'utf8'),
+  'trailing-spaces.md': Buffer.from('line with two spaces  \nnext\t\n\n\n\n', 'utf8'),
+  'latin1.md': Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a, 0x80, 0x9f, 0xff, 0x0a]),
+  'empty.md': Buffer.alloc(0),
+};
+for (const [name, buf] of Object.entries(cases)) fs.writeFileSync(path.join(work, name), buf);
+
+// ---- real files (read-only) ----
+function collect(dir, out, depth = 0) {
+  if (depth > 9 || out.length >= 1500) return;
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const e of entries) {
+    if (e.isDirectory()) {
+      if (['node_modules', '.git', 'dist', 'build', '.venv', 'venv', '__pycache__'].includes(e.name) || e.name.startsWith('.')) continue;
+      collect(path.join(dir, e.name), out, depth + 1);
+    } else if (/\.(md|markdown)$/i.test(e.name) && out.length < 1500) out.push(fwd(path.join(dir, e.name)));
+  }
+}
+// By default the Markdown files of this project are used. Set LAMPNOTE_SAMPLE_DIR to a
+// folder of your own documents to check many more; they are only read, never written.
+const real = [];
+collect(process.env.LAMPNOTE_SAMPLE_DIR ? path.resolve(process.env.LAMPNOTE_SAMPLE_DIR) : root, real);
+
+// A plugin and a theme, placed in the test data folder before the app starts.
+fs.mkdirSync(path.join(userData, 'plugins', 'hello'), { recursive: true });
+fs.writeFileSync(
+  path.join(userData, 'plugins', 'hello', 'main.js'),
+  "export function activate(api) { document.documentElement.dataset.pluginHello = 'yes'; api.addCss('.plugin-hello{color:red}'); api.addCommand({ id: 'hello', title: 'Say hello', run() { api.toast('Hello'); } }); }\n",
+);
+// A second plugin that is NOT switched on: it must not run.
+fs.mkdirSync(path.join(userData, 'plugins', 'sleepy'), { recursive: true });
+fs.writeFileSync(path.join(userData, 'plugins', 'sleepy', 'main.js'), "export function activate() { document.documentElement.dataset.pluginSleepy = 'yes'; }\n");
+fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ enabledPlugins: ['hello'], aiProvider: 'ollama', aiModel: 'test-model' }));
+
+// Files for the regression checks.
+fs.writeFileSync(path.join(work, 'ai.md'), '# AI\n\nFirst sentence here.\n\nTarget sentence to replace.\n');
+fs.writeFileSync(path.join(work, 'chart.md'), '# Chart\n\n| Item | Value |\n| --- | --- |\n| Actual | 12 |\n\nText after.\n');
+fs.writeFileSync(path.join(work, 'note.md'), '# Note\n\nA calm place to write.\n');
+fs.mkdirSync(path.join(work, 'assets'));
+fs.mkdirSync(path.join(work, 'data'));
+fs.writeFileSync(path.join(work, 'assets', 'pic.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#b4532a"/></svg>');
+fs.writeFileSync(path.join(work, 'data', 'sales.csv'), 'month,sales\nJan,12\nFeb,18\n');
+fs.writeFileSync(
+  path.join(work, 'report.md'),
+  '# Report\n\n![pic](assets/pic.svg)\n\n```vega-lite\n{"data":{"url":"data/sales.csv"},"mark":"bar","encoding":{"x":{"field":"month","type":"nominal"},"y":{"field":"sales","type":"quantitative"}}}\n```\n',
+);
+fs.writeFileSync(
+  path.join(work, 'pdf.md'),
+  '# Printed heading\n\nతెలుగు వచనం in the page.\n\n## Maths\n\n$$\ne^{i\\pi} + 1 = 0\n$$\n\n## Diagram\n\n```mermaid\nflowchart LR\n  A[Write] --> B[Share]\n```\n',
+);
+fs.mkdirSync(path.join(work, 'folder'));
+fs.writeFileSync(path.join(work, 'folder', 'one.md'), '# One\n\n## Goals\n\n- First goal\n\n## Later\n\nNothing yet.\n');
+fs.writeFileSync(path.join(work, 'folder', 'two.md'), '# Two\n\nUnchanged.\n');
+
+fs.mkdirSync(path.join(userData, 'themes'), { recursive: true });
+fs.writeFileSync(path.join(userData, 'themes', 'sea.css'), ":root[data-theme='sea'] { --bg: #eef6f7; --accent: #0b7285; }\n");
+
+// A small Git repository for the Git checks.
+import { execFileSync } from 'node:child_process';
+const repo = path.join(work, 'repo');
+fs.mkdirSync(repo);
+let gitOk = true;
+try {
+  const g = (...args) => execFileSync('git', ['-C', repo, ...args], { stdio: 'pipe' });
+  g('init', '-q');
+  g('config', 'user.email', 'test@example.invalid');
+  g('config', 'user.name', 'Lampnote test');
+  fs.writeFileSync(path.join(repo, 'note.md'), '# Note\n\nFirst version.\n');
+  g('add', '.');
+  g('commit', '-q', '-m', 'first');
+  fs.writeFileSync(path.join(repo, 'note.md'), '# Note\n\nSecond version.\n');
+} catch {
+  gitOk = false;
+}
+
+// Set LAMPNOTE_EXE to test the packaged app (release/win-unpacked/Lampnote.exe)
+// instead of the development build.
+const packaged = process.env.LAMPNOTE_EXE;
+if (packaged) console.log('Testing the packaged app: ' + packaged + '\n');
+const app = await electron.launch({
+  executablePath: packaged || electronPath,
+  args: packaged ? [fwd(path.join(work, 'crlf.md'))] : [root, fwd(path.join(work, 'crlf.md'))],
+  cwd: root,
+  env: { ...process.env, LAMPNOTE_USER_DATA: userData },
+});
+const errors = [];
+try {
+  const page = await app.firstWindow();
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.waitForFunction(() => document.documentElement.dataset.ready === 'true', null, { timeout: 40000 });
+  check('App starts and opens the file given on the command line', (await page.evaluate(() => window.__lampnote.active()?.title)) === 'crlf.md');
+
+  // Windows dialogs cannot be clicked by a test, so they are answered here:
+  // "Run this code?" is answered Run, and file pickers return the path set below.
+  await app.evaluate(({ dialog }) => {
+    globalThis.__asked = [];
+    dialog.showMessageBox = async (_w, o) => {
+      globalThis.__asked.push(o?.title ?? '');
+      return { response: 0 };
+    };
+    dialog.showSaveDialog = async () => ({ canceled: !globalThis.__pick, filePath: globalThis.__pick });
+    dialog.showOpenDialog = async () => ({ canceled: !globalThis.__pick, filePaths: globalThis.__pick ? [globalThis.__pick] : [] });
+  });
+  const pick = (p) => app.evaluate((_e, v) => void (globalThis.__pick = v), p);
+  const clickButton = (text) =>
+    page.evaluate((t) => {
+      const b = [...document.querySelectorAll('.modal .btn')].find((x) => x.textContent.trim() === t);
+      b?.click();
+      return !!b;
+    }, text);
+
+  // 1) fidelity
+  const synth = Object.keys(cases).map((n) => fwd(path.join(work, n)));
+  const a = await page.evaluate((p) => window.__lampnote.fidelityCheck(p), synth);
+  check(`Open-and-save keeps every byte: ${a.checked} edge-case files`, a.failed.length === 0, a.failed.join('; '));
+  const b = await page.evaluate((p) => window.__lampnote.fidelityCheck(p), real);
+  check(`Open-and-save keeps every byte: ${b.checked} real Markdown files under ${fwd(path.resolve(root, '..'))}`, b.failed.length === 0, b.failed.slice(0, 5).join('; '));
+
+  // 2) one-sentence edit on a CRLF file
+  const crlfPath = path.join(work, 'crlf.md');
+  const before = fs.readFileSync(crlfPath);
+  await page.evaluate(async () => {
+    const d = window.__lampnote.active();
+    const text = d.view.state.doc.toString();
+    const at = text.indexOf('First paragraph');
+    d.view.dispatch({ changes: { from: at, to: at + 5, insert: 'Opening' }, userEvent: 'input.type' });
+    await window.__lampnote.run('file.save');
+    await new Promise((r) => setTimeout(r, 900));
+  });
+  const after = fs.readFileSync(crlfPath);
+  const bl = before.toString('utf8').split('\r\n');
+  const al = after.toString('utf8').split('\r\n');
+  const changed = al.filter((l, i) => l !== bl[i]).length;
+  check('Editing one sentence changes exactly one line (CRLF kept)', bl.length === al.length && changed === 1 && !/[^\r]\n/.test(after.toString('utf8')), `${changed} line(s) changed`);
+
+  // 3) a change from outside
+  fs.writeFileSync(crlfPath, Buffer.from(after.toString('utf8').replace('- two', '- two (added by another program)'), 'utf8'));
+  await page.waitForFunction(() => window.__lampnote.active().view.state.doc.toString().includes('added by another program'), null, { timeout: 8000 }).then(
+    () => check('A change by another program appears live', true),
+    () => check('A change by another program appears live', false),
+  );
+  const banner = await page.evaluate(() => document.querySelector('.banner')?.textContent ?? '');
+  check('The outside change is announced', /Another program changed this file/.test(banner), banner.slice(0, 60));
+
+  // An agent-style save: write a new file, then rename it over the old one.
+  const tmp = crlfPath + '.agent-tmp';
+  fs.writeFileSync(tmp, Buffer.from(fs.readFileSync(crlfPath, 'utf8').replace('# Title', '# Title (replaced file)'), 'utf8'));
+  fs.renameSync(tmp, crlfPath);
+  await page.waitForFunction(() => window.__lampnote.active().view.state.doc.toString().includes('(replaced file)'), null, { timeout: 8000 }).then(
+    () => check('A "replace the whole file" save is also seen', true),
+    () => check('A "replace the whole file" save is also seen', false),
+  );
+  fs.writeFileSync(crlfPath, Buffer.from(fs.readFileSync(crlfPath, 'utf8').replace('- one', '- one (second replace)'), 'utf8'));
+  await page.waitForFunction(() => window.__lampnote.active().view.state.doc.toString().includes('(second replace)'), null, { timeout: 8000 }).then(
+    () => check('Later outside changes keep arriving', true),
+    () => check('Later outside changes keep arriving', false),
+  );
+
+  // 4) folder, index, versions
+  await page.evaluate(async (dir) => {
+    const ws = await window.lampnote.invoke('readTree', dir);
+    return ws.children.length;
+  }, fwd(work));
+  const versions = await page.evaluate((p) => window.lampnote.invoke('historyList', p), fwd(crlfPath));
+  check('Earlier versions are kept without Git', versions.length >= 2, `${versions.length} versions`);
+
+  // 5) PDF
+  const pdf = path.join(outDir, 'test.pdf');
+  fs.rmSync(pdf, { force: true });
+  await page.evaluate((out) => window.lampnote.invoke('exportPdf', '', out, { pageSize: 'A4', landscape: false, margin: 18, pageNumbers: true }), fwd(pdf));
+  check('PDF export writes a file', fs.existsSync(pdf) && fs.statSync(pdf).size > 800, fs.existsSync(pdf) ? fs.statSync(pdf).size + ' bytes' : 'missing');
+
+  // 6) safety: the page cannot reach Node, and remote scripts are blocked
+  const safe = await page.evaluate(async () => {
+    const node = typeof window.require === 'function' || typeof window.process !== 'undefined';
+    let remote = 'blocked';
+    try {
+      await fetch('https://example.com/', { mode: 'no-cors' });
+      remote = 'allowed';
+    } catch {
+      /* expected */
+    }
+    return { node, remote };
+  });
+  check('The page has no Node access', safe.node === false);
+  check('The page cannot fetch from the internet', safe.remote === 'blocked');
+
+  // 6b) Git, on the temporary repository
+  if (gitOk) {
+    const note = fwd(path.join(repo, 'note.md'));
+    const git = await page.evaluate(async (p) => {
+      const info = await window.lampnote.invoke('gitInfo', p);
+      const status = await window.lampnote.invoke('gitStatus', info.repo);
+      const head = await window.lampnote.invoke('gitShow', p, 'HEAD');
+      const commit = await window.lampnote.invoke('gitCommit', info.repo, ['note.md'], 'second');
+      const log = await window.lampnote.invoke('gitLog', p);
+      return { tracked: info.tracked, branch: info.branch, changed: status.map((s) => s.path), head, commit: commit.ok, log: log.map((l) => l.message) };
+    }, note);
+    check('Git: sees the repository, the change and the last commit', git.tracked && git.changed.includes('note.md') && /First version/.test(git.head ?? ''), JSON.stringify(git.changed));
+    check('Git: commit from the app works', git.commit && git.log[0] === 'second' && git.log[1] === 'first', git.log.join(' <- '));
+  }
+
+  // 6c) running a code block (the app always asks first; this calls the runner directly)
+  const ran = await page.evaluate((cwd) => window.lampnote.invoke('runCode', 'js', 'console.log(6 * 7)', cwd), fwd(work));
+  check('Running a JavaScript code block returns its output', ran.ok && ran.output.trim() === '42', ran.output.trim().slice(0, 80));
+  const asked = await app.evaluate(() => globalThis.__asked);
+  check('Windows asks before any code is run (the page cannot skip the question)', asked.includes('Run this code?'), JSON.stringify(asked));
+
+  // 6d) plugins and custom themes
+  const ext = await page.evaluate(() => ({
+    plugin: document.documentElement.dataset.pluginHello,
+    sleepy: document.documentElement.dataset.pluginSleepy,
+    theme: !!document.querySelector('style[data-theme="sea"]'),
+  }));
+  check('A plugin that is switched on in Settings is loaded', ext.plugin === 'yes');
+  check('A plugin that is not switched on does not run', ext.sleepy === undefined);
+  check('A theme file from the themes folder is loaded', ext.theme);
+
+  // ---------------------------------------------------------------
+  // Regression checks for the problems found in the 28 Nov review.
+  // ---------------------------------------------------------------
+  const wait = (ms) => page.waitForTimeout(ms);
+  const W = (name) => fwd(path.join(work, name));
+
+  // R1) Save As onto a file that is open in another tab with unsaved edits.
+  const lfBefore = fs.readFileSync(path.join(work, 'lf.md'));
+  await page.evaluate(
+    async ([a, b]) => {
+      const P = window.__lampnote;
+      P.settings.autosave = false;
+      const A = await P.openFile(a);
+      A.view.dispatch({ changes: { from: A.view.state.doc.length, insert: '\nUNSAVED EDIT\n' }, userEvent: 'input.type' });
+      await P.openFile(b);
+    },
+    [W('lf.md'), W('bom.md')],
+  );
+  await pick(path.join(work, 'lf.md'));
+  await page.evaluate(() => window.__lampnote.run('file.saveAs'));
+  await wait(700);
+  const r1title = await page.evaluate(() => document.querySelector('.modal-head span')?.textContent ?? '');
+  await clickButton('Cancel');
+  await wait(400);
+  const r1 = await page.evaluate(() => ({
+    kept: window.__lampnote.docs.some((d) => d.dirty && d.view.state.doc.toString().includes('UNSAVED EDIT')),
+    tabs: window.__lampnote.docs.length,
+  }));
+  check('Save As onto an unsaved open document asks first', /open and not saved/.test(r1title), r1title);
+  check('Cancelling keeps the unsaved edits and the file on disk', r1.kept && fs.readFileSync(path.join(work, 'lf.md')).equals(lfBefore));
+  await page.evaluate(() => window.__lampnote.run('file.saveAs'));
+  await wait(700);
+  await clickButton('Replace it');
+  await wait(1200);
+  const r1versions = await page.evaluate(async (p) => {
+    const list = await window.lampnote.invoke('historyList', p);
+    for (const e of list) if (((await window.lampnote.invoke('historyGet', e.id, p)) ?? '').includes('UNSAVED EDIT')) return e.reason;
+    return '';
+  }, W('lf.md'));
+  check('Replacing it still keeps the unsaved edits under Versions', /Unsaved edits/.test(r1versions), r1versions);
+  await page.evaluate(() => (window.__lampnote.settings.autosave = true));
+
+  // R2) Telugu typed into a file that uses an old one-byte encoding.
+  const latinPath = path.join(work, 'latin1.md');
+  const latinBefore = fs.readFileSync(latinPath);
+  await page.evaluate(async (p) => {
+    const d = await window.__lampnote.openFile(p);
+    d.view.dispatch({ changes: { from: d.view.state.doc.length, insert: 'తెలుగు' }, userEvent: 'input.type' });
+  }, fwd(latinPath));
+  await wait(2600); // longer than the autosave delay
+  await page.evaluate(() => window.__lampnote.run('file.save'));
+  await wait(500);
+  const r2banner = await page.evaluate(() => document.querySelector('.banner.warn')?.textContent ?? '');
+  check('Telugu added to an old-encoding file is never written as wrong characters', fs.readFileSync(latinPath).equals(latinBefore));
+  check('The app explains why it has not saved and offers UTF-8', /older text encoding/.test(r2banner), r2banner.slice(0, 50));
+  await page.evaluate(() => window.__lampnote.run('file.toUtf8'));
+  await wait(1200);
+  const latinAfter = fs.readFileSync(latinPath, 'utf8');
+  check('"Save as UTF-8" stores the Telugu text and the old text correctly', latinAfter.includes('తెలుగు') && latinAfter.startsWith('café\n€Ÿÿ'), JSON.stringify(latinAfter.slice(0, 20)));
+
+  // R3) An AI suggestion applied after another program changed the document.
+  const aiPath = path.join(work, 'ai.md');
+  await page.evaluate(async (p) => {
+    const d = await window.__lampnote.openFile(p);
+    const t = d.view.state.doc.toString();
+    const at = t.indexOf('Target sentence to replace.');
+    d.view.dispatch({ selection: { anchor: at, head: at + 'Target sentence to replace.'.length } });
+    window.__lampnote.run('ai.ask');
+  }, fwd(aiPath));
+  await wait(600);
+  await page.evaluate(() => (document.querySelector('.modal textarea[aria-label="Result"]').value = 'AI REPLACEMENT.'));
+  fs.writeFileSync(aiPath, '# AI\n\nA NEW PARAGRAPH FROM ANOTHER PROGRAM, LONG ENOUGH TO SHIFT EVERYTHING BELOW IT.\n\nFirst sentence here.\n\nTarget sentence to replace.\n');
+  await page.waitForFunction(() => window.__lampnote.active().view.state.doc.toString().includes('A NEW PARAGRAPH'), null, { timeout: 8000 }).catch(() => {});
+  await clickButton('Use this');
+  await wait(500);
+  const r3 = await page.evaluate(() => window.__lampnote.active().view.state.doc.toString());
+  check(
+    'An AI suggestion still replaces the intended sentence after an outside edit',
+    r3.includes('AI REPLACEMENT.') && !r3.includes('Target sentence to replace.') && r3.includes('First sentence here.') && r3.includes('LONG ENOUGH TO SHIFT EVERYTHING BELOW IT.'),
+    JSON.stringify(r3.slice(0, 160)),
+  );
+
+  // R4) A chart stays with its own table.
+  const r4 = await page.evaluate(async (p) => {
+    const P = window.__lampnote;
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const d = await P.openFile(p);
+    const T = () => d.view.state.doc.toString();
+    const bar = () => (T().match(/bar \[[^\]]*\]/) || [])[0];
+    d.view.dispatch({ selection: { anchor: T().indexOf('| Actual') } });
+    P.run('chart.insert');
+    await wait(1800);
+    [...document.querySelectorAll('.modal .btn')].find((x) => x.textContent.trim() === 'Insert chart')?.click();
+    await wait(900);
+    const first = bar();
+    const named = /<!-- lampnote:table \w+ -->/.test(T()) && /"source":"table:t\w+"/.test(T());
+    d.view.dispatch({ changes: { from: T().indexOf('<!-- lampnote:chart'), insert: '| Item | Value |\n| --- | --- |\n| Forecast | 99 |\n\n' }, userEvent: 'input.type' });
+    await wait(1200);
+    const afterOther = bar();
+    const at = T().indexOf('| Actual | 12 |') + 11;
+    d.view.dispatch({ changes: { from: at, to: at + 2, insert: '15' }, userEvent: 'input.type' });
+    await wait(1200);
+    const afterOwn = bar();
+    const a = T().indexOf('<!-- lampnote:table');
+    const b = T().indexOf('| Actual | 15 |') + 15;
+    d.view.dispatch({ changes: { from: a, to: b, insert: '' }, userEvent: 'input.type' });
+    await wait(1000);
+    return { first, named, afterOther, afterOwn, afterGone: bar(), warn: d.host.querySelector('.cm-chart-link.is-missing')?.textContent ?? '' };
+  }, W('chart.md'));
+  check('A chart is linked to its table by name', r4.named && r4.first === 'bar [12]', r4.first);
+  check('A look-alike table placed in between does not change the chart', r4.afterOther === 'bar [12]', r4.afterOther);
+  check('The chart follows its own table', r4.afterOwn === 'bar [15]', r4.afterOwn);
+  check('When the table is removed the chart keeps its numbers and says so', r4.afterGone === 'bar [15]' && /no longer in the document/.test(r4.warn), r4.warn.slice(0, 50));
+
+  // R5) A package carries the chart data too.
+  const packOut = path.join(outDir, 'report.textpack');
+  fs.rmSync(packOut, { force: true });
+  await pick(packOut);
+  await page.evaluate(async (p) => {
+    await window.__lampnote.openFile(p);
+    window.__lampnote.run('share.bundle');
+  }, W('report.md'));
+  await wait(1200);
+  const r5list = await page.evaluate(() => document.querySelector('.modal-body')?.innerText ?? '');
+  await clickButton('Save package…');
+  await wait(2000);
+  let r5 = { names: [], md: '' };
+  if (fs.existsSync(packOut)) {
+    const { default: JSZip } = await import('jszip');
+    const zip = await JSZip.loadAsync(fs.readFileSync(packOut));
+    r5 = { names: Object.keys(zip.files), md: await zip.file('text.md').async('string') };
+  }
+  check('The package lists what will travel before saving', /pic\.svg/.test(r5list) && /sales\.csv/.test(r5list), r5list.replace(/\s+/g, ' ').slice(0, 80));
+  check('The package contains the picture and the chart data', r5.names.includes('assets/pic.svg') && r5.names.includes('assets/sales.csv'), r5.names.join(', '));
+  check('The packaged document points at the packaged data', r5.md.includes('"url":"assets/sales.csv"') && r5.md.includes('](assets/pic.svg)'));
+
+  // R6) PDF export of a real document: headings become bookmarks; Telugu and maths keep their fonts.
+  const pdfOut = path.join(outDir, 'document.pdf');
+  fs.rmSync(pdfOut, { force: true });
+  await pick(pdfOut);
+  await page.evaluate(async (p) => {
+    await window.__lampnote.openFile(p);
+    window.__lampnote.run('share.pdf');
+  }, W('pdf.md'));
+  await page.waitForFunction(() => !document.body.classList.contains('printing'), null, { timeout: 30000 }).catch(() => {});
+  for (let i = 0; i < 40 && !fs.existsSync(pdfOut); i++) await wait(500);
+  const pdfBytes = fs.existsSync(pdfOut) ? fs.readFileSync(pdfOut) : Buffer.alloc(0);
+  const pdfText = pdfBytes.toString('latin1');
+  const fonts = [...new Set([...pdfText.matchAll(/\/FontName\s*\/([^\s\/<>\[\]]+)/g)].map((m) => m[1].replace(/^[A-Z]{6}\+/, '')))];
+  check('PDF of a real document is written', pdfBytes.length > 5000, pdfBytes.length + ' bytes');
+  check('PDF has bookmarks made from the headings', /\/Outlines/.test(pdfText) && /\/Type\s*\/Page\b/.test(pdfText));
+  check('PDF keeps a Telugu font for Telugu text', fonts.some((f) => /Telugu|Nirmala|Gautami|Vani/i.test(f)), fonts.join(', ').slice(0, 120));
+  check('PDF keeps the maths fonts', fonts.some((f) => /KaTeX/i.test(f)), fonts.join(', ').slice(0, 120));
+
+  // R7) Renaming a document keeps its private notes and its earlier versions.
+  await page.evaluate(async (p) => {
+    const d = await window.__lampnote.openFile(p);
+    const at = d.view.state.doc.toString().indexOf('calm place');
+    d.view.dispatch({ selection: { anchor: at, head: at + 10 } });
+    window.__lampnote.run('notes.add');
+  }, W('note.md'));
+  await wait(500);
+  await page.evaluate(() => (document.querySelector('.modal textarea').value = 'Check this wording'));
+  await clickButton('Add note');
+  await wait(600);
+  const marksBefore = await page.evaluate(() => window.__lampnote.active().host.querySelectorAll('.cm-note-mark').length);
+  await page.evaluate((p) => window.__lampnote.run('file.rename', p), W('note.md'));
+  await wait(500);
+  await page.evaluate(() => (document.querySelector('.modal input').value = 'renamed note.md'));
+  await clickButton('Next');
+  await wait(600);
+  await clickButton('Rename');
+  await wait(1500);
+  const r7 = await page.evaluate(
+    async ([oldP, newP]) => ({
+      title: window.__lampnote.active().title,
+      marks: window.__lampnote.active().host.querySelectorAll('.cm-note-mark').length,
+      newVersions: (await window.lampnote.invoke('historyList', newP)).length,
+      oldVersions: (await window.lampnote.invoke('historyList', oldP)).length,
+    }),
+    [W('note.md'), W('renamed note.md')],
+  );
+  check('A private note survives renaming the document', marksBefore === 1 && r7.marks === 1 && r7.title === 'renamed note.md', JSON.stringify(r7));
+  check('Earlier versions follow the document to its new name', r7.newVersions >= 1 && r7.oldVersions === 0, `${r7.newVersions} at the new name, ${r7.oldVersions} at the old`);
+
+  // R8) "Changed since last read" across a folder, for a document that is not open.
+  await pick(path.join(work, 'folder'));
+  await page.evaluate(() => window.__lampnote.run('file.openFolder'));
+  await page.waitForFunction(() => window.__lampnote.index.ready && window.__lampnote.index.files.size === 2, null, { timeout: 10000 }).catch(() => {});
+  await page.evaluate(() => window.__lampnote.run('changes.show'));
+  await wait(1800);
+  const r8start = await page.evaluate(() => document.querySelector('.side-content')?.innerText ?? '');
+  fs.writeFileSync(path.join(work, 'folder', 'one.md'), '# One\n\n## Goals\n\n- First goal\n- A goal added by another program\n\n## Later\n\nNothing yet.\n');
+  await page.waitForFunction(() => /Goals/.test(document.querySelector('.side-content')?.innerText ?? ''), null, { timeout: 8000 }).catch(() => {});
+  const r8 = await page.evaluate(() => document.querySelector('.side-content')?.innerText.replace(/\s+/g, ' ') ?? '');
+  check('A new folder starts with nothing marked as changed', /Nothing has changed/.test(r8start), r8start.replace(/\s+/g, ' ').slice(0, 70));
+  check('A change to an unopened document shows up by document and heading', /1 document changed \(1 section\)/.test(r8) && /one/.test(r8) && /Goals/.test(r8) && !/Later/.test(r8), r8.slice(0, 110));
+  await page.evaluate(() => [...document.querySelectorAll('.side-content .row .label')].find((x) => x.textContent === 'Goals')?.click());
+  await wait(1500);
+  const r8review = await page.evaluate(() => ({ reviewing: window.__lampnote.active()?.handle.reviewing, title: window.__lampnote.active()?.title, changed: window.__lampnote.active()?.host.querySelectorAll('.cm-changedLine').length }));
+  check('Clicking the heading opens the document and shows exactly what changed', r8review.title === 'one.md' && r8review.reviewing === true && r8review.changed >= 1, JSON.stringify(r8review));
+  await page.evaluate(() => window.__lampnote.run('review.stop'));
+
+  // M) The menu bar. These checks cover the bar and the entries named below, not every entry.
+  await page.evaluate(() => window.__lampnote.openFile(window.__lampnote.docs.find((d) => d.path)?.path));
+  await wait(400);
+  await page.evaluate(() => window.__lampnote.active().view.focus());
+  const tops = await page.evaluate(() => [...document.querySelectorAll('.menubar-btn')].filter((b) => getComputedStyle(b).display !== 'none').map((b) => b.textContent));
+  check('The menu bar shows File, Edit, Paragraph, Format, View, Themes, Tools, Help', tops.join(' ') === 'File Edit Paragraph Format View Themes Tools Help', tops.join(' '));
+  const missing = await page.evaluate(() => window.__lampnote.missingMenuCommands());
+  check('Every menu entry points at a command that exists', missing.length === 0, missing.join(', '));
+
+  const clickTop = (label) => page.evaluate((l) => [...document.querySelectorAll('.menubar-btn')].find((b) => b.textContent === l).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })), label);
+  const rows = () => page.evaluate(() => [...document.querySelectorAll('.menubar-drop')].map((m) => [...m.querySelectorAll('.menu-item')].map((r) => r.children[1].textContent)));
+  const clickRow = (label) => page.evaluate((l) => [...document.querySelectorAll('.menubar-drop .menu-item')].find((r) => r.children[1].textContent === l)?.click(), label);
+  await clickTop('File');
+  const fileRows = (await rows())[0] ?? [];
+  check('Clicking File opens its menu', ['New document', 'Save', 'Save as…', 'Export', 'Settings'].every((x) => fileRows.includes(x)), fileRows.slice(0, 6).join(' · '));
+  await page.keyboard.press('Escape');
+  const closed = (await rows()).length === 0;
+
+  await clickTop('View');
+  await clickRow('Reading view');
+  await wait(300);
+  const m2 = await page.evaluate(() => window.__lampnote.active().handle.mode);
+  await clickTop('View');
+  const tick = await page.evaluate(() => [...document.querySelectorAll('.menubar-drop .menu-item')].filter((r) => r.getAttribute('aria-checked') === 'true').map((r) => r.children[1].textContent));
+  await clickRow('Writing view (live preview)');
+  await wait(300);
+  const m3 = await page.evaluate(() => window.__lampnote.active().handle.mode);
+  check('View → Reading view switches the view, and the menu ticks it', closed && m2 === 'read' && tick.includes('Reading view') && m3 === 'live', `${m2}, ticked: ${tick.slice(0, 3).join(' · ')}, then ${m3}`);
+
+  // Keyboard: Alt+E opens Edit, the letter S jumps to "Select all", Enter runs it. The cursor stays in the document.
+  await page.evaluate(() => window.__lampnote.active().view.focus());
+  await page.keyboard.press('Alt+KeyE');
+  const editRows = (await rows())[0] ?? [];
+  const stillInDoc = await page.evaluate(() => !!document.activeElement?.closest('.cm-content'));
+  const want = editRows.indexOf('Select all');
+  for (let i = 0; i < want; i++) await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await wait(400);
+  const sel = await page.evaluate(() => {
+    const v = window.__lampnote.active().view;
+    return { all: v.state.selection.main.from === 0 && v.state.selection.main.to === v.state.doc.length, open: document.querySelectorAll('.menubar-drop').length };
+  });
+  check('Alt+E opens Edit from the keyboard and "Select all" selects the whole document', editRows.includes('Undo') && want > 0 && stillInDoc && sel.all && sel.open === 0, JSON.stringify({ stillInDoc, ...sel }));
+  await page.evaluate(() => {
+    const v = window.__lampnote.active().view;
+    v.dispatch({ selection: { anchor: 0 } });
+  });
+
+  // A sub-menu: Text width → Wide column.
+  await clickTop('View');
+  await page.evaluate(() => [...document.querySelectorAll('.menubar-drop .menu-item')].find((r) => r.children[1].textContent === 'Text width').dispatchEvent(new MouseEvent('mouseenter')));
+  await clickRow('Wide column in the centre');
+  await wait(200);
+  const width = await page.evaluate(() => ({ setting: window.__lampnote.settings.textWidth, attr: document.documentElement.dataset.width }));
+  check('A sub-menu entry works (View → Text width → Wide column)', width.setting === 'wide' && width.attr === 'wide', JSON.stringify(width));
+  await page.evaluate(() => window.__lampnote.run('view.widthFull'));
+
+  // One button instead of the words.
+  await page.evaluate(() => window.__lampnote.run('view.menubar'));
+  const compact = await page.evaluate(() => ({
+    words: [...document.querySelectorAll('.menubar-btn')].filter((b) => getComputedStyle(b).display !== 'none').length,
+    button: getComputedStyle(document.querySelector('.menubar-compact')).display !== 'none',
+  }));
+  await page.evaluate(() => document.querySelector('.menubar-compact').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })));
+  const compactRows = (await rows())[0] ?? [];
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.__lampnote.run('view.menubar'));
+  check('The menu bar can shrink to one button that holds all eight menus', compact.words === 0 && compact.button && compactRows.join(' ') === 'File Edit Paragraph Format View Themes Tools Help', compactRows.join(' '));
+
+  // T) Every built-in theme can be switched on from its command and really changes the colours.
+  const themeFacts = await page.evaluate(async () => {
+    const out = [];
+    for (const th of window.__lampnote.themes) {
+      const cmd = 'theme.' + th.id.replace(/-(\w)/g, (_m, ch) => ch.toUpperCase());
+      window.__lampnote.run(cmd);
+      await new Promise((r) => setTimeout(r, 60));
+      const root = document.documentElement;
+      // The packaged build shortens "#ffffff" to "#fff": write both the long way before comparing.
+      const bg = getComputedStyle(root).getPropertyValue('--bg').trim().toLowerCase().replace(/^#(\w)(\w)(\w)$/, '#$1$1$2$2$3$3');
+      out.push({ id: th.id, ok: root.dataset.theme === th.id && bg === th.bg.toLowerCase() && root.dataset.dark === String(th.dark), bg });
+    }
+    return out;
+  });
+  const badThemes = themeFacts.filter((t) => !t.ok);
+  check(`All ${themeFacts.length} themes switch on and set their own colours`, themeFacts.length === 15 && badThemes.length === 0, badThemes.length ? JSON.stringify(badThemes) : themeFacts.map((t) => t.id).join(' '));
+  const themeRows = await (async () => {
+    await clickTop('Themes');
+    const r = (await rows())[0] ?? [];
+    await page.keyboard.press('Escape');
+    return r;
+  })();
+  check('The Themes menu lists every theme', themeFacts.every((t) => themeRows.some((r) => r.toLowerCase().startsWith(t.id.replace('-', ' ')))), `${themeRows.length} entries`);
+
+  // B) The end of a document: a little room under the last line, not half a window of nothing.
+  // Measured as the padding the editor adds after the last line, with typewriter mode off and on.
+  const tail = await page.evaluate(async () => {
+    const pad = () => Math.round(parseFloat(getComputedStyle(window.__lampnote.active().view.contentDOM).paddingBottom));
+    const normal = pad();
+    window.__lampnote.run('view.typewriter');
+    await new Promise((r) => setTimeout(r, 150));
+    const typewriter = pad();
+    window.__lampnote.run('view.typewriter');
+    await new Promise((r) => setTimeout(r, 150));
+    return { normal, typewriter, after: pad(), window: innerHeight };
+  });
+  check(
+    'Empty room under the last line is small (under a fifth of the window); typewriter mode keeps its larger room',
+    tail.normal >= 60 && tail.normal < tail.window * 0.2 && tail.typewriter > tail.window * 0.4 && tail.after === tail.normal,
+    JSON.stringify(tail),
+  );
+
+  // A) Other AI services. A pretend service on this computer stands in for a real one,
+  // so no real key and no internet are used. What this cannot show: that each real
+  // service (Gemini, Groq, …) accepts the requests. That needs a real key.
+  {
+    const http = await import('node:http');
+    const seen = [];
+    const server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        seen.push({ url: req.url, auth: req.headers.authorization || '' });
+        if (req.url === '/v1/models') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ data: [{ id: 'zeta-chat' }, { id: 'text-embedding-9' }, { id: 'alpha-chat:free' }, { id: 'limited' }] }));
+        }
+        if (req.url === '/v1/chat/completions') {
+          const model = JSON.parse(body).model;
+          if (model === 'limited') {
+            res.writeHead(429, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ error: { message: 'quota exceeded' } }));
+          }
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          for (const part of ['Hel', 'lo ', 'తెలుగు']) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: part } }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
+          return res.end();
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const address = `http://127.0.0.1:${server.address().port}/v1`;
+    try {
+      const ai = await page.evaluate(async (address) => {
+        const b = window.__lampnote.backend;
+        const services = await b.aiProviders();
+        await b.setAiKey('custom', 'made-up-key-for-the-test');
+        const after = await b.aiProviders();
+        const models = await b.aiModels('custom', address);
+        const ask = (model, where) =>
+          new Promise((resolve) => {
+            const id = 'test-' + model + '-' + Math.random().toString(36).slice(2);
+            let text = '';
+            b.onAiEvent((e) => {
+              if (e.id !== id) return;
+              if (e.type === 'delta') text += e.text;
+              else resolve({ type: e.type, text: e.type === 'error' ? e.text : text });
+            });
+            b.aiStart({ id, provider: 'custom', model, system: 'Be brief.', messages: [{ role: 'user', content: 'Say hello.' }] }, where);
+          });
+        const good = await ask('zeta-chat', address);
+        const limited = await ask('limited', address);
+        const unsafe = await ask('zeta-chat', 'http://example.com/v1');
+        const noKey = await new Promise((resolve) => {
+          const id = 'test-nokey';
+          b.onAiEvent((e) => e.id === id && e.type !== 'delta' && resolve(e));
+          b.aiStart({ id, provider: 'groq', model: 'any', system: '', messages: [{ role: 'user', content: 'hi' }] }, '');
+        });
+        await b.setAiKey('custom', '');
+        const removed = (await b.aiProviders()).find((p) => p.id === 'custom').hasKey;
+        return { services, hasKeyAfter: after.find((p) => p.id === 'custom').hasKey, leaked: JSON.stringify(after).includes('made-up-key'), models, good, limited, unsafe, noKey, removed };
+      }, address);
+      const ids = ai.services.map((p) => p.id);
+      const free = ai.services.filter((p) => p.free === true).map((p) => p.id);
+      check(
+        'AI services: Claude, Gemini, Groq, OpenRouter, Mistral, Cerebras, OpenAI, Grok and "another service" are offered; the free ones are marked',
+        ['anthropic', 'gemini', 'groq', 'openrouter', 'mistral', 'cerebras', 'openai', 'xai', 'custom'].every((x) => ids.includes(x)) && free.join(' ') === 'gemini groq openrouter mistral cerebras',
+        `free: ${free.join(' ')}`,
+      );
+      check('A saved key is reported as saved and never sent back to the page', ai.hasKeyAfter === true && ai.leaked === false && ai.removed === false);
+      check('The model list leaves out non-chat models and puts free ones first', ai.models.join(' ') === 'alpha-chat:free limited zeta-chat', ai.models.join(' '));
+      check('An answer streams in from an OpenAI-compatible service, Telugu included', ai.good.type === 'done' && ai.good.text === 'Hello తెలుగు', JSON.stringify(ai.good));
+      const chatCall = seen.find((s) => s.url === '/v1/chat/completions');
+      check('The key travels only as the sign-in header of that service', chatCall?.auth === 'Bearer made-up-key-for-the-test', chatCall?.auth ? 'Bearer …' : 'no header');
+      check('A used-up limit is explained in plain words', ai.limited.type === 'error' && /too many requests|limit/i.test(ai.limited.text), ai.limited.text.slice(0, 90));
+      check('A key is never sent to a plain http:// address on the internet', ai.unsafe.type === 'error' && /https/.test(ai.unsafe.text) && !seen.some((s) => /example\.com/.test(s.url)), ai.unsafe.text.slice(0, 80));
+      check('Asking a service that has no saved key says so instead of sending anything', ai.noKey.type === 'error' && /No key for Groq/.test(ai.noKey.text), ai.noKey.text);
+      const keyOnDisk = fs.existsSync(path.join(userData, 'keys', 'custom.key'));
+      check('Removing a key deletes its file', keyOnDisk === false);
+    } finally {
+      server.close();
+    }
+  }
+
+  // 7) look
+  await page.evaluate(() => window.__lampnote.run('theme.paper'));
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: path.join(outDir, 'app-paper.png') });
+  const startup = await page.evaluate(() => Math.round(performance.now()));
+  console.log(`\nScreenshot: ${fwd(path.join(outDir, 'app-paper.png'))}  (page alive for ${startup} ms)`);
+  // The blocked request to example.com above is expected to log a refusal.
+  const unexpected = errors.filter((e) => !e.includes('example.com'));
+  check('No unexpected errors were logged by the page', unexpected.length === 0, unexpected.slice(0, 3).join(' | '));
+} finally {
+  await app.close().catch(() => {});
+  fs.rmSync(userData, { recursive: true, force: true });
+  fs.rmSync(work, { recursive: true, force: true });
+}
+
+// N) The app used to be called "Patram". On the first start under the new name
+// it copies what the old name kept, leaves the old folder alone, and does not
+// copy the saved AI key. Uses a made-up pair of folders, never the real ones.
+{
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'lampnote-test-rename-'));
+  const old = path.join(base, 'Patram');
+  const fresh = path.join(base, 'Lampnote');
+  fs.mkdirSync(path.join(old, 'store'), { recursive: true });
+  fs.mkdirSync(path.join(old, 'history', 'abc'), { recursive: true });
+  fs.writeFileSync(path.join(old, 'settings.json'), JSON.stringify({ fontSize: 21, lightTheme: 'mist', appearance: 'light' }));
+  fs.writeFileSync(path.join(old, 'store', 'notes.json'), '{"kept":true}');
+  fs.writeFileSync(path.join(old, 'history', 'abc', 'index.json'), '[]');
+  fs.writeFileSync(path.join(old, 'anthropic.key'), 'made-up-for-the-test');
+  const env = { ...process.env };
+  delete env.LAMPNOTE_USER_DATA;
+  const flag = `--user-data-dir=${fresh}`;
+  const app2 = await electron.launch({ executablePath: packaged || electronPath, args: packaged ? [flag] : [root, flag], cwd: root, env });
+  try {
+    const page2 = await app2.firstWindow();
+    await page2.waitForFunction(() => document.documentElement.dataset.ready === 'true', null, { timeout: 40000 });
+    const got = await page2.evaluate(() => ({ size: window.__lampnote.settings.fontSize, theme: window.__lampnote.settings.lightTheme, title: document.title }));
+    const facts = {
+      ...got,
+      notes: fs.existsSync(path.join(fresh, 'store', 'notes.json')),
+      versions: fs.existsSync(path.join(fresh, 'history', 'abc', 'index.json')),
+      keyCopied: fs.existsSync(path.join(fresh, 'anthropic.key')),
+      oldStillThere: fs.readFileSync(path.join(old, 'settings.json'), 'utf8').includes('"fontSize":21') && fs.existsSync(path.join(old, 'anthropic.key')),
+    };
+    check(
+      'Settings, notes and versions kept under the old name are carried over; the old folder and the AI key are left alone',
+      facts.size === 21 && facts.theme === 'mist' && facts.notes && facts.versions && !facts.keyCopied && facts.oldStillThere,
+      JSON.stringify(facts),
+    );
+    check('The window is titled Lampnote', /Lampnote/.test(facts.title), facts.title);
+  } finally {
+    await app2.close().catch(() => {});
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+}
+
+const failed = results.filter((r) => !r.ok);
+console.log(`\n${results.length - failed.length} of ${results.length} checks passed.`);
+process.exit(failed.length ? 1 : 0);

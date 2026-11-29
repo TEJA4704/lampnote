@@ -1,0 +1,101 @@
+# Lampnote
+
+**A calm Markdown editor for Windows that never changes a line you did not touch.**
+
+You write in one quiet column. Headings, tables, charts, diagrams and maths show as you type. The file on disk stays plain Markdown, byte for byte, so Git diffs stay small and every other tool can still read it.
+
+![Lampnote showing a document with a table and a task list](docs/screenshots/editor-paper.png)
+
+## Why another Markdown editor
+
+Most editors that show Markdown "live" quietly rewrite your file: line endings change, tables get re-aligned, a final newline appears. Lampnote treats the file as the truth and only decorates it.
+
+- **Faithful.** Line endings (LF, CRLF, mixed), byte-order mark, encoding and the final newline are kept. Edit one sentence and exactly one line changes.
+- **Nothing is thrown away.** Every open, save and outside change leaves a copy under *Versions*, with no Git needed.
+- **Safe to open anything.** A document cannot run scripts or load code from the internet. Pictures from the internet stay off until you allow them.
+- **Private by default.** No account, no telemetry, no cloud. The AI helper is optional and sends nothing until you ask.
+
+## What it does
+
+| | |
+|---|---|
+| **Write** | Live preview, reading view and source view. Tables edited cell by cell. Slash menu, smart paste, focus and typewriter modes, Vim keys. |
+| **Draw** | Mermaid diagrams (click to edit), charts from a table or CSV, Graphviz, KaTeX maths, mind map of the document. |
+| **Organise** | Folder sidebar, outline, search, backlinks, tags and open tasks, note graph, rename a file or heading with links updated. |
+| **Review** | See what another program changed, three-way merge, comments and suggestions in the file, private notes outside it, "changed since I last read". |
+| **Share** | PDF with bookmarks, HTML, Word, EPUB and LaTeX through Pandoc, slides, a GitHub preview, a package with its pictures and chart data. |
+| **Look** | Fifteen themes, three text widths, a menu bar that can fold to one button. |
+| **AI helper** | A model on your own PC, or your own key for Claude, Gemini, Groq, OpenRouter, Mistral, Cerebras, OpenAI, Grok, or any OpenAI-compatible address. |
+| **Git** | Status, compare with the last commit, commit, pull and push. |
+
+| Midnight | Gazette |
+|---|---|
+| ![Dark blue theme](docs/screenshots/editor-midnight.png) | ![Newspaper theme](docs/screenshots/editor-gazette.png) |
+
+## Install
+
+1. Download `Lampnote Setup x.y.z.exe` from the [Releases](https://github.com/TEJA4704/lampnote/releases) page.
+2. Run it. Windows will show a blue "Windows protected your PC" box, because the installer is not signed with a paid certificate. Choose **More info**, then **Run anyway**.
+3. Open any `.md` file, or a folder of them.
+
+Every release is built by GitHub from this source, not on a private computer, and ships with checksums and a build record you can verify. [docs/SIGNING.md](docs/SIGNING.md) explains how, and what is being done about the warning.
+
+Windows 10 or 11, 64-bit. Settings, versions and notes live in `%APPDATA%\Lampnote`, never inside your folders.
+
+## The AI helper
+
+It is off until you choose where it runs: **Settings → AI helper**.
+
+![The AI settings with a free service chosen](docs/screenshots/settings-ai.png)
+
+| Where | Cost | Your text goes to |
+|---|---|---|
+| A model on this computer (Ollama) | Free | Nowhere. It stays on your PC. |
+| Google Gemini, Groq, OpenRouter, Mistral, Cerebras | Free tier with limits, then paid | That service |
+| Anthropic (Claude), OpenAI, xAI (Grok) | Paid per use | That service |
+| Another service | Depends | The address you type |
+
+- You bring your own key. It is encrypted on your PC with the Windows key store, sent only to its own service, and never shown again.
+- Free tiers change often, so the app names no numbers. Check the service's own page. Some free tiers may use what you send to improve their products; the app says so where that is known.
+- What the AI writes is marked as AI-written, and *Compare* shows exactly what changed before you keep it.
+
+## Keys worth knowing
+
+| Key | Does |
+|---|---|
+| `Alt` | Light the menu bar (`Alt+F` opens File, and so on) |
+| `Ctrl+Shift+P` | All commands |
+| `Ctrl+P` · `Ctrl+Shift+O` | Find a document · jump to a section |
+| `Ctrl+/` · `Alt+R` | Source view · reading view |
+| `Ctrl+Alt+W` | Text fills the window · wide column · narrow column |
+| `Ctrl+J` | AI chat |
+| `Ctrl+Shift+E` | Export PDF |
+| `/` at the start of a line | Insert a table, chart, diagram, picture… |
+
+## Build it yourself
+
+```
+npm ci
+npm run build
+npm run app:run        # start the desktop app
+npm run test:app       # the automated checks, on the real app
+npm run dist           # build the installer into release/
+```
+
+Node 22 or newer. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) describes how the code is laid out, what the checks cover and what they do not.
+
+## Where it stands
+
+This is version 0.1, written for one person's daily use and then opened up. Be kind to it.
+
+- **Checked automatically on the packaged app:** file fidelity, live reload of outside changes, versions, PDF export, Git, the safety limits on documents, the menu bar, themes, and the AI helper against a stand-in service.
+- **Not yet tried:** each real AI service with a real key, Pandoc exports, pull and push, typing through an input method (for example Telugu), the Windows installer upgrade path.
+- **Not built:** macOS and Linux builds, mobile, file encryption, a plugin store.
+
+Bug reports are welcome. Please say what you did, what you expected and what happened.
+
+## Licence
+
+[MIT](LICENSE). Lampnote is built from many open-source libraries and fonts; they are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+Lampnote is an independent project. It is not connected with Typora, Obsidian or any of the AI services it can talk to.

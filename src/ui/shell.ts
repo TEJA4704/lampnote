@@ -1,0 +1,418 @@
+// The window frame: title bar with tabs, sidebar, stage, right panel and
+// status bar. It only arranges things; panels and features fill it in.
+
+import { backend } from '../backend/api';
+import { debounce, emit, on } from '../app/bus';
+import { activeTheme, isDark, runtime, setSetting, settings } from '../app/settings';
+import { run } from '../app/commands';
+import { active, activate, closeDoc, docs, markSeen, resolveConflict, type Doc } from '../app/docs';
+import { describeEol } from '../core/fidelity';
+import { eolField, hasFresh } from '../editor/extras';
+import { scanOf } from '../editor/context';
+import { append, clear, h, icon, iconButton } from './dom';
+import { openMenu } from './overlays';
+import { buildMenuBar } from './menubar';
+import { APP_NAME } from '../app/name';
+
+export interface PanelDef {
+  id: string;
+  title: string;
+  icon: string;
+  render(el: HTMLElement): void | (() => void);
+}
+
+const sidePanels: PanelDef[] = [];
+const rightPanels: PanelDef[] = [];
+let els: {
+  app: HTMLElement;
+  tabs: HTMLElement;
+  sideTabs: HTMLElement;
+  sideContent: HTMLElement;
+  right: HTMLElement;
+  status: HTMLElement;
+  banners: HTMLElement;
+  editors: HTMLElement;
+  modes: HTMLElement;
+  overlayHost: HTMLElement;
+};
+let sideCleanup: void | (() => void);
+let rightCleanup: void | (() => void);
+
+export function registerSidePanel(p: PanelDef) {
+  sidePanels.push(p);
+}
+
+export function registerRightPanel(p: PanelDef) {
+  rightPanels.push(p);
+}
+
+export function shellEls() {
+  return els;
+}
+
+export function buildShell(root: HTMLElement) {
+  const tabs = h('div', { class: 'tabs', role: 'tablist' });
+  const modes = h('div', { class: 'seg', role: 'group', 'aria-label': 'View mode' });
+  const titlebar = h(
+    'header',
+    { class: 'titlebar' },
+    iconButton('panelLeft', 'Show or hide the sidebar (Ctrl+\\)', () => run('view.sidebar')),
+    buildMenuBar(),
+    tabs,
+    modes,
+    iconButton('sparkles', 'AI helper (Ctrl+J)', () => run('ai.panel')),
+    iconButton('search', 'All commands (Ctrl+Shift+P)', () => run('palette.commands')),
+    iconButton('settings', 'Settings (Ctrl+,)', () => run('app.settings')),
+  );
+
+  const sideTabs = h('nav', { class: 'side-tabs', 'aria-label': 'Sidebar sections' });
+  const sideContent = h('div', { class: 'side-content' });
+  const sidebar = h('aside', { class: 'sidebar', 'aria-label': 'Sidebar' }, sideTabs, sideContent);
+  const banners = h('div', { class: 'banner-host' });
+  const editors = h('div', { class: 'editors' });
+  const empty = h(
+    'div',
+    { class: 'empty-state' },
+    h('h1', null, APP_NAME),
+    h('p', null, 'A calm place to read and write Markdown. Your files stay exactly as they are unless you change them.'),
+    h(
+      'div',
+      { class: 'empty-actions' },
+      h('button', { class: 'btn primary', onclick: () => run('file.openFolder') }, icon('folderOpen'), 'Open a folder'),
+      h('button', { class: 'btn', onclick: () => run('file.open') }, icon('fileText'), 'Open a file'),
+      h('button', { class: 'btn', onclick: () => run('file.new') }, icon('plus'), 'New document'),
+    ),
+    h('p', null, h('kbd', null, 'Ctrl'), ' ', h('kbd', null, 'P'), ' find a file   ', h('kbd', null, 'Ctrl'), ' ', h('kbd', null, 'Shift'), ' ', h('kbd', null, 'P'), ' all commands'),
+  );
+  const stage = h('main', { class: 'stage' }, banners, editors, empty);
+  const right = h('aside', { class: 'right-panel', 'aria-label': 'Side panel' });
+  const leftResizer = h('div', { class: 'resizer left' });
+  const rightResizer = h('div', { class: 'resizer right' });
+  const body = h('div', { class: 'body' }, sidebar, leftResizer, stage, rightResizer, right);
+  const status = h('footer', { class: 'status' });
+  const overlayHost = h('div', { class: 'overlay-host' });
+  const app = h('div', { class: 'app no-docs' }, titlebar, body, status, overlayHost);
+  root.appendChild(app);
+  els = { app, tabs, sideTabs, sideContent, right, status, banners, editors, modes, overlayHost };
+
+  drag(leftResizer, (dx, start) => setSetting('sidebarWidth', Math.max(190, Math.min(520, start + dx))), () => settings.sidebarWidth);
+  drag(rightResizer, (dx, start) => setSetting('rightWidth', Math.max(260, Math.min(760, start - dx))), () => settings.rightWidth);
+
+  // Calm chrome: controls fade while you type and return when the mouse moves.
+  let typing = false;
+  const wake = () => {
+    if (typing) {
+      typing = false;
+      app.classList.remove('is-typing');
+    }
+  };
+  window.addEventListener('mousemove', wake, { passive: true });
+  window.addEventListener('blur', wake);
+  on('doc:changed', (_doc: Doc, userEdit: boolean) => {
+    if (userEdit && settings.calmChrome && !typing) {
+      typing = true;
+      app.classList.add('is-typing');
+    }
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.altKey || e.key === 'Escape') wake();
+  });
+
+  on('docs:changed', () => {
+    renderTabs();
+    renderStatus();
+  });
+  on('doc:active', () => {
+    renderTabs();
+    renderModes();
+    renderStatus();
+    renderBanners();
+    refreshPanels();
+  });
+  on('doc:selection', debounce(renderStatus, 120));
+  on('doc:changed', debounce(renderStatus, 250));
+  on('doc:conflict', renderBanners);
+  on('doc:outside', renderBanners);
+  on('doc:mode', () => {
+    renderModes();
+    renderBanners();
+  });
+  on('settings', (key: string) => {
+    if (['sidebar', 'sidebarWidth', 'rightWidth', 'sidebarTab', 'rightPanel'].includes(key)) applyLayout();
+  });
+  applyLayout();
+  renderTabs();
+  renderModes();
+  renderStatus();
+}
+
+function drag(el: HTMLElement, move: (dx: number, start: number) => void, startValue: () => number) {
+  el.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    const x0 = e.clientX;
+    const start = startValue();
+    el.classList.add('dragging');
+    const onMove = (ev: MouseEvent) => move(ev.clientX - x0, start);
+    const onUp = () => {
+      el.classList.remove('dragging');
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  });
+}
+
+let shownSide = '';
+let shownRight = '';
+
+export function applyLayout() {
+  const { app } = els;
+  app.classList.toggle('no-sidebar', !settings.sidebar);
+  app.classList.toggle('has-right', !!settings.rightPanel);
+  app.style.setProperty('--sidebar-width', settings.sidebarWidth + 'px');
+  app.style.setProperty('--right-width', settings.rightWidth + 'px');
+  renderSideTabs();
+  if (shownSide !== settings.sidebarTab || !settings.sidebar) renderSide();
+  if (shownRight !== settings.rightPanel) renderRight();
+}
+
+function renderSideTabs() {
+  clear(els.sideTabs);
+  for (const p of sidePanels) {
+    els.sideTabs.append(
+      iconButton(p.icon, p.title, () => setSetting('sidebarTab', p.id), settings.sidebarTab === p.id ? 'on' : ''),
+    );
+  }
+}
+
+function renderSide() {
+  if (typeof sideCleanup === 'function') sideCleanup();
+  sideCleanup = undefined;
+  clear(els.sideContent);
+  shownSide = settings.sidebarTab;
+  if (!settings.sidebar) return;
+  const p = sidePanels.find((x) => x.id === settings.sidebarTab) ?? sidePanels[0];
+  if (p) sideCleanup = p.render(els.sideContent);
+}
+
+function renderRight() {
+  if (typeof rightCleanup === 'function') rightCleanup();
+  rightCleanup = undefined;
+  clear(els.right);
+  shownRight = settings.rightPanel;
+  const p = rightPanels.find((x) => x.id === settings.rightPanel);
+  if (!p) return;
+  const body = h('div', { class: 'panel-body' });
+  els.right.append(
+    h(
+      'div',
+      { class: 'panel-head' },
+      icon(p.icon),
+      h('span', null, p.title),
+      h('span', { class: 'grow' }),
+      ...rightPanels.filter((x) => x.id !== p.id).map((x) => iconButton(x.icon, x.title, () => setSetting('rightPanel', x.id))),
+      iconButton('x', 'Close panel', () => setSetting('rightPanel', '')),
+    ),
+    body,
+  );
+  rightCleanup = p.render(body);
+}
+
+/** Re-render the open panels (after the active document changes). */
+export function refreshPanels() {
+  renderSide();
+  renderRight();
+}
+
+export function showSide(id: string) {
+  if (!settings.sidebar) setSetting('sidebar', true);
+  if (settings.sidebarTab !== id) setSetting('sidebarTab', id);
+  else renderSide();
+}
+
+export function toggleRight(id: string) {
+  setSetting('rightPanel', settings.rightPanel === id ? '' : id);
+}
+
+export function showRight(id: string) {
+  if (settings.rightPanel !== id) setSetting('rightPanel', id);
+}
+
+function renderTabs() {
+  const { tabs, app } = els;
+  clear(tabs);
+  app.classList.toggle('no-docs', docs.length === 0);
+  tabs.classList.toggle('single', docs.length <= 1);
+  const cur = active();
+  for (const d of docs) {
+    const tab = h(
+      'div',
+      {
+        class: 'tab' + (d === cur ? ' active' : '') + (d.dirty ? ' dirty' : ''),
+        role: 'tab',
+        tabindex: '0',
+        'aria-selected': String(d === cur),
+        title: d.path ?? d.title,
+        onclick: () => activate(d),
+        onauxclick: (e: MouseEvent) => {
+          if (e.button === 1) closeDoc(d);
+        },
+        oncontextmenu: (e: MouseEvent) => {
+          e.preventDefault();
+          openMenu(e.clientX, e.clientY, [
+            { label: 'Close', run: () => closeDoc(d) },
+            { label: 'Close others', run: async () => { for (const o of [...docs]) if (o !== d) await closeDoc(o); } },
+            'sep',
+            { label: 'Copy path', run: () => navigator.clipboard?.writeText(d.path ?? d.title) },
+            { label: 'Show in folder', run: () => d.path && backend().showInFolder(d.path) },
+          ]);
+        },
+      },
+      h('span', { class: 'tab-dot', title: 'Not saved yet' }),
+      h('span', { class: 'tab-name' }, d.title.replace(/\.(md|markdown)$/i, '')),
+      h(
+        'button',
+        {
+          class: 'tab-close',
+          title: 'Close (Ctrl+W)',
+          'aria-label': 'Close ' + d.title,
+          onclick: (e: MouseEvent) => {
+            e.stopPropagation();
+            closeDoc(d);
+          },
+        },
+        icon('x', 12),
+      ),
+    );
+    tabs.append(tab);
+  }
+  backend().setWindow({ title: cur ? `${cur.title} — ${APP_NAME}` : APP_NAME }).catch(() => {});
+}
+
+function renderModes() {
+  const { modes } = els;
+  clear(modes);
+  const cur = active();
+  const mode = cur?.handle.reviewing ? 'review' : (cur?.handle.mode ?? 'live');
+  const btn = (id: string, label: string, title: string) =>
+    h('button', { class: mode === id ? 'on' : '', title, 'aria-pressed': String(mode === id), onclick: () => run('view.mode', id) }, label);
+  modes.append(btn('live', 'Write', 'Write with live preview'), btn('read', 'Read', 'Reading view (Alt+R)'), btn('source', 'Source', 'Plain Markdown source (Ctrl+/)'));
+  modes.style.visibility = cur ? 'visible' : 'hidden';
+}
+
+export function renderBanners() {
+  const { banners } = els;
+  clear(banners);
+  const d = active();
+  if (!d) return;
+  if (d.conflict !== null) {
+    banners.append(
+      h(
+        'div',
+        { class: 'banner warn', role: 'alert' },
+        icon('shield'),
+        h('span', { class: 'grow' }, 'This file changed on disk while you had unsaved edits, and the two versions overlap.'),
+        h('button', { class: 'btn small', onclick: () => run('review.conflict') }, 'Compare'),
+        h('button', { class: 'btn small', onclick: () => resolveConflict(d, 'mine') }, 'Keep mine'),
+        h('button', { class: 'btn small', onclick: () => resolveConflict(d, 'disk') }, 'Use the disk version'),
+      ),
+    );
+  }
+  if (d.encodingBlocked) {
+    banners.append(
+      h(
+        'div',
+        { class: 'banner warn', role: 'alert' },
+        icon('shield'),
+        h('span', { class: 'grow' }, 'This file is in an older text encoding that cannot store some of the characters now in it (Telugu, for example). Nothing has been written since they were added.'),
+        h('button', { class: 'btn small primary', onclick: () => run('file.toUtf8') }, 'Save as UTF-8'),
+      ),
+    );
+  }
+  if (d.handle.reviewing && d.review) {
+    banners.append(
+      h(
+        'div',
+        { class: 'banner' },
+        icon('history'),
+        h('span', { class: 'grow' }, d.review.label + ' Green is new, red is what was there before. Use the buttons beside each change.'),
+        h('button', { class: 'btn small', onclick: () => run('review.acceptAll') }, 'Keep everything'),
+        h('button', { class: 'btn small', onclick: () => run('review.rejectAll') }, 'Undo everything'),
+        h('button', { class: 'btn small primary', onclick: () => run('review.stop') }, 'Done'),
+      ),
+    );
+  } else if (d.outsideChanges > 0 && hasFresh(d.view.state)) {
+    banners.append(
+      h(
+        'div',
+        { class: 'banner' },
+        icon('refresh'),
+        h('span', { class: 'grow' }, 'Another program changed this file. The changed lines have a bar beside them.'),
+        h('button', { class: 'btn small', onclick: () => run('review.outside') }, 'Review changes'),
+        h('button', { class: 'btn small', onclick: () => markSeen(d) }, 'Mark as seen'),
+      ),
+    );
+  }
+}
+
+function renderStatus() {
+  const { status } = els;
+  clear(status);
+  const d = active();
+  if (!d) return;
+  const state = d.view.state;
+  const sc = scanOf(state);
+  const sel = state.selection.main;
+  const line = state.doc.lineAt(sel.head);
+  const selected = sel.empty ? '' : ` · ${state.sliceDoc(sel.from, sel.to).trim().split(/\s+/).filter(Boolean).length} selected`;
+  const minutes = Math.max(1, Math.round(sc.words / 230));
+  const goal = settings.wordGoal > 0 ? ` / ${settings.wordGoal}` : '';
+  const eol = state.field(eolField);
+  append(status, [
+    h('span', { role: 'button', title: 'Word count. Click to set a goal.', onclick: () => run('write.goal') }, `${sc.words.toLocaleString()}${goal} words${selected}`),
+    h('span', null, `${minutes} min read`),
+    h('span', null, `Line ${line.number}, column ${sel.head - line.from + 1}`),
+    h('span', { class: 'grow' }),
+    d.conflict !== null || d.encodingBlocked ? h('span', { style: { color: 'var(--warn)' } }, 'Needs your choice') : null,
+    h('span', null, d.dirty ? (settings.autosave && d.path && !d.encodingBlocked && d.conflict === null ? 'Saving…' : 'Not saved') : d.path ? 'Saved' : 'New'),
+    h('span', { title: 'Line endings are kept exactly as the file has them' }, describeEol(eol.dominant) + (eol.marks.size ? ' (mixed)' : '')),
+    h('span', { title: 'Text encoding' }, (d.encoding === 'utf8' ? 'UTF-8' : d.encoding === 'latin1' ? 'Bytes kept' : 'UTF-16') + (d.bom ? ' BOM' : '')),
+  ]);
+}
+
+// ---------- theme ----------
+
+let customStyle: HTMLStyleElement | null = null;
+
+export function applyTheme() {
+  const root = document.documentElement;
+  const dark = isDark();
+  root.dataset.theme = activeTheme();
+  root.dataset.dark = String(dark);
+  root.style.colorScheme = dark ? 'dark' : 'light';
+  root.style.setProperty('--font-size', settings.fontSize + 'px');
+  root.style.setProperty('--line-height', String(settings.lineHeight));
+  root.style.setProperty('--line-chars', String(settings.lineWidth));
+  root.style.setProperty('--para-space', String(settings.paragraphSpacing));
+  root.dataset.width = settings.textWidth;
+  root.dataset.tables = settings.tableStyle;
+  root.dataset.typewriter = String(settings.typewriter);
+  if (settings.fontBody) root.style.setProperty('--font-body', `'${settings.fontBody.replace(/'/g, '')}', var(--font-serif)`);
+  else root.style.removeProperty('--font-body');
+  if (settings.fontMono) root.style.setProperty('--font-mono', `'${settings.fontMono.replace(/'/g, '')}', Consolas, monospace`);
+  else root.style.removeProperty('--font-mono');
+  root.classList.toggle('show-authorship', settings.showAuthorship);
+  if (!customStyle) {
+    customStyle = document.createElement('style');
+    customStyle.id = 'custom-css';
+    document.head.appendChild(customStyle);
+  }
+  customStyle.textContent = runtime.safeMode ? '' : settings.customCss;
+  const cs = getComputedStyle(root);
+  backend()
+    .setWindow({ dark, background: cs.getPropertyValue('--bg').trim(), foreground: cs.getPropertyValue('--muted').trim() })
+    .catch(() => {});
+  for (const d of docs) d.handle.refresh();
+  emit('theme');
+}
