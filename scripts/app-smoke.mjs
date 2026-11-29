@@ -93,6 +93,10 @@ fs.mkdirSync(path.join(work, 'folder'));
 fs.writeFileSync(path.join(work, 'folder', 'one.md'), '# One\n\n## Goals\n\n- First goal\n\n## Later\n\nNothing yet.\n');
 fs.writeFileSync(path.join(work, 'folder', 'two.md'), '# Two\n\nUnchanged.\n');
 
+// LAMPNOTE_TEST_WIDTH=1000 runs the checks in a small window, the way a build machine with a 1024 px screen does.
+if (process.env.LAMPNOTE_TEST_WIDTH) {
+  fs.writeFileSync(path.join(userData, 'window.json'), JSON.stringify({ x: 0, y: 0, width: Number(process.env.LAMPNOTE_TEST_WIDTH), height: 740, maximized: false }));
+}
 fs.mkdirSync(path.join(userData, 'themes'), { recursive: true });
 fs.writeFileSync(path.join(userData, 'themes', 'sea.css'), ":root[data-theme='sea'] { --bg: #eef6f7; --accent: #0b7285; }\n");
 
@@ -464,6 +468,16 @@ try {
   // M) The menu bar. These checks cover the bar and the entries named below, not every entry.
   await page.evaluate(() => window.__lampnote.openFile(window.__lampnote.docs.find((d) => d.path)?.path));
   await wait(400);
+  // Below 1040 px of width the bar folds itself into one button. On a small screen (a build
+  // machine, for example) the page is zoomed out for these checks so the full bar is there to test.
+  const smallScreen = await page.evaluate(() => innerWidth);
+  const zoom = (factor) => app.evaluate(({ BrowserWindow }, f) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(f), factor);
+  if (smallScreen <= 1040) {
+    const foldedByItself = await page.evaluate(() => getComputedStyle(document.querySelector('.menubar-compact')).display !== 'none');
+    check('On a narrow window the menu bar folds itself into one button', foldedByItself, `${smallScreen} px wide`);
+    await zoom(Math.floor((smallScreen / 1300) * 100) / 100);
+    await wait(500);
+  }
   await page.evaluate(() => window.__lampnote.active().view.focus());
   const tops = await page.evaluate(() => [...document.querySelectorAll('.menubar-btn')].filter((b) => getComputedStyle(b).display !== 'none').map((b) => b.textContent));
   check('The menu bar shows File, Edit, Paragraph, Format, View, Themes, Tools, Help', tops.join(' ') === 'File Edit Paragraph Format View Themes Tools Help', tops.join(' '));
@@ -529,6 +543,10 @@ try {
   await page.keyboard.press('Escape');
   await page.evaluate(() => window.__lampnote.run('view.menubar'));
   check('The menu bar can shrink to one button that holds all eight menus', compact.words === 0 && compact.button && compactRows.join(' ') === 'File Edit Paragraph Format View Themes Tools Help', compactRows.join(' '));
+  if (smallScreen <= 1040) {
+    await zoom(1);
+    await wait(300);
+  }
 
   // T) Every built-in theme can be switched on from its command and really changes the colours.
   const themeFacts = await page.evaluate(async () => {

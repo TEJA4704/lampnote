@@ -307,6 +307,20 @@ async function historyMove(from, to) {
 
 // ---------------------------------------------------------------- git
 
+/**
+ * The full, long form of a path. Windows can hand over a short form
+ * ("C:\Users\LONGNA~1\…"), while Git always answers with the long one; the two
+ * must match before one can be worked out relative to the other.
+ */
+function longPath(p) {
+  const full = path.resolve(p);
+  try {
+    return fs.realpathSync.native(full);
+  } catch {
+    return full;
+  }
+}
+
 async function gitRepo(start) {
   let dir = start;
   try {
@@ -550,14 +564,14 @@ const api = {
     const [branch, remote, tracked] = await Promise.all([
       run('git', ['-C', repo, 'rev-parse', '--abbrev-ref', 'HEAD']),
       run('git', ['-C', repo, 'remote', 'get-url', 'origin']),
-      run('git', ['-C', repo, 'ls-files', '--error-unmatch', '--', path.resolve(start)]),
+      run('git', ['-C', repo, 'ls-files', '--error-unmatch', '--', longPath(start)]),
     ]);
     return { repo: fwd(repo), branch: branch.stdout.trim(), remote: remote.ok ? remote.stdout.trim() : '', tracked: tracked.ok };
   },
   async gitShow(file, ref) {
     const repo = await gitRepo(file);
     if (!repo || !/^[\w./~^-]+$/.test(ref)) return null;
-    const rel = fwd(path.relative(repo, path.resolve(file)));
+    const rel = fwd(path.relative(longPath(repo), longPath(file)));
     const r = await run('git', ['-C', repo, 'show', `${ref}:${rel}`]);
     return r.ok ? r.stdout : null;
   },
@@ -577,7 +591,7 @@ const api = {
   async gitLog(file) {
     const repo = await gitRepo(file);
     if (!repo) return [];
-    const r = await run('git', ['-C', repo, 'log', '-n', '60', '--date=iso-strict', '--format=%H%x1f%ad%x1f%an%x1f%s', '--', path.resolve(file)]);
+    const r = await run('git', ['-C', repo, 'log', '-n', '60', '--date=iso-strict', '--format=%H%x1f%ad%x1f%an%x1f%s', '--', longPath(file)]);
     if (!r.ok) return [];
     return r.stdout.split('\n').filter(Boolean).map((l) => {
       const [hash, date, author, message] = l.split('\x1f');
