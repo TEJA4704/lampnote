@@ -106,6 +106,7 @@
       "signExecutable": false
     },
     "nsis": {
+      "artifactName": "Lampnote-Setup-${version}.${ext}",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,

@@ -4,7 +4,7 @@ Lampnote's installer is **not signed with a paid code-signing certificate**. Tho
 
 ## What you will see
 
-When you run a freshly downloaded `Lampnote Setup x.y.z.exe`, Windows SmartScreen shows a blue box: "Windows protected your PC". That box appears for every program from a publisher Windows does not yet know. It is not a virus finding.
+When you run a freshly downloaded `Lampnote-Setup-x.y.z.exe`, Windows SmartScreen shows a blue box: "Windows protected your PC". That box appears for every program from a publisher Windows does not yet know. It is not a virus finding.
 
 Choose **More info**, then **Run anyway**.
 
@@ -15,7 +15,7 @@ Every release is built by GitHub Actions from the source in this repository (`.g
 **1. Checksums.** `SHA256SUMS.txt` on the release page lists the SHA-256 of each file. In PowerShell:
 
 ```powershell
-Get-FileHash ".\Lampnote Setup 0.1.0.exe" -Algorithm SHA256
+Get-FileHash ".\Lampnote-Setup-0.1.0.exe" -Algorithm SHA256
 ```
 
 The value must match the line in `SHA256SUMS.txt`.
@@ -23,7 +23,7 @@ The value must match the line in `SHA256SUMS.txt`.
 **2. A build record (provenance).** GitHub signs a statement that says: this exact file was built by this workflow, from this commit, in this repository. With the [GitHub CLI](https://cli.github.com):
 
 ```powershell
-gh attestation verify ".\Lampnote Setup 0.1.0.exe" --repo TEJA4704/lampnote
+gh attestation verify ".\Lampnote-Setup-0.1.0.exe" --repo TEJA4704/lampnote
 ```
 
 A pass means the file is the one GitHub built from the public source, unchanged. This check is stronger than a certificate in one way: a certificate says who the publisher is, while the build record says which source the file came from.

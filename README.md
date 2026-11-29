@@ -34,7 +34,7 @@ Most editors that show Markdown "live" quietly rewrite your file: line endings c
 
 ## Install
 
-1. Download `Lampnote Setup x.y.z.exe` from the [Releases](https://github.com/TEJA4704/lampnote/releases) page.
+1. Download `Lampnote-Setup-x.y.z.exe` from the [Releases](https://github.com/TEJA4704/lampnote/releases) page.
 2. Run it. Windows will show a blue "Windows protected your PC" box, because the installer is not signed with a paid certificate. Choose **More info**, then **Run anyway**.
 3. Open any `.md` file, or a folder of them.
 

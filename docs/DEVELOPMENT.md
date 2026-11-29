@@ -13,7 +13,7 @@ The app was called "Patram" until 28 Nov 2026. Everything the user sees says Lam
 | Run the built app | `npm run build`, then `npm run app:run` |
 | Open a file from a terminal | `Lampnote.exe "C:\path\file.md"` or `"C:\path\file.md:120"` (jumps to line 120) |
 | Start without plugins, theme files or your own CSS | `Lampnote.exe --safe` |
-| Build the installer | `npm run dist` (writes `release/Lampnote Setup x.y.z.exe` and `release/win-unpacked/Lampnote.exe`) |
+| Build the installer | `npm run dist` (writes `release/Lampnote-Setup-x.y.z.exe` and `release/win-unpacked/Lampnote.exe`) |
 | Run the checks | `npm run build`, then `npm run test:app`. Set `LAMPNOTE_EXE` to test the packaged app. Set `LAMPNOTE_SAMPLE_DIR` to a folder of your own Markdown to check many more files (read only). |
 | Regenerate the notices | `npm run notices` |
 | Retake the README pictures | `npm run build`, then `node scripts/readme-shots.mjs` |
