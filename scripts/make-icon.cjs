@@ -1,4 +1,5 @@
-// Draws the app icon (build/icon.png, 512 x 512) from the SVG below.
+// Draws the app icon (build/icon.png, 512 x 512) and the Microsoft Store tiles
+// (build/appx/*.png) from the SVG below.
 //   npx electron scripts/make-icon.cjs
 // The mark is a page with lines of text: it does not depend on the app's name.
 
@@ -28,5 +29,29 @@ app.whenReady().then(async () => {
   fs.mkdirSync(out, { recursive: true });
   fs.writeFileSync(path.join(out, 'icon.png'), image.resize({ width: 512, height: 512, quality: 'best' }).toPNG());
   console.log('icon written:', path.join(out, 'icon.png'), image.getSize());
+
+  // The tiles the Microsoft Store package needs (build/appx). The same mark, centred on a clear background.
+  const tiles = [
+    ['StoreLogo.png', 50, 50],
+    ['Square44x44Logo.png', 44, 44],
+    ['Square150x150Logo.png', 150, 150],
+    ['Wide310x150Logo.png', 310, 150],
+    ['SmallTile.png', 71, 71],
+    ['LargeTile.png', 310, 310],
+  ];
+  const appx = path.join(out, 'appx');
+  fs.mkdirSync(appx, { recursive: true });
+  for (const [name, w, h] of tiles) {
+    // Drawn four times too large, then shrunk, so small tiles stay crisp.
+    const k = 4;
+    const side = Math.min(w, h) * k;
+    win.setContentSize(w * k, h * k);
+    const page = `<html><body style="margin:0;background:transparent;overflow:hidden;width:${w * k}px;height:${h * k}px;display:flex;align-items:center;justify-content:center">${svg.replace('width="512" height="512"', `width="${side}" height="${side}"`)}</body></html>`;
+    await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page));
+    await new Promise((r) => setTimeout(r, 300));
+    const shot = await win.webContents.capturePage({ x: 0, y: 0, width: w * k, height: h * k });
+    fs.writeFileSync(path.join(appx, name), shot.resize({ width: w, height: h, quality: 'best' }).toPNG());
+  }
+  console.log('store tiles written:', tiles.map((t) => t[0]).join(', '));
   app.quit();
 });

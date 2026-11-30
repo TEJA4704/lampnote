@@ -13,7 +13,7 @@ Most editors that show Markdown "live" quietly rewrite your file: line endings c
 - **Faithful.** Line endings (LF, CRLF, mixed), byte-order mark, encoding and the final newline are kept. Edit one sentence and exactly one line changes.
 - **Nothing is thrown away.** Every open, save and outside change leaves a copy under *Versions*, with no Git needed.
 - **Safe to open anything.** A document cannot run scripts or load code from the internet. Pictures from the internet stay off until you allow them.
-- **Private by default.** No account, no telemetry, no cloud. The AI helper is optional and sends nothing until you ask.
+- **Private by default.** No account, no telemetry, no cloud. The AI helper is optional and sends nothing until you ask. The [privacy policy](PRIVACY.md) is one page.
 
 ## What it does
 

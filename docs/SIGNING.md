@@ -39,7 +39,7 @@ None of these costs money. Each needs a step that only the project owner can tak
 | Route | What it gives | State |
 |---|---|---|
 | **SignPath Foundation** | A real code-signing certificate, free for open-source projects. Files are signed on SignPath's servers from the GitHub build, so SmartScreen sees a known publisher. | Not applied yet. The repository is public with an MIT licence, which their terms ask for. Still needed: two-step sign-in on GitHub and an application at signpath.org. |
-| **Microsoft Store** | Microsoft signs the package and installs it with no warning. Registration for individual developers has been free since September 2025. | Not submitted. Needs a free developer account (identity check) and an MSIX package. |
+| **Microsoft Store** | Microsoft signs the package and installs it with no warning. Registration for individual developers has been free since September 2025. | In progress. The developer account exists (30 Nov 2026). Next: reserve the name, build the MSIX package, submit. See [STORE.md](STORE.md). |
 | **winget** | `winget install Lampnote`. Windows' own package manager downloads the installer and checks its hash. | Not submitted. The public release it needs exists; the next step is a pull request to `microsoft/winget-pkgs`. |
 | **Scoop** | `scoop install lampnote` from a small "bucket" file in this repository. | Not set up. The public release it needs exists. |
 
