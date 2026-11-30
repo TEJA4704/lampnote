@@ -22,7 +22,8 @@
     "test:app": "node scripts/app-smoke.mjs",
     "notices": "node scripts/notices.mjs",
     "dist": "vite build && electron-builder --win nsis --publish never",
-    "dist:folder": "vite build && electron-builder --win dir --publish never"
+    "dist:store": "vite build && electron-builder --win appx --publish never",
+    "dist:folder":"vite build && electron-builder --win dir --publish never"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0"
@@ -112,6 +113,20 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "shortcutName": "Lampnote"
+    },
+    "appx": {
+      "identityName": "ProServIQ.Lampnote",
+      "publisher": "CN=73FF5F81-E884-4223-B340-998B03B1EC91",
+      "publisherDisplayName": "ProServIQ",
+      "applicationId": "Lampnote",
+      "displayName": "Lampnote",
+      "backgroundColor": "transparent",
+      "minVersion": "10.0.17763.0",
+      "maxVersionTested": "10.0.26100.0",
+      "languages": [
+        "en-US"
+      ],
+      "artifactName": "Lampnote-Store-${version}.${ext}"
     },
     "fileAssociations": [
       {

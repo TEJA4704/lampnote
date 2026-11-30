@@ -7,11 +7,38 @@ Everything needed to submit Lampnote to the Microsoft Store, ready to paste into
 | Step | State |
 |---|---|
 | Developer account (free, individual) | Done 30 Nov 2026. Publisher display name: ProServIQ |
-| Reserve the name "Lampnote" | To do (owner) |
-| Product identity values into `package.json` | Waiting for the three values below |
-| Store package (MSIX) built and installed locally as a test | To do |
+| Reserve the name "Lampnote" | Done 30 Nov 2026. Store ID `9P1G1VPRG11S` |
+| Product identity values into `package.json` | Done (`build.appx`) |
+| Store package (MSIX) built | Done: `npm run dist:store`, and the "Store package" workflow on GitHub |
+| Test install on a clean machine | The "Store package" workflow signs a copy with a throwaway certificate, installs it, starts it and removes it |
 | Listing text, screenshots, privacy policy | Ready (this page, `docs/screenshots`, `PRIVACY.md`) |
 | Submission | To do (owner) |
+
+## Building the package
+
+```
+npm run dist:store
+```
+
+writes `release/Lampnote-Store-<version>.appx`. It is left unsigned on purpose: the Store signs it after upload.
+
+The build kit's own copy of Microsoft's packaging tool does not start on every PC ("side-by-side configuration is incorrect"). If the build stops with `spawn UNKNOWN`, install the Windows SDK and point the build at its tools first:
+
+```powershell
+$env:ELECTRON_BUILDER_WINDOWS_KITS_PATH = 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64'
+```
+
+The GitHub workflow does this by itself, and its package can be downloaded from the workflow run ("store-package").
+
+An unsigned Store package cannot be installed by double-clicking it. That is expected.
+
+## Uploading (owner)
+
+1. Partner Center → Apps and games → Lampnote → **Start submission**.
+2. **Packages:** upload `Lampnote-Store-<version>.appx`.
+3. **Properties**, **Pricing and availability**, **Age ratings**, **Store listings**: paste from the sections below.
+4. **Submission options → Notes for certification:** paste the notes below.
+5. Submit. Microsoft reviews it, signs it and publishes it.
 
 ## The three values needed from Partner Center
 

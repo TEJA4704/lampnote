@@ -1,0 +1,90 @@
+name: Store package
+
+# Builds the Microsoft Store package (MSIX), proves on this clean machine that
+# Windows accepts and starts it, and keeps the package as a download for the
+# owner to upload in Partner Center. See docs/STORE.md.
+#
+# The Store signs the real package itself. For the test only, a copy is signed
+# here with a throwaway certificate that exists on this machine alone.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  store:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Use the packaging tools of the Windows SDK
+        shell: pwsh
+        run: |
+          $kit = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Directory |
+            Where-Object { Test-Path (Join-Path $_.FullName 'x64\makeappx.exe') } |
+            Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $kit) { throw 'No Windows SDK with makeappx.exe was found on this machine.' }
+          "ELECTRON_BUILDER_WINDOWS_KITS_PATH=$($kit.FullName)\x64" >> $env:GITHUB_ENV
+          "Using $($kit.FullName)\x64"
+      - name: Build the Store package
+        run: npm run dist:store
+      - name: Install a test copy, start it, remove it
+        shell: pwsh
+        run: |
+          $pkg = Get-ChildItem release -Filter 'Lampnote-Store-*.appx' | Select-Object -First 1
+          if (-not $pkg) { throw 'The Store package was not built.' }
+          "Package: $($pkg.Name), $([math]::Round($pkg.Length / 1MB)) MB"
+          $copy = Join-Path $env:RUNNER_TEMP 'test.appx'
+          Copy-Item $pkg.FullName $copy
+
+          # The package names its publisher; a certificate with the same name signs the test copy.
+          $subject = (Get-Content package.json -Raw | ConvertFrom-Json).build.appx.publisher
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $subject -KeyUsage DigitalSignature `
+            -FriendlyName 'Lampnote test only' -CertStoreLocation 'Cert:\CurrentUser\My' `
+            -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+          $cer = Join-Path $env:RUNNER_TEMP 'test.cer'
+          Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' | Out-Null
+          & (Join-Path $env:ELECTRON_BUILDER_WINDOWS_KITS_PATH 'signtool.exe') sign /fd SHA256 /sha1 $cert.Thumbprint $copy
+          if ($LASTEXITCODE -ne 0) { throw 'The test copy could not be signed.' }
+
+          Add-AppxPackage -Path $copy
+          $app = Get-AppxPackage -Name 'ProServIQ.Lampnote'
+          if (-not $app) { throw 'Windows did not install the package.' }
+          "Installed: $($app.PackageFullName)"
+          "Family name: $($app.PackageFamilyName)"
+
+          Start-Process "shell:AppsFolder\$($app.PackageFamilyName)!Lampnote"
+          $title = ''
+          foreach ($i in 1..30) {
+            Start-Sleep -Seconds 2
+            $title = (Get-Process Lampnote -ErrorAction SilentlyContinue | Where-Object MainWindowTitle | Select-Object -First 1).MainWindowTitle
+            if ($title) { break }
+          }
+          if (-not (Get-Process Lampnote -ErrorAction SilentlyContinue)) { throw 'Lampnote did not start from the Store package.' }
+          "Window title: $title"
+          if ($title -notmatch 'Lampnote') { throw 'Lampnote started but showed no window.' }
+          Start-Sleep -Seconds 5
+          if (-not (Get-Process Lampnote -ErrorAction SilentlyContinue)) { throw 'Lampnote closed by itself a few seconds after starting.' }
+          $data = Join-Path $env:LOCALAPPDATA "Packages\$($app.PackageFamilyName)"
+          "App storage area exists: $(Test-Path $data)"
+
+          Stop-Process -Name Lampnote -Force
+          Start-Sleep -Seconds 2
+          Remove-AppxPackage $app.PackageFullName
+          "Removed again: $(-not (Get-AppxPackage -Name 'ProServIQ.Lampnote'))"
+      - name: Keep the package for upload to Partner Center
+        uses: actions/upload-artifact@v4
+        with:
+          name: store-package
+          path: release/Lampnote-Store-*.appx
+          if-no-files-found: error
+          retention-days: 30
