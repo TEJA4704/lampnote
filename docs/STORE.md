@@ -142,7 +142,7 @@ Use the five pictures in `docs/store-screenshots` (1600 × 900). The README pict
 
 **Additional licence terms:** `Lampnote is open source under the MIT licence: https://github.com/TEJA4704/lampnote/blob/main/LICENSE`
 
-**Store logos:** taken from the package (`build/appx`, drawn by `scripts/make-icon.cjs`).
+**Store logos** (optional, but the poster is what Windows shows as the app's main picture): `docs/store-screenshots/poster-art-720x1080.png` into "9:16 Poster art" and `box-art-1080x1080.png` into "1:1 Box art". Redraw them with `npx electron scripts/store-art.cjs`. The small tile icons come from the package itself (`build/appx`, drawn by `scripts/make-icon.cjs`).
 
 ## Notes for certification
 
