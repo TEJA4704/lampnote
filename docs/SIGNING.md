@@ -28,7 +28,9 @@ gh attestation verify ".\Lampnote-Setup-0.1.0.exe" --repo TEJA4704/lampnote
 
 A pass means the file is the one GitHub built from the public source, unchanged. This check is stronger than a certificate in one way: a certificate says who the publisher is, while the build record says which source the file came from.
 
-Build records are made only while the repository is public (a GitHub limit for free accounts).
+Build records are made only while the repository is public (a GitHub limit for free accounts). Every release from 0.1.0 on has one.
+
+Before a release is published, the same workflow runs the installer on a clean Windows machine, confirms Windows lists Lampnote as installed, and runs the automated checks on the installed copy.
 
 ## Free routes to an installer without the warning
 
@@ -36,10 +38,10 @@ None of these costs money. Each needs a step that only the project owner can tak
 
 | Route | What it gives | State |
 |---|---|---|
-| **SignPath Foundation** | A real code-signing certificate, free for open-source projects. Files are signed on SignPath's servers from the GitHub build, so SmartScreen sees a known publisher. | Not applied yet. Needs a public repository with an open-source licence, two-step sign-in on GitHub, and an application at signpath.org. |
+| **SignPath Foundation** | A real code-signing certificate, free for open-source projects. Files are signed on SignPath's servers from the GitHub build, so SmartScreen sees a known publisher. | Not applied yet. The repository is public with an MIT licence, which their terms ask for. Still needed: two-step sign-in on GitHub and an application at signpath.org. |
 | **Microsoft Store** | Microsoft signs the package and installs it with no warning. Registration for individual developers has been free since September 2025. | Not submitted. Needs a free developer account (identity check) and an MSIX package. |
-| **winget** | `winget install Lampnote`. Windows' own package manager downloads the installer and checks its hash. | Not submitted. Needs a public release, then a pull request to `microsoft/winget-pkgs`. |
-| **Scoop** | `scoop install lampnote` from a small "bucket" file in this repository. | Not set up. Needs a public release. |
+| **winget** | `winget install Lampnote`. Windows' own package manager downloads the installer and checks its hash. | Not submitted. The public release it needs exists; the next step is a pull request to `microsoft/winget-pkgs`. |
+| **Scoop** | `scoop install lampnote` from a small "bucket" file in this repository. | Not set up. The public release it needs exists. |
 
 A self-signed certificate is not on the list on purpose. It would make the file look signed without proving anything, and each user would have to install the certificate by hand.
 
@@ -54,7 +56,7 @@ SignPath asks every project it signs for to publish a code signing policy. This 
 
 ## For the owner: order of work
 
-1. Make the repository public and tag a release. The workflow then publishes the installer, the checksums and the build record.
+1. Done on 30 Nov 2026: the repository is public and release 0.1.0 is out with its installer, checksums and build record. For a later release: raise `version` in `package.json`, push a `v<version>` tag, wait for the workflow, then publish the draft release it leaves.
 2. Turn on two-step sign-in for the GitHub account if it is off.
 3. Apply to SignPath Foundation. When approved, add their signing step to the release workflow between "build" and "checksums".
 4. Submit to winget, which needs only the release address and its hash.

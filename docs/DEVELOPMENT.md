@@ -131,7 +131,7 @@ The chart follows its own table and never switches to another one. If the table 
 - The menu checks cover the bar and a handful of named entries, not each of the roughly 130. Cut, Copy and Paste from the Edit menu were not exercised.
 - The AI checks prove the client speaks the format correctly to a stand-in. Each service's address was confirmed to answer, but **no real service was tried with a real key**.
 - The theme check proves each theme loads its colours; looks are a matter of taste, and only a few were looked at in pictures.
-- The carry-over check uses a made-up pair of folders. The installer itself, and the upgrade from an installed Patram, have not been run by the automated checks.
+- The carry-over check uses a made-up pair of folders. The release workflow runs the installer on a clean machine and checks the installed copy; installing over an older version, and the upgrade from an installed Patram, have not been tried.
 
 ## Written but not yet exercised
 

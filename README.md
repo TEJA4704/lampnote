@@ -88,8 +88,8 @@ Node 22 or newer. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) describes how the c
 
 This is version 0.1, written for one person's daily use and then opened up. Be kind to it.
 
-- **Checked automatically on the packaged app:** file fidelity, live reload of outside changes, versions, PDF export, Git, the safety limits on documents, the menu bar, themes, and the AI helper against a stand-in service.
-- **Not yet tried:** each real AI service with a real key, Pandoc exports, pull and push, typing through an input method (for example Telugu), the Windows installer upgrade path.
+- **Checked automatically before each release, on the packaged app and again after running the installer on a clean machine:** file fidelity, live reload of outside changes, versions, PDF export, Git, the safety limits on documents, the menu bar, themes, and the AI helper against a stand-in service.
+- **Not yet tried:** each real AI service with a real key, Pandoc exports, pull and push, typing through an input method (for example Telugu), installing over an older version.
 - **Not built:** macOS and Linux builds, mobile, file encryption, a plugin store.
 
 Bug reports are welcome. Please say what you did, what you expected and what happened.
