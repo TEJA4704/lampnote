@@ -28,6 +28,24 @@ jobs:
       - name: Automated checks on the packaged app
         shell: bash
         run: LAMPNOTE_EXE="$PWD/release/win-unpacked/Lampnote.exe" npm run test:app
+      - name: Run the installer itself, then the checks on the installed app
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem release -Filter 'Lampnote-Setup-*.exe' | Select-Object -First 1
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The installer ended with code $($p.ExitCode)" }
+          $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -like 'Lampnote*' } | Select-Object -First 1
+          if (-not $entry) { throw 'Windows has no "installed apps" entry for Lampnote after the installer ran.' }
+          $dir = if ($entry.InstallLocation) { $entry.InstallLocation } else { Join-Path $env:LOCALAPPDATA 'Programs\Lampnote' }
+          $exe = Join-Path $dir 'Lampnote.exe'
+          if (-not (Test-Path $exe)) { throw "Lampnote.exe was not found at $exe" }
+          "Installed: $($entry.DisplayName) $($entry.DisplayVersion) in $dir"
+          (Get-Item $exe).VersionInfo | Format-List ProductName, FileDescription, FileVersion
+          "Opens .md files: " + [bool](Get-ItemProperty 'HKCU:\Software\Classes\.md\OpenWithProgids' -ErrorAction SilentlyContinue)
+          $env:LAMPNOTE_EXE = $exe
+          npm run test:app
+          if ($LASTEXITCODE -ne 0) { throw 'The checks failed on the installed app.' }
       - name: Checksums
         shell: bash
         run: |
