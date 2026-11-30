@@ -12,7 +12,8 @@ Everything needed to submit Lampnote to the Microsoft Store, ready to paste into
 | Store package (MSIX) built | Done: `npm run dist:store`, and the "Store package" workflow on GitHub |
 | Test install on a clean machine | The "Store package" workflow signs a copy with a throwaway certificate, installs it, starts it and removes it |
 | Listing text, screenshots, privacy policy | Ready (this page, `docs/screenshots`, `PRIVACY.md`) |
-| Submission | To do (owner) |
+| Submission | Submitted for certification on 30 Nov 2026 (submission 1). Publishes by itself when it passes |
+| After it is live | Add the Store link `https://apps.microsoft.com/detail/9P1G1VPRG11S` to the README |
 
 ## Building the package
 
