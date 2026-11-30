@@ -136,7 +136,11 @@ markdown, markdown editor, notes, writing, mermaid, md viewer, text editor
 
 **Screenshots** (at least one; 1366 × 768 or larger, PNG)
 
-`docs/screenshots/editor-paper.png`, `editor-midnight.png`, `editor-gazette.png`, `menu-themes.png`, `settings-ai.png`. Retake them with `node scripts/readme-shots.mjs`.
+Use the five pictures in `docs/store-screenshots` (1600 × 900). The README pictures in `docs/screenshots` are 1360 wide, which is under the Store's minimum. Retake the Store set with `LAMPNOTE_SHOT_SIZE=1600x900 LAMPNOTE_SHOT_DIR=docs/store-screenshots node scripts/readme-shots.mjs`.
+
+**Copyright and trademark info:** `© 2026 TEJA4704. MIT licence.`
+
+**Additional licence terms:** `Lampnote is open source under the MIT licence: https://github.com/TEJA4704/lampnote/blob/main/LICENSE`
 
 **Store logos:** taken from the package (`build/appx`, drawn by `scripts/make-icon.cjs`).
 

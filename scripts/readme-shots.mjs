@@ -12,12 +12,16 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const file = path.join(root, 'docs', 'demo', 'welcome.md');
-const out = path.join(root, 'docs', 'screenshots');
+// The Microsoft Store wants pictures of at least 1366 x 768. For those:
+//   LAMPNOTE_SHOT_SIZE=1600x900 LAMPNOTE_SHOT_DIR=docs/store-screenshots node scripts/readme-shots.mjs
+const [shotW, shotH] = (process.env.LAMPNOTE_SHOT_SIZE || '1360x860').split('x').map(Number);
+const out = path.resolve(root, process.env.LAMPNOTE_SHOT_DIR || path.join('docs', 'screenshots'));
+fs.mkdirSync(out, { recursive: true });
 const before = fs.readFileSync(file);
 const exe = process.env.LAMPNOTE_EXE;
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'lampnote-readme-'));
 fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ appearance: 'light', lightTheme: 'paper', textWidth: 'wide', sidebar: false, aiProvider: 'off' }));
-fs.writeFileSync(path.join(userData, 'window.json'), JSON.stringify({ x: 40, y: 40, width: 1360, height: 860, maximized: false }));
+fs.writeFileSync(path.join(userData, 'window.json'), JSON.stringify({ x: 20, y: 20, width: shotW, height: shotH, maximized: false }));
 const app = await electron.launch({
   executablePath: exe || electronPath,
   args: exe ? [file] : [root, file],
