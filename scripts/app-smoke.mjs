@@ -1071,6 +1071,8 @@ try {
     while ((n = w.nextNode())) {
       const i = n.data.indexOf('ribbon');
       if (i < 0) continue;
+      // In a low window the table can lie below the edge (more so since the tab row took 37 px): bring it into view.
+      n.parentElement?.scrollIntoView({ block: 'center' });
       const r = document.createRange();
       r.setStart(n, i);
       r.setEnd(n, i + 6);

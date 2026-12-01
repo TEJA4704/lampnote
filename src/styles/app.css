@@ -68,7 +68,6 @@ textarea {
   transition: opacity 0.5s;
 }
 .titlebar button,
-.titlebar .tab,
 .titlebar .seg {
   -webkit-app-region: no-drag;
 }
@@ -96,82 +95,189 @@ textarea {
 }
 .icon-btn:focus-visible,
 .btn:focus-visible,
-.tab:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+/* ---------- the document's name in the title bar ---------- */
+.titlebar-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 14px;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+/* ---------- the row of tabs ----------
+   Open documents have a row of their own, under the title bar and above the
+   page. The tab in front is a soft raised card with a line in the accent
+   colour along its foot; the others are plain names until the mouse is on
+   them. An unsaved document shows a dot where its close button is. */
+.tabbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  flex: none;
+  height: 37px;
+  min-width: 0;
+  padding: 0 6px 0 10px;
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+  transition: opacity 0.5s;
+}
+.app.no-docs .tabbar {
+  display: none;
+}
+.app.is-typing .tabbar {
+  opacity: 0.3;
+}
+.tabbar .grow {
+  flex: 1 1 0;
+}
+.tabbar .icon-btn {
+  align-self: center;
+  width: 26px;
+  height: 26px;
 }
 .tabs {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 2px;
+  flex: 0 1 auto;
   min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-  margin: 0 6px;
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
 }
-.tabs.single .tab {
-  background: transparent;
-}
-.tabs.single .tab-close {
+.tabs::-webkit-scrollbar {
   display: none;
 }
 .tab {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 6px;
-  max-width: 190px;
-  min-width: 0;
-  height: 28px;
-  padding: 0 6px 0 11px;
-  border-radius: 7px;
+  gap: 7px;
+  /* A tab is as wide as its name needs (up to a limit) and never squeezed: when there are too many, the row scrolls. */
+  flex: 0 0 auto;
+  min-width: 104px;
+  max-width: 230px;
+  height: 31px;
+  padding: 0 5px 0 11px;
+  border-radius: 8px 8px 0 0;
   color: var(--muted);
+  font-size: 13px;
   cursor: pointer;
-  flex: 0 1 auto;
+  transition: background 0.12s, color 0.12s;
+}
+.tab > svg {
+  flex: none;
+  color: var(--faint);
 }
 .tab:hover {
-  background: var(--surface);
-}
-.tab.active {
-  background: var(--surface-2);
+  background: color-mix(in srgb, var(--surface) 75%, transparent);
   color: var(--text);
 }
+.tab.active {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 500;
+}
+.tab.active > svg {
+  color: var(--accent);
+}
+.tab.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--accent);
+}
+.tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .tab-name {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.tab-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-  flex: none;
-  display: none;
-}
-.tab.dirty .tab-dot {
-  display: block;
+.tab-folder {
+  margin-left: 6px;
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 400;
 }
 .tab-close {
-  border: none;
-  background: transparent;
-  color: var(--faint);
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
   flex: none;
-  opacity: 0;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
 }
-.tab:hover .tab-close,
-.tab.active .tab-close {
+.tab-close svg {
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+.tab:hover .tab-close svg,
+.tab.active .tab-close svg {
   opacity: 1;
 }
 .tab-close:hover {
   background: var(--border);
   color: var(--text);
+}
+.tab-dot {
+  position: absolute;
+  display: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+/* Not saved yet: the dot stands where the close button is, until the mouse is on it. */
+.tab.dirty .tab-dot {
+  display: block;
+}
+.tab.dirty .tab-close svg {
+  opacity: 0;
+}
+.tab.dirty .tab-close:hover .tab-dot {
+  display: none;
+}
+.tab.dirty .tab-close:hover svg {
+  opacity: 1;
+}
+.tab.dragging {
+  opacity: 0.45;
+}
+.tab.drop-before::before,
+.tab.drop-after::before {
+  content: '';
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.tab.drop-before::before {
+  left: -2px;
+}
+.tab.drop-after::before {
+  right: -2px;
 }
 .seg {
   display: inline-flex;
@@ -1707,4 +1813,91 @@ body.printing .print-root {
 .md-content,
 .cm-tip {
   contain: layout paint;
+}
+
+/* ---------- earlier chats with the AI helper ---------- */
+.chat-history {
+  width: 300px;
+  max-height: min(420px, calc(100vh - 80px));
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+}
+.chat-history-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.chat-history-head .grow {
+  flex: 1;
+}
+.chat-history-head button {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+  padding: 0;
+}
+.chat-history-head button:hover {
+  color: var(--text);
+}
+.chat-history-list {
+  overflow-y: auto;
+  min-height: 0;
+}
+.chat-history-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 6px 7px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.chat-history-row:hover,
+.chat-history-row:focus-visible {
+  background: var(--surface);
+  outline: none;
+}
+.chat-history-row.current {
+  background: var(--accent-soft);
+}
+.chat-history-text {
+  flex: 1;
+  min-width: 0;
+}
+.chat-history-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.chat-history-when {
+  color: var(--faint);
+  font-size: 11.5px;
+  margin-top: 1px;
+}
+.chat-history-row .icon-btn {
+  width: 24px;
+  height: 24px;
+  opacity: 0;
+}
+.chat-history-row:hover .icon-btn,
+.chat-history-row .icon-btn:focus-visible {
+  opacity: 1;
+}
+.chat-history-empty,
+.chat-history-foot {
+  padding: 8px 9px;
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.chat-foot .icon-btn {
+  width: 26px;
+  height: 24px;
 }

@@ -8,6 +8,7 @@ Lampnote is a Markdown editor that runs on your own computer. It has no account,
 
 - **Your documents.** They are ordinary files in your own folders. Lampnote reads and writes them there and nowhere else.
 - **Settings, earlier versions, private notes and the reading record.** These are kept in the app's data folder on your computer (`%APPDATA%\Lampnote`, or the app's own storage area for the Microsoft Store version). They are never uploaded.
+- **Chats with the AI helper.** Your questions and the answers are kept in the same data folder, so that you can open an earlier chat again. The document text that was sent along with a question is not kept there. You can delete one chat or all of them from the list of earlier chats.
 - **API keys you save for the AI helper.** Each key is encrypted with the Windows key store and kept on your computer. A key is sent only to the service it belongs to, and only when you use the AI helper.
 
 ## When Lampnote uses the internet

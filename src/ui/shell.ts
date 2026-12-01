@@ -1,11 +1,13 @@
-// The window frame: title bar with tabs, sidebar, stage, right panel and
-// status bar. It only arranges things; panels and features fill it in.
+// The window frame: title bar (menus, the document's name, view buttons), sidebar,
+// the stage with its row of tabs, right panel and status bar. It only arranges
+// things; panels and features fill it in.
 
 import { backend } from '../backend/api';
 import { debounce, emit, on } from '../app/bus';
 import { activeTheme, isDark, runtime, setSetting, settings } from '../app/settings';
 import { run } from '../app/commands';
-import { active, activate, closeDoc, docs, markSeen, resolveConflict, type Doc } from '../app/docs';
+import { active, activate, closeDoc, docs, markSeen, resolveConflict, saveDoc, type Doc } from '../app/docs';
+import { basename, dirname } from '../core/path';
 import { describeEol } from '../core/fidelity';
 import { eolField, hasFresh } from '../editor/extras';
 import { scanOf } from '../editor/context';
@@ -26,6 +28,7 @@ const rightPanels: PanelDef[] = [];
 let els: {
   app: HTMLElement;
   tabs: HTMLElement;
+  docTitle: HTMLElement;
   sideTabs: HTMLElement;
   sideContent: HTMLElement;
   right: HTMLElement;
@@ -51,14 +54,40 @@ export function shellEls() {
 }
 
 export function buildShell(root: HTMLElement) {
-  const tabs = h('div', { class: 'tabs', role: 'tablist' });
+  // Open documents have a row of their own under the title bar. (Until 0.1.1 the tabs sat in the
+  // title bar beside the menus, where three or four of them were already squeezed.)
+  const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Open documents' });
+  // A mouse wheel moves the row sideways when there are more tabs than fit.
+  tabs.addEventListener(
+    'wheel',
+    (e) => {
+      if (tabs.scrollWidth <= tabs.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      tabs.scrollLeft += e.deltaY;
+      e.preventDefault();
+    },
+    { passive: false },
+  );
+  const tabbar = h(
+    'div',
+    {
+      class: 'tabbar',
+      ondblclick: (e: MouseEvent) => {
+        if (e.target === tabbar || e.target === tabs) run('file.new');
+      },
+    },
+    tabs,
+    iconButton('plus', 'New document (Ctrl+N)', () => run('file.new'), 'tab-new'),
+    h('span', { class: 'grow' }),
+    iconButton('chevDown', 'All open documents', (e) => allTabsMenu(e.currentTarget as HTMLElement), 'tab-all'),
+  );
+  const docTitle = h('div', { class: 'titlebar-title' });
   const modes = h('div', { class: 'seg', role: 'group', 'aria-label': 'View mode' });
   const titlebar = h(
     'header',
     { class: 'titlebar' },
     iconButton('panelLeft', 'Show or hide the sidebar (Ctrl+\\)', () => run('view.sidebar')),
     buildMenuBar(),
-    tabs,
+    docTitle,
     modes,
     iconButton('sparkles', 'AI helper (Ctrl+J)', () => run('ai.panel')),
     iconButton('search', 'All commands (Ctrl+Shift+P)', () => run('palette.commands')),
@@ -84,7 +113,7 @@ export function buildShell(root: HTMLElement) {
     ),
     h('p', null, h('kbd', null, 'Ctrl'), ' ', h('kbd', null, 'P'), ' find a file   ', h('kbd', null, 'Ctrl'), ' ', h('kbd', null, 'Shift'), ' ', h('kbd', null, 'P'), ' all commands'),
   );
-  const stage = h('main', { class: 'stage' }, banners, editors, empty);
+  const stage = h('main', { class: 'stage' }, tabbar, banners, editors, empty);
   const right = h('aside', { class: 'right-panel', 'aria-label': 'Side panel' });
   const leftResizer = h('div', { class: 'resizer left' });
   const rightResizer = h('div', { class: 'resizer right' });
@@ -93,7 +122,7 @@ export function buildShell(root: HTMLElement) {
   const overlayHost = h('div', { class: 'overlay-host' });
   const app = h('div', { class: 'app no-docs' }, titlebar, body, status, overlayHost);
   root.appendChild(app);
-  els = { app, tabs, sideTabs, sideContent, right, status, banners, editors, modes, overlayHost };
+  els = { app, tabs, docTitle, sideTabs, sideContent, right, status, banners, editors, modes, overlayHost };
 
   drag(leftResizer, (dx, start) => setSetting('sidebarWidth', Math.max(190, Math.min(520, start + dx))), () => settings.sidebarWidth);
   drag(rightResizer, (dx, start) => setSetting('rightWidth', Math.max(260, Math.min(760, start - dx))), () => settings.rightWidth);
@@ -240,54 +269,146 @@ export function showRight(id: string) {
   if (settings.rightPanel !== id) setSetting('rightPanel', id);
 }
 
+/** The name on a tab: the file name without ".md". Two files of the same name also show their folder. */
+function tabLabel(d: Doc): { name: string; folder: string } {
+  const name = d.title.replace(/\.(md|markdown)$/i, '');
+  const twin = docs.some((o) => o !== d && o.title.toLowerCase() === d.title.toLowerCase());
+  return { name, folder: twin && d.path ? basename(dirname(d.path)) : '' };
+}
+
+async function closeMany(list: Doc[]) {
+  for (const d of list) if (docs.includes(d) && !(await closeDoc(d))) break; // "Cancel" on one question stops the rest
+}
+
+function tabMenu(d: Doc, x: number, y: number) {
+  const i = docs.indexOf(d);
+  const right = docs.slice(i + 1);
+  const others = docs.filter((o) => o !== d);
+  openMenu(x, y, [
+    { label: 'Close', hint: 'Ctrl+W', run: () => closeDoc(d) },
+    ...(others.length ? [{ label: 'Close the others', run: () => closeMany(others) }] : []),
+    ...(right.length ? [{ label: 'Close tabs to the right', run: () => closeMany(right) }] : []),
+    ...(docs.some((o) => !o.dirty) && docs.length > 1 ? [{ label: 'Close saved tabs', run: () => closeMany(docs.filter((o) => !o.dirty)) }] : []),
+    ...(docs.length > 1 ? [{ label: 'Close all', run: () => closeMany([...docs]) }] : []),
+    'sep' as const,
+    ...(d.dirty ? [{ label: 'Save', hint: 'Ctrl+S', run: () => void saveDoc(d) }] : []),
+    { label: d.path ? 'Copy path' : 'Copy name', run: () => navigator.clipboard?.writeText(d.path ?? d.title) },
+    ...(d.path ? [{ label: 'Show in folder', run: () => void backend().showInFolder(d.path!) }] : []),
+  ]);
+}
+
+/** The button at the end of the tab row: every open document by name, for when the row is too full to read. */
+function allTabsMenu(anchor: HTMLElement) {
+  const r = anchor.getBoundingClientRect();
+  const cur = active();
+  openMenu(r.right - 240, r.bottom + 4, [
+    ...docs.map((d) => {
+      const { name, folder } = tabLabel(d);
+      return { label: name + (folder ? ' · ' + folder : ''), icon: 'fileText', hint: d === cur ? '✓' : d.dirty ? '●' : '', run: () => activate(d) };
+    }),
+    'sep' as const,
+    { label: 'New document', hint: 'Ctrl+N', run: () => run('file.new') },
+    ...(docs.length > 1 ? [{ label: 'Close saved tabs', run: () => closeMany(docs.filter((o) => !o.dirty)) }, { label: 'Close all', run: () => closeMany([...docs]) }] : []),
+  ]);
+}
+
+let dragged: Doc | null = null;
+let shownActive: Doc | null = null;
+
 function renderTabs() {
-  const { tabs, app } = els;
+  const { tabs, app, docTitle } = els;
   clear(tabs);
   app.classList.toggle('no-docs', docs.length === 0);
-  tabs.classList.toggle('single', docs.length <= 1);
   const cur = active();
+  let activeEl: HTMLElement | null = null;
   for (const d of docs) {
+    const { name, folder } = tabLabel(d);
     const tab = h(
       'div',
       {
         class: 'tab' + (d === cur ? ' active' : '') + (d.dirty ? ' dirty' : ''),
         role: 'tab',
-        tabindex: '0',
+        tabindex: d === cur ? '0' : '-1',
+        draggable: 'true',
         'aria-selected': String(d === cur),
-        title: d.path ?? d.title,
+        title: (d.path ?? d.title) + (d.dirty ? '\nNot saved yet' : ''),
         onclick: () => activate(d),
         onauxclick: (e: MouseEvent) => {
           if (e.button === 1) closeDoc(d);
         },
         oncontextmenu: (e: MouseEvent) => {
           e.preventDefault();
-          openMenu(e.clientX, e.clientY, [
-            { label: 'Close', run: () => closeDoc(d) },
-            { label: 'Close others', run: async () => { for (const o of [...docs]) if (o !== d) await closeDoc(o); } },
-            'sep',
-            { label: 'Copy path', run: () => navigator.clipboard?.writeText(d.path ?? d.title) },
-            { label: 'Show in folder', run: () => d.path && backend().showInFolder(d.path) },
-          ]);
+          tabMenu(d, e.clientX, e.clientY);
+        },
+        onkeydown: (e: KeyboardEvent) => {
+          // Left and Right walk along the row, as in any row of tabs.
+          const i = docs.indexOf(d);
+          const next = e.key === 'ArrowRight' ? docs[i + 1] : e.key === 'ArrowLeft' ? docs[i - 1] : e.key === 'Home' ? docs[0] : e.key === 'End' ? docs[docs.length - 1] : null;
+          if (next && next !== d) {
+            e.preventDefault();
+            activate(next);
+            requestAnimationFrame(() => (els.tabs.querySelector('.tab.active') as HTMLElement | null)?.focus());
+          } else if (e.key === 'Delete') closeDoc(d);
+        },
+        // Drag a tab along the row to put the documents in another order.
+        ondragstart: (e: DragEvent) => {
+          dragged = d;
+          e.dataTransfer?.setData('text/x-lampnote-tab', String(d.id));
+          if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+          tab.classList.add('dragging');
+        },
+        ondragend: () => {
+          dragged = null;
+          els.tabs.querySelectorAll('.tab').forEach((x) => x.classList.remove('dragging', 'drop-before', 'drop-after'));
+        },
+        ondragover: (e: DragEvent) => {
+          if (!dragged || dragged === d) return;
+          e.preventDefault();
+          const box = tab.getBoundingClientRect();
+          const after = e.clientX > box.left + box.width / 2;
+          tab.classList.toggle('drop-after', after);
+          tab.classList.toggle('drop-before', !after);
+        },
+        ondragleave: () => tab.classList.remove('drop-before', 'drop-after'),
+        ondrop: (e: DragEvent) => {
+          if (!dragged || dragged === d) return;
+          e.preventDefault();
+          const box = tab.getBoundingClientRect();
+          const after = e.clientX > box.left + box.width / 2;
+          const moving = dragged;
+          docs.splice(docs.indexOf(moving), 1);
+          docs.splice(docs.indexOf(d) + (after ? 1 : 0), 0, moving);
+          dragged = null;
+          emit('docs:changed');
         },
       },
-      h('span', { class: 'tab-dot', title: 'Not saved yet' }),
-      h('span', { class: 'tab-name' }, d.title.replace(/\.(md|markdown)$/i, '')),
+      icon('fileText', 14),
+      h('span', { class: 'tab-name' }, name, folder ? h('span', { class: 'tab-folder' }, folder) : null),
       h(
         'button',
         {
           class: 'tab-close',
-          title: 'Close (Ctrl+W)',
+          tabindex: '-1',
+          title: d.dirty ? 'Not saved yet. Close (Ctrl+W)' : 'Close (Ctrl+W)',
           'aria-label': 'Close ' + d.title,
           onclick: (e: MouseEvent) => {
             e.stopPropagation();
             closeDoc(d);
           },
         },
-        icon('x', 12),
+        h('span', { class: 'tab-dot' }),
+        icon('x', 13),
       ),
     );
+    if (d === cur) activeEl = tab;
     tabs.append(tab);
   }
+  // Bring the tab in front into view, but only when another document came to the front:
+  // the row must not jump while a tab further along is being looked at.
+  if (activeEl && cur !== shownActive) activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  shownActive = cur;
+  docTitle.textContent = cur ? tabLabel(cur).name : '';
+  docTitle.title = cur?.path ?? '';
   backend().setWindow({ title: cur ? `${cur.title} — ${APP_NAME}` : APP_NAME }).catch(() => {});
 }
 

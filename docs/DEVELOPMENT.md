@@ -15,6 +15,7 @@ The app was called "Patram" until 28 Nov 2026. Everything the user sees says Lam
 | Start without plugins, theme files or your own CSS | `Lampnote.exe --safe` |
 | Build the installer | `npm run dist` (writes `release/Lampnote-Setup-x.y.z.exe` and `release/win-unpacked/Lampnote.exe`) |
 | Run the checks | `npm run build`, then `npm run test:app`. Set `LAMPNOTE_EXE` to test the packaged app. Set `LAMPNOTE_SAMPLE_DIR` to a folder of your own Markdown to check many more files (read only). |
+| Run the probes | `npm run build`, then `npm run test:probes` (about 13 minutes; `npm run test:probes -- p3 p7` for some). `LAMPNOTE_EXE` works here too. Keep the mouse off the test windows. |
 | Regenerate the notices | `npm run notices` |
 | Retake the README pictures | `npm run build`, then `node scripts/readme-shots.mjs` |
 
@@ -32,16 +33,20 @@ Settings, versions, private notes, the reading record and saved keys live in `%A
 electron/        desktop shell: main.cjs (files, watching, versions, Git, PDF), preload.cjs,
                  ai.cjs (Ollama and Claude), ai-compat.cjs (every other AI service)
 src/core/        fidelity.ts (line endings), scan.ts (headings, links), path.ts, chartLink.ts
-src/editor/      CodeMirror 6 setup, livePreview.ts, tableWidget.ts, widgets.ts, extras.ts, format.ts
+src/editor/      CodeMirror 6 setup, livePreview.ts, tableWidget.ts, widgets.ts, extras.ts, format.ts,
+                 selectionLayer.ts (the highlight, drawn over the selected words only)
 src/render/      markdown.ts (export HTML), blocks.ts (maths, Mermaid, charts, Graphviz, sanitiser)
 src/app/         docs.ts (open/save/outside changes), index.ts (folder index), commands.ts,
                  settings.ts, name.ts, themes.ts
 src/features/    review, notes, unread (changed since last read), readAloud, mindmap, share (export),
                  charts, visuals (diagram and picture tools), ai, refactor, compat, extras
-src/ui/          shell, menubar, panels, overlays (palette, dialogs), settings screen
+src/ui/          shell (frame and tab row), menubar, editorMenu (right-click in the document), zoom,
+                 panels, overlays (palette, dialogs), settings screen
 src/styles/      themes.css (the fifteen themes), editor.css, app.css, content.css
 src/backend/     api.ts (the one doorway to the computer), electron.ts, web.ts (in-memory test folder)
 scripts/         app-smoke.mjs (the automated checks, on the real app), open-probe.mjs (open time),
+                 probes/ (twenty longer probes, run-all.mjs runs them), lib/launch.mjs (starts the app
+                 for a probe), sel-shot.mjs (pictures of the selection highlight),
                  layout-shot, menu-shot, theme-shot, settings-shot, readme-shots (pictures),
                  notices.mjs, make-icon.cjs
 docs/            this file, SIGNING.md, demo/ (the document in the README pictures), screenshots/
@@ -58,6 +63,19 @@ Eight menus in the title bar: File, Edit, Paragraph, Format, View, Themes, Tools
 - Keyboard: `Alt` lights the bar, `Alt+F` (E, P, O, V, T, S, H) opens a menu, arrows move, `Enter` runs, `Esc` closes. The text cursor stays in the document the whole time.
 - View → "Menu bar as one button" folds the eight words into one button. The same happens by itself below 1040 px of window width.
 - An entry whose command cannot run right now is greyed. An entry whose command does not exist is left out, and the automated run fails if that ever happens.
+
+## Tabs
+
+Open documents have a row of their own under the title bar (`renderTabs` in `src/ui/shell.ts`); the title bar shows the name of the document in front. Until 0.1.1 the tabs sat in the title bar beside the menus.
+
+- A tab is as wide as its name needs, up to a limit, and is never squeezed: with too many, the row scrolls (the mouse wheel moves it) and the tab in front is brought into view.
+- A dot stands where the close button is while a document is not saved. Two files of the same name also show their folder.
+- Drag a tab to put the documents in another order; the order is kept with the session. Middle-click closes. With a tab focused, Left, Right, Home and End walk the row and Delete closes.
+- Right-click: Close, Close the others, Close tabs to the right, Close saved tabs, Close all, Save, Copy path, Show in folder. The button at the end of the row lists every open document; the + starts a new one.
+
+## Zoom
+
+`src/ui/zoom.ts`. 25% to 300%, from View → Zoom, the percentage in the status bar, Ctrl+Shift+= and Ctrl+Shift+- (Ctrl+Shift+9 for 100%), or Ctrl + mouse wheel. It scales the whole window through Electron's zoom factor and is kept in the settings. 100% is the size Windows asks for on that screen: Windows' own display scale (125% on the owner's laptop) is applied before the app's zoom, not instead of it. "Larger text" and "Smaller text" are a different thing and change only the document's text size.
 
 ## Themes
 
@@ -107,6 +125,7 @@ The chart follows its own table and never switches to another one. If the table 
 - **Models:** the list is fetched from the service, never hard-coded, because model names change. For a cloud service nothing is picked automatically, since prices differ a lot between models.
 - **Free tiers:** the notes in `PROVIDERS` say which services have one. They name no numbers because the limits change often; they were last checked in November 2026.
 - **The panel** (`src/features/ai.ts`, switcher in `src/features/aiPicker.ts`): under the message box sit two buttons. One opens the switcher: services on the left (this computer, free to start, paid, other), that service's models on the right, the last five choices on top. The other sets what goes with each question: the open document, only the selection, or nothing. The document is sent at the start of a chat and again only when it has changed. Each answer names the model that wrote it.
+- **Earlier chats:** the clock button beside "New chat" lists the last 50 chats, newest first. A chat is kept after its first answer, in `store/chats.json` in the data folder. What is kept is what the panel shows (questions and answers), not the document text that went along; when an earlier chat is continued, the document is sent afresh. A row can be deleted, and "Delete all" asks first.
 - AI text is marked as AI-written; "Compare" shows exactly what changed. The passage being changed is tracked while a dialog is open, so the result goes to the right words even if the document changes meanwhile.
 
 ## What the automated run covers
@@ -128,12 +147,43 @@ The chart follows its own table and never switches to another one. If the table 
 - the AI helper against a stand-in service on the same computer: the list of services, key saved and never sent back, model list, streamed answer, a used-up limit explained, no key over plain `http://` to the internet;
 - data kept under the old name ("Patram") is carried over on first start, and the AI key is not.
 
+## The probes (the bug sweep of 1 Dec 2026)
+
+`npm run test:probes` runs the files in `scripts/probes/` one after another (about 13 minutes; `npm run test:probes -- p3 p7` runs only those). They were written for a sweep of ten families of faults, five common and five rare, after three selection faults in a row reached the owner. Each probe drives the real app with a real mouse and real keys through `scripts/lib/launch.mjs`. On 1 Dec 2026 all 374 checks in the 20 probes passed, together with the 83 checks of `npm run test:app` at 100%, at 125% and (84) in a small window. The 83 and six of the probes (156 checks: zoom, keyboard, table cells, the typing race, hostile documents, tabs and chat history) were also run against the packaged app.
+
+Keep the mouse away from the app windows while they run: a real mouse move over a test window arrives as "no button held", and the editor then ends the drag a probe is making. Drags made through `launch.mjs` notice this and repeat themselves; before that was added, about one drag in ten came out short and looked exactly like a selection fault.
+
+| Family | Probe files | What the sweep found and fixed |
+| --- | --- | --- |
+| 1. Selection, mouse, clipboard (common) | `p1`, `p1b`, `p1c` | A right-click in the document did nothing: there is now a menu (Cut, Copy, Paste, Select all, link actions; `src/ui/editorMenu.ts`). The highlight painted whole bands, to the page edge after a line end and in the margins: it now covers only the selected words (`src/editor/selectionLayer.ts`). Lists pasted from a web page came in as `-   item`. |
+| 2. Keyboard and editing (common) | `p2`, `p2b` | Ctrl+Shift+= and Ctrl+Shift+- never matched on a real keyboard (Shift turns "=" into "+"). Ctrl+Shift+Z did not redo. In a table cell, Ctrl+Z put the screen back but left the typing in the document, and Ctrl+S saved the text from before the cell was opened. |
+| 3. Files and data safety (common) | `p3` | The offer to restore unsaved text vanished after seven seconds and the first edit anywhere then threw the safety copy away. Saving a read-only or locked file answered with raw Windows error text, two seconds late, and again at every autosave. |
+| 4. Drawing and layout (common) | `p4`, `p4b` | A wide table, formula or HTML block made the whole page scroll sideways. Many-column tables broke words letter by letter. With both side panels open in a small window the document was 10 px wide. The app could grow wider than its window. A list ten levels deep left its column. Status bar text was about 2.5:1 against the page. A long pop-up list ran off the window at high zoom. |
+| 5. Settings and saved state (common) | `p5`, `p5b` | A session file or a safety copy of the wrong shape stopped the app from starting. Settings were taken as they came (a zoom of 99999%, a text size of 0, a list that was not a list). On a 125% or 150% screen the window grew by a few pixels at every start. |
+| 6. Unusual characters (rare) | `p6`, `p6b` | Nothing: emoji made of parts, right-to-left text, accents written two ways, invisible characters, invalid bytes and odd line breaks were all kept byte for byte and edited as whole characters. |
+| 7. Things happening at once (rare) | `p7`, `p7b`, `p7c` | **Typed letters were lost** when another program rewrote the file during typing (the merge fetched its code between reading the screen and writing the result). An autosave could overwrite another program's change made a moment before. The Stop button of an AI answer was still named "Send". |
+| 8. Hostile documents (rare) | `p8` | One `<div style="position:fixed;inset:0">` covered the whole window. A `style="background:url(…)"` called a web server although remote pictures were off. The mind map put a heading's HTML into the page without cleaning it. No script ran in any of 21 attempts, before or after. |
+| 9. Very large things (rare) | `p9` | Nothing broke. Measured on the owner's PC: a 4.8 MB document opens in 0.7 s and takes about 0.12 s per typed letter; one cell edit in a 3,000-row table takes about 4.6 s; a folder of 5,000 notes is read in about 4 s (50 s the first time, while the antivirus scans files it has never seen). |
+| Zoom; the tab row and chat history (added the same day) | `p0`, `p11` | Written with the features, not found by the sweep. |
+| 10. Unusual computers (rare) | `p10` | A settings file that cannot be written failed silently. Screens at 150%, 175% and 200%, Windows high-contrast mode, no git, no Pandoc, a settings folder with a Telugu name, and network silence at start-up all held. |
+
+Known and left as they are:
+
+- `![alt](name with space.png)` is not a picture by the Markdown rules; `![alt](<name with space.png>)` and `%20` are. Lampnote writes the second form itself.
+- Ctrl+C with nothing selected copies the whole line (as in VS Code).
+- A drag that ends in the upper half of a table selects up to the table; in the lower half it includes the table. A table is one unit to a selection that starts outside it.
+- The Paper theme's link colour is 4.47:1 against the page, a hair under the usual 4.5:1 guide. Links are also underlined.
+- While the cleaner reads a document's HTML in a separate, inert copy, the page's security policy logs each script handler it meets. Those elements never reach the page (checked in `p8`).
+- Opening a picture through the app's own open-a-file call shows it as text, byte for byte. Nothing is harmed; the Open dialog does not offer pictures.
+- Typing through an input method (Telugu and other Indian scripts, Chinese, Japanese) was left out of this sweep on the owner's word and is still not exercised.
+- Not possible to stage from a script and so not tried: a full disk, a network drive that drops out, a second monitor being unplugged, Windows' own "make text bigger" setting.
+
 ## What those checks do not show
 
 - The fidelity check proves unchanged files come back byte for byte; it says nothing about editing them.
 - The PDF check proves bookmarks and fonts are in the file; nobody has looked at every page.
 - The safety checks cover documents; a plugin that is switched on has full access.
-- The menu checks cover the bar and a handful of named entries, not each of the roughly 130. Cut, Copy and Paste from the Edit menu were not exercised.
+- The menu checks cover the bar and a handful of named entries, not each of the roughly 130. Cut, Copy and Paste are exercised from the right-click menu (the same actions as in the Edit menu), not from the Edit menu itself.
 - The AI checks prove the client speaks the format correctly to a stand-in. Each service's address was confirmed to answer. With a real key, only Groq has been tried (by the owner, 1 Dec 2026); the others have not.
 - The theme check proves each theme loads its colours; looks are a matter of taste, and only a few were looked at in pictures.
 - The carry-over check uses a made-up pair of folders. The release workflow runs the installer on a clean machine and checks the installed copy; installing over an older version, and the upgrade from an installed Patram, have not been tried.
@@ -148,6 +198,17 @@ macOS and Linux builds, mobile apps, file encryption, PlantUML, Typora's legacy 
 
 ## Things that bit once
 
+- **Nothing may wait between reading the text on screen and writing a result worked out from it.** When another program changed the file during typing, the merge read the screen, then fetched its own code (`await import(...)`), then wrote the merged text back; letters typed in that moment were not in the merge and vanished from screen and file. The merge code is now loaded with the app. The same rule holds for any "read the document, work something out, put it back": do it in one go, or work it out again from the newest text. `scripts/probes/p7b-agent-race.mjs` types while the file is rewritten every 35 to 250 ms.
+- **Save only if nobody else has written the file since.** `writeText` takes the file time last seen (`ifMtime`) and checks it as the last thing before the swap; on a mismatch the page reads the file, merges, and saves again. Without it an autosave could wipe out a change another program had made a few milliseconds earlier.
+- **A shortcut names a key, not the character it types.** With Shift held, "=" reports "+", "-" reports "_", "[" reports "{". `keyFromEvent` in `src/app/commands.ts` reads those keys by their place on the keyboard. The test tool's `press('Control+Shift+=')` sends "=" and hid this; `press('Control+Shift+Equal')` sends what a keyboard sends.
+- **Before any command, store the table cell being typed in.** A cell is written to the document when the cursor leaves it, so Ctrl+S inside a cell saved the old text. `setBeforeRun(commitActiveCell)` in `src/main.ts` covers keys, menus and the command list alike. Undo and redo inside a cell belong to the document's own history.
+- **Files in the settings folder are read at every start; each must be allowed to be wrong.** A session file with a number where a folder was expected stopped the app from opening at all. Every start-up step now stands alone (`attempt(...)` in `src/main.ts`), settings are checked value by value (`loadSettings`), and the session is put into shape in `electron/main.cjs`.
+- **A document's `style="…"` goes through a list of what is allowed** (`safeStyle` in `src/render/blocks.ts`): looks only. No `position: fixed`, no `z-index`, no `url(…)`. HTML from a document is also held in its own box by `contain: layout paint`. Anything that puts HTML from a document into the page must pass `sanitizeHtml` first; the mind map did not.
+- **The text area must be allowed to be narrower than its widest piece** (`min-width: 0` on `.cm-content`, and `grid-template-columns: minmax(0, 1fr)` on `.app`). Otherwise one wide table widens the page and every line runs off to the right. Table cells keep words whole (`overflow-wrap: break-word`), so a wide table scrolls inside itself instead of breaking words letter by letter.
+- **No percentages in the indent of a list line.** A percentage padding is not counted when the browser works out how wide a line wants to be, and the page scrolled sideways. The cap on deep lists uses a container unit (`45cqw`) in both `app.css` and the indent widget.
+- **A window's size, asked for and read back, differs on a scaled screen.** At 125% Windows hands back two pixels more than were asked for; written down as read, the window grew at every start. `createWindow` takes the difference off once and writes down the size it was given for as long as the window has not been resized.
+- **What the test tool gets wrong** (each of these looked like a fault in the app and was not): a real mouse over a test window ends a drag in progress; its own pictures are wrong after a zoom change (use `webContents.capturePage`); ending only the main process leaves helper processes alive and the settings folder locked, which never happens outside the tool (end the whole tree); filling the search box without a key release leaves the search one step behind; its "drag selected text" moves the wrong letters.
+- **Scripts that rewrite source files are written to a file first.** Three times in one day a one-line `node -e` or a here-document lost its backslashes and wrote broken regular expressions into a source file. Write the script with the editor's own file tool, then run it; or make the change with the edit tool.
 - **No outer margin on anything drawn inside the text.** The editor works out where each line sits by measuring each block's own box. A top or bottom margin lies outside that box and is not counted, so every line below the block is drawn lower than the editor believes, and a click lands on the line underneath. A table's 14 px of margin made text below it impossible to select properly (found by the owner on 1 Dec 2026, fixed in 0.1.1). Put the space inside the box: padding, or a see-through border when the block has a background. The automated run fails if a margin comes back.
 - **Check what the eye sees, not only what the program holds.** For a whole afternoon (1 Dec 2026) the checks said "the right words are selected" while the owner saw nothing selected: in code blocks, note boxes and the front-matter block the highlight was drawn behind the block's own background. The highlight layer now sits above the text, and the automated run reads the colours on screen (selected against not selected) in every kind of line, all three views and all fifteen themes. A check of this kind has to capture the window; asking the editor what is selected proves nothing about what shows.
 - **A block drawn for one view must not be reused for another.** A table drawn for the reading view stayed locked after switching back to writing, because the editor reuses a block when its text is the same. The view is now part of what makes two tables "the same" (`locked` in `TableWidget`).

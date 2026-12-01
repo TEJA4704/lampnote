@@ -13,8 +13,8 @@ import { setSetting, settings } from '../app/settings';
 import { addOrigins, trackRange } from '../editor/extras';
 import { sanitizeHtml } from '../render/blocks';
 import { renderMarkdown } from '../render/markdown';
-import { clear, h, icon } from '../ui/dom';
-import { openMenu, openModal, toast } from '../ui/overlays';
+import { clear, h, icon, iconButton } from '../ui/dom';
+import { confirmDialog, openMenu, openModal, toast } from '../ui/overlays';
 import { registerRightPanel, showRight } from '../ui/shell';
 import { hashText } from '../core/fidelity';
 import { currentModelLabel, modelButton, openModelPicker } from './aiPicker';
@@ -122,6 +122,177 @@ let history: Turn[] = [];
 let shown: { role: 'user' | 'assistant'; text: string; via?: string }[] = [];
 /** Which document text the model already has in this chat, so it is sent again only when it changed. */
 let sentDoc = '';
+
+// ---------- earlier chats ----------
+// A chat is kept after its first answer, so it can be opened again later. What is kept is what the
+// panel shows: the questions as typed and the answers. The document text that went along with a
+// question is NOT kept here; when an earlier chat is opened and asked something new, the document
+// is sent afresh. The list lives in the app's data folder on this computer and nowhere else.
+
+interface SavedChat {
+  id: string;
+  title: string;
+  t: number;
+  turns: { role: 'user' | 'assistant'; text: string; via?: string }[];
+}
+
+const MAX_CHATS = 50;
+const FAILED = '**Could not get an answer.**';
+let chatId = '';
+let chats: SavedChat[] | null = null;
+
+async function loadChats(): Promise<SavedChat[]> {
+  if (chats) return chats;
+  let raw: unknown = null;
+  try {
+    raw = await backend().storeGet<unknown>('chats');
+  } catch {
+    /* no list yet */
+  }
+  // The file is read as it is found: keep only entries of the right shape.
+  chats = (Array.isArray(raw) ? raw : [])
+    .filter((c: any) => c && typeof c.id === 'string' && typeof c.title === 'string' && Array.isArray(c.turns))
+    .map((c: any) => ({
+      id: c.id,
+      title: c.title,
+      t: typeof c.t === 'number' ? c.t : 0,
+      turns: c.turns
+        .filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string')
+        .map((m: any) => ({ role: m.role, text: m.text, ...(typeof m.via === 'string' ? { via: m.via } : {}) })),
+    }))
+    .filter((c: SavedChat) => c.turns.length > 0)
+    .slice(0, MAX_CHATS);
+  return chats;
+}
+
+function storeChats() {
+  backend()
+    .storeSet('chats', chats ?? [])
+    .catch(() => {});
+}
+
+/** Put the chat on screen into the list (newest first). Called after each answer. */
+async function rememberChat() {
+  const turns = shown.filter((m) => m.text).map((m) => ({ role: m.role, text: m.text, ...(m.via ? { via: m.via } : {}) }));
+  if (!turns.some((m) => m.role === 'assistant' && !m.text.startsWith(FAILED))) return;
+  const list = await loadChats();
+  if (!chatId) chatId = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const first = turns.find((m) => m.role === 'user')?.text ?? 'Chat';
+  const entry: SavedChat = { id: chatId, title: first.replace(/\s+/g, ' ').slice(0, 90), t: Date.now(), turns };
+  chats = [entry, ...list.filter((c) => c.id !== chatId)].slice(0, MAX_CHATS);
+  storeChats();
+}
+
+function whenText(t: number): string {
+  if (!t) return '';
+  const d = new Date(t);
+  const now = new Date();
+  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86400000);
+  const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  if (days === 0) return 'Today, ' + time;
+  if (days === 1) return 'Yesterday, ' + time;
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
+}
+
+/** The list behind the clock button: earlier chats, newest first. */
+async function openChatHistory(anchor: HTMLElement, open: (c: SavedChat) => void, forget: (id: string | null) => void) {
+  document.querySelectorAll('.menu').forEach((m) => m.remove());
+  const list = await loadChats();
+  const pop = h('div', { class: 'menu chat-history', role: 'dialog', 'aria-label': 'Earlier chats' });
+  const close = () => {
+    pop.remove();
+    window.removeEventListener('mousedown', onDown, true);
+    window.removeEventListener('keydown', onKey, true);
+  };
+  const onDown = (e: MouseEvent) => {
+    if (!pop.contains(e.target as Node)) close();
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      close();
+      anchor.focus();
+    }
+  };
+  const paint = () => {
+    clear(pop);
+    const now = chats ?? [];
+    pop.append(
+      h(
+        'div',
+        { class: 'chat-history-head' },
+        h('span', null, now.length ? `Earlier chats (${now.length})` : 'Earlier chats'),
+        h('span', { class: 'grow' }),
+        now.length
+          ? h(
+              'button',
+              {
+                onclick: async () => {
+                  close();
+                  if (!(await confirmDialog('Delete all earlier chats?', 'They are removed from this computer. This cannot be undone.', 'Delete all'))) return;
+                  chats = [];
+                  storeChats();
+                  forget(null);
+                },
+              },
+              'Delete all',
+            )
+          : null,
+      ),
+    );
+    if (!now.length) {
+      pop.append(h('div', { class: 'chat-history-empty' }, 'Nothing here yet. A chat is kept after its first answer, so you can open it again.'));
+    } else {
+      const rows = h('div', { class: 'chat-history-list' });
+      for (const c of now) {
+        const answers = c.turns.filter((m) => m.role === 'assistant').length;
+        rows.append(
+          h(
+            'div',
+            {
+              class: 'chat-history-row' + (c.id === chatId ? ' current' : ''),
+              role: 'button',
+              tabindex: '0',
+              title: c.title,
+              onclick: () => {
+                close();
+                open(c);
+              },
+              onkeydown: (e: KeyboardEvent) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  close();
+                  open(c);
+                }
+              },
+            },
+            h('div', { class: 'chat-history-text' }, h('div', { class: 'chat-history-title' }, c.title), h('div', { class: 'chat-history-when' }, [whenText(c.t), `${answers} answer${answers === 1 ? '' : 's'}`].filter(Boolean).join(' · '))),
+            iconButton('trash', 'Delete this chat', (e) => {
+              e.stopPropagation();
+              chats = (chats ?? []).filter((x) => x.id !== c.id);
+              storeChats();
+              forget(c.id);
+              paint();
+            }),
+          ),
+        );
+      }
+      pop.append(rows);
+    }
+    pop.append(h('div', { class: 'chat-history-foot' }, 'Kept on this computer only: your questions and the answers, not the document text.'));
+  };
+  paint();
+  document.body.append(pop);
+  const a = anchor.getBoundingClientRect();
+  const p = pop.getBoundingClientRect();
+  pop.style.left = Math.max(6, Math.min(a.right - p.width, window.innerWidth - p.width - 8)) + 'px';
+  pop.style.top = Math.max(6, a.top - p.height - 6) + 'px';
+  setTimeout(() => {
+    window.addEventListener('mousedown', onDown, true);
+    window.addEventListener('keydown', onKey, true);
+  }, 0);
+  (pop.querySelector('.chat-history-row') as HTMLElement | null)?.focus();
+}
 
 function chatPanel(el: HTMLElement) {
   el.style.display = 'flex';
@@ -266,13 +437,14 @@ function chatPanel(el: HTMLElement) {
     } catch (err: any) {
       history.pop();
       sentDoc = sentBefore; // the document went with the message that failed, so it has to go again
-      shown[shown.length - 1].text = '**Could not get an answer.** ' + (err?.message ?? err);
+      shown[shown.length - 1].text = FAILED + ' ' + (err?.message ?? err);
     } finally {
       current = null;
       send.replaceChildren(icon('send'));
       send.title = 'Send (Enter)';
       send.setAttribute('aria-label', 'Send');
       render();
+      void rememberChat();
     }
   };
 
@@ -294,6 +466,7 @@ function chatPanel(el: HTMLElement) {
         history = [];
         shown = [];
         sentDoc = '';
+        chatId = '';
         render();
         input.focus();
       },
@@ -301,13 +474,37 @@ function chatPanel(el: HTMLElement) {
     icon('plus', 13),
     'New chat',
   );
+  const openSaved = (c: SavedChat) => {
+    current?.stop();
+    chatId = c.id;
+    shown = c.turns.map((m) => ({ ...m }));
+    // What the model is told of the earlier talk: the questions and the answers, without failed tries.
+    // The document is not part of what was kept, so it goes along again with the next question.
+    history = [];
+    for (let i = 0; i < c.turns.length; i++) {
+      const m = c.turns[i];
+      if (m.role === 'user' && c.turns[i + 1]?.role === 'assistant' && !c.turns[i + 1].text.startsWith(FAILED)) {
+        history.push({ role: 'user', content: m.text }, { role: 'assistant', content: c.turns[i + 1].text });
+      }
+    }
+    sentDoc = '';
+    render();
+    input.focus();
+  };
+  const historyBtn = iconButton('history', 'Earlier chats', () =>
+    openChatHistory(historyBtn, openSaved, (id) => {
+      // The chat on screen was deleted from the list: it stays on screen, as a chat not yet kept.
+      if (id === null || id === chatId) chatId = '';
+    }),
+  );
+  historyBtn.classList.add('chat-history-btn');
   el.append(
     list,
     h(
       'div',
       { class: 'chat-input' },
       h('div', { class: 'chat-box' }, input, h('div', { class: 'chat-bar' }, contextBtn, picker.el, h('span', { class: 'grow' }), send)),
-      h('div', { class: 'chat-foot' }, where, h('span', { class: 'grow' }), newChat),
+      h('div', { class: 'chat-foot' }, where, h('span', { class: 'grow' }), historyBtn, newChat),
     ),
   );
   // Switching the model keeps the conversation; changing what is sent only repaints the bar.

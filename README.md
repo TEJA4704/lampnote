@@ -19,7 +19,7 @@ Most editors that show Markdown "live" quietly rewrite your file: line endings c
 
 | | |
 |---|---|
-| **Write** | Live preview, reading view and source view. Tables edited cell by cell. Slash menu, smart paste, focus and typewriter modes, Vim keys. |
+| **Write** | Live preview, reading view and source view. Tabs you can reorder. Tables edited cell by cell. Slash menu, smart paste, focus and typewriter modes, Vim keys. |
 | **Draw** | Mermaid diagrams (click to edit), charts from a table or CSV, Graphviz, KaTeX maths, mind map of the document. |
 | **Organise** | Folder sidebar, outline, search, backlinks, tags and open tasks, note graph, rename a file or heading with links updated. |
 | **Review** | See what another program changed, three-way merge, comments and suggestions in the file, private notes outside it, "changed since I last read". |
