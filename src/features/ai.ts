@@ -330,7 +330,30 @@ function chatPanel(el: HTMLElement) {
 
   const md = (text: string) => h('div', { class: 'md-content', html: sanitizeHtml(renderMarkdown(text).html) });
 
+  // While an answer has not started: three moving dots and, after a few seconds, what is being
+  // waited for and for how long. (It used to be three still dots, which looked like a hang; a
+  // model on this computer can take half a minute to load before its first word.)
+  let waitTimer: ReturnType<typeof setInterval> | null = null;
+  const stopWaiting = () => {
+    if (waitTimer) clearInterval(waitTimer);
+    waitTimer = null;
+  };
+  let askedAt = 0;
+  const waiting = () => {
+    const label = h('span', { class: 'chat-wait-text' }, 'Thinking');
+    const local = whereItRuns() === 'on this computer';
+    const tick = () => {
+      const secs = Math.round((Date.now() - askedAt) / 1000);
+      label.textContent = secs < 4 ? 'Thinking' : secs < 9 ? `Thinking · ${secs} s` : `${local ? 'Loading the model on this computer' : 'Waiting for the service'} · ${secs} s`;
+    };
+    stopWaiting();
+    tick();
+    waitTimer = setInterval(tick, 1000);
+    return h('div', { class: 'chat-wait', role: 'status', 'aria-live': 'polite' }, h('span', { class: 'chat-wait-dots', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), label);
+  };
+
   const render = () => {
+    stopWaiting();
     clear(list);
     const problem = aiReady();
     paintBar();
@@ -360,7 +383,8 @@ function chatPanel(el: HTMLElement) {
     shown.forEach((m, i) => {
       if (m.role === 'user') list.append(h('div', { class: 'msg user' }, m.text));
       else {
-        const box = h('div', { class: 'msg ai' }, md(m.text || '…'));
+        const pending = !m.text && !!current && i === shown.length - 1;
+        const box = h('div', { class: 'msg ai' }, pending ? waiting() : md(m.text || '…'));
         if (m.text && !(current && i === shown.length - 1)) {
           box.append(
             h(
@@ -417,15 +441,18 @@ function chatPanel(el: HTMLElement) {
     shown.push({ role: 'user', text: text.trim() }, { role: 'assistant', text: '', via });
     input.value = '';
     render();
+    askedAt = Date.now();
     const job = ask(history, (soFar) => {
       shown[shown.length - 1].text = soFar;
+      if (soFar) stopWaiting();
       const last = list.lastElementChild;
-      if (last) {
+      if (last && soFar) {
         last.replaceChildren(md(soFar));
         list.scrollTop = list.scrollHeight;
       }
     });
     current = job;
+    render();
     send.replaceChildren(icon('stop'));
     // The button's name follows what it does: a screen reader and the tooltip said "Send" while it stopped the answer.
     send.title = 'Stop the answer';
@@ -518,6 +545,7 @@ function chatPanel(el: HTMLElement) {
   return () => {
     off();
     picker.dispose();
+    stopWaiting();
     current?.stop();
   };
 }

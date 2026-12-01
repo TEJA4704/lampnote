@@ -1901,3 +1901,59 @@ body.printing .print-root {
   width: 26px;
   height: 24px;
 }
+
+/* ---------- waiting for the AI's first word ---------- */
+.chat-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 0 2px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.chat-wait-dots {
+  display: inline-flex;
+  gap: 4px;
+}
+.chat-wait-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.35;
+  animation: chat-wait-bounce 1.15s ease-in-out infinite;
+}
+.chat-wait-dots i:nth-child(2) {
+  animation-delay: 0.16s;
+}
+.chat-wait-dots i:nth-child(3) {
+  animation-delay: 0.32s;
+}
+@keyframes chat-wait-bounce {
+  0%,
+  70%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.35;
+  }
+  35% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+/* For people who have asked Windows for less motion: the dots fade in turn instead of jumping. */
+@media (prefers-reduced-motion: reduce) {
+  .chat-wait-dots i {
+    animation-name: chat-wait-fade;
+  }
+}
+@keyframes chat-wait-fade {
+  0%,
+  70%,
+  100% {
+    opacity: 0.3;
+  }
+  35% {
+    opacity: 1;
+  }
+}

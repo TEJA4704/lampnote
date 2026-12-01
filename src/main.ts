@@ -22,6 +22,7 @@ import { createElectronBackend, hasElectron } from './backend/electron';
 import { createWebBackend } from './backend/web';
 import { emit, on } from './app/bus';
 import { commands, handleKey, register, run, setBeforeRun, setErrorSink } from './app/commands';
+import { treeDone, verifyBlocks } from './editor/livePreview';
 import { commitActiveCell } from './editor/tableWidget';
 import { loadSettings, runtime, setSetting, settings } from './app/settings';
 import { missingMenuCommands } from './ui/menubar';
@@ -404,7 +405,7 @@ async function start() {
     );
   }
   // A small handle for the automated checks (scripts/app-smoke.mjs).
-  (window as any).__lampnote = { docs, active, run, commands, settings, setSetting, index, workspace, openFile, fidelityCheck, missingMenuCommands, themes: THEMES, backend: backend() };
+  (window as any).__lampnote = { docs, active, run, commands, verifyBlocks, treeDone, settings, setSetting, index, workspace, openFile, fidelityCheck, missingMenuCommands, themes: THEMES, backend: backend() };
   document.documentElement.dataset.ready = 'true';
 }
 

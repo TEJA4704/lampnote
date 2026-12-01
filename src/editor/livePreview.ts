@@ -4,8 +4,9 @@
 
 import { EditorState, Extension, Range, StateField } from '@codemirror/state';
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate, WidgetType, hoverTooltip, keymap } from '@codemirror/view';
-import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
-import type { SyntaxNode, Tree } from '@lezer/common';
+import { ensureSyntaxTree, forceParsing, syntaxTree, syntaxTreeAvailable } from '@codemirror/language';
+import { Tree } from '@lezer/common';
+import type { SyntaxNode, TreeBuffer } from '@lezer/common';
 import { RENDERED_LANGS, emojiMap, renderInline } from '../render/markdown';
 import { sanitizeHtml } from '../render/blocks';
 import { docContext, pressField, previewMode, refreshPreview, scanOf, selTouches, setPress, syntaxLevel } from './context';
@@ -64,11 +65,54 @@ class CommentChip extends WidgetType {
   }
 }
 
+/**
+ * Every piece of the document that is drawn as something else (a table, a formula, a diagram,
+ * a picture…), in the order they come.
+ *
+ * The parser keeps the parts of its tree that a change did not touch, as the very same objects.
+ * So the pieces found in a part are remembered against that object, with their places counted
+ * from the part's own start; after a keystroke only the part that holds the changed paragraph
+ * is looked through again. Looking through the whole tree each time took 16 ms per letter in a
+ * 5 MB document.
+ */
+const piecesOf = new WeakMap<object, BlockSpec[]>();
+
 function collectBlocks(state: EditorState, tree: Tree): BlockSpec[] {
+  return piecesIn(state, tree, tree, 0);
+}
+
+function piecesIn(state: EditorState, root: Tree, part: Tree | TreeBuffer, start: number): BlockSpec[] {
+  const known = piecesOf.get(part);
+  if (known) return known;
+  let found: BlockSpec[];
+  if (part instanceof Tree && (part === root || part.type.isAnonymous)) {
+    // The top of the tree, or one of the nameless groups the parser makes to keep a long run of
+    // blocks in balance: put together from its own parts.
+    found = [];
+    for (let i = 0; i < part.children.length; i++) {
+      const at = part.positions[i];
+      for (const s of piecesIn(state, root, part.children[i], start + at)) found.push(at ? { ...s, from: s.from + at, to: s.to + at } : s);
+    }
+  } else {
+    // One block (or one packed run of small blocks): look through it.
+    found = part.length ? scanForBlocks(state, root, start, start + part.length).map((s) => ({ ...s, from: s.from - start, to: s.to - start })) : [];
+  }
+  piecesOf.set(part, found);
+  return found;
+}
+
+/** The pieces whose source starts in [from, to). */
+function scanForBlocks(state: EditorState, tree: Tree, from: number, to: number): BlockSpec[] {
   const out: BlockSpec[] = [];
   const doc = state.doc;
   tree.iterate({
+    from,
+    to,
     enter(node) {
+      // The document itself starts before this stretch and holds it: walk in. A neighbour that only
+      // touches the stretch (it ends where this starts, or starts where this ends) is not ours.
+      if (node.from < from) return node.to > from ? undefined : false;
+      if (node.from >= to) return false;
       switch (node.name) {
         case 'Table': {
           const r = wholeLines(state, node.from, node.to);
@@ -232,8 +276,24 @@ function buildBlocks(state: EditorState, specs: BlockSpec[]): DecorationSet {
   return Decoration.set(ranges, true);
 }
 
+/**
+ * Up to this size the whole document is read (parsed) at once whenever it changes: that takes a
+ * few hundredths of a second at most and means every table and diagram is drawn straight away.
+ */
+const PARSE_AT_ONCE = 200_000;
+
+/**
+ * A larger document is read in the background instead (`parseAhead` below), a piece at a time.
+ *
+ * Until 0.1.1 every keystroke asked for the whole document to be read again within 80 ms. In a
+ * document of a few megabytes that never finished, and the editor library throws away reading
+ * that is not finished when the next change comes. So each letter typed cost those 80 ms, for
+ * nothing: about 0.12 s per letter in a 5 MB file. Now a keystroke uses what has been read so
+ * far, which after the background reading is everything, and re-reads only the changed paragraph.
+ */
 function computeBlocks(state: EditorState): BlockState {
-  const tree = ensureSyntaxTree(state, state.doc.length, 80) ?? syntaxTree(state);
+  const len = state.doc.length;
+  const tree = len <= PARSE_AT_ONCE || syntaxTreeAvailable(state, len) ? (ensureSyntaxTree(state, len, 80) ?? syntaxTree(state)) : syntaxTree(state);
   const specs = collectBlocks(state, tree);
   return { specs, deco: buildBlocks(state, specs), tree: syntaxTree(state) };
 }
@@ -866,6 +926,73 @@ const pressGuard = ViewPlugin.fromClass(
   },
 );
 
+/**
+ * Reads a large document to its end in the background, in short turns while the app is idle,
+ * so that typing never has to wait for it. Each turn reads about 150,000 letters further and
+ * hands the result to the editor, which keeps it: reading "to a nearby point" is kept by the
+ * library, reading "towards the far end, interrupted" is not.
+ */
+const PARSE_STEP = 150_000;
+const parseAhead = ViewPlugin.fromClass(
+  class {
+    timer: ReturnType<typeof setTimeout> | null = null;
+    idle: number | null = null;
+    constructor(readonly view: EditorView) {
+      this.schedule();
+    }
+    update(u: ViewUpdate) {
+      if (u.docChanged || syntaxTree(u.startState) !== syntaxTree(u.state)) this.schedule();
+    }
+    schedule() {
+      if (this.timer !== null || this.idle !== null) return;
+      const { state } = this.view;
+      if (state.doc.length <= PARSE_AT_ONCE || syntaxTreeAvailable(state, state.doc.length)) return;
+      const run = () => {
+        this.timer = this.idle = null;
+        this.step();
+      };
+      // After typing, wait a moment: the next letter is more urgent than the far end of the document.
+      if (typeof requestIdleCallback === 'function') this.idle = requestIdleCallback(run, { timeout: 500 });
+      else this.timer = setTimeout(run, 60);
+    }
+    step() {
+      const view = this.view;
+      const len = view.state.doc.length;
+      if (syntaxTreeAvailable(view.state, len)) return;
+      const have = syntaxTree(view.state).length;
+      forceParsing(view, Math.min(len, have + PARSE_STEP), 40);
+      this.schedule();
+    }
+    destroy() {
+      if (this.timer !== null) clearTimeout(this.timer);
+      if (this.idle !== null && typeof cancelIdleCallback === 'function') cancelIdleCallback(this.idle);
+    }
+  },
+);
+
 export function livePreview(): Extension {
-  return [pressField, blockField, inlinePlugin, pressGuard, blockKeys, linkClicks, hovers];
+  return [pressField, blockField, inlinePlugin, pressGuard, parseAhead, blockKeys, linkClicks, hovers];
+}
+
+/**
+ * For the automated checks: do the remembered pieces (collectBlocks) equal a fresh look through
+ * the whole tree? Returns null when they do, or a short description of the first difference.
+ */
+export function verifyBlocks(state: EditorState): string | null {
+  const tree = syntaxTree(state);
+  const fresh = scanForBlocks(state, tree, 0, Math.max(1, tree.length));
+  const kept = collectBlocks(state, tree);
+  const show = (s?: BlockSpec) => (s ? `${s.kind} ${s.from}-${s.to}` : 'nothing');
+  if (fresh.length !== kept.length) return `${kept.length} remembered, ${fresh.length} found fresh; first fresh ${show(fresh[0])}, first remembered ${show(kept[0])}`;
+  for (let i = 0; i < fresh.length; i++) {
+    const a = fresh[i];
+    const b = kept[i];
+    if (a.kind !== b.kind || a.from !== b.from || a.to !== b.to || a.block !== b.block || JSON.stringify(a.data) !== JSON.stringify(b.data)) return `piece ${i}: fresh ${show(a)}, remembered ${show(b)}`;
+  }
+  return null;
+}
+
+/** For the automated checks: has the whole document been read (parsed) to its end? */
+export function treeDone(state: EditorState): boolean {
+  return syntaxTreeAvailable(state, state.doc.length);
 }

@@ -590,12 +590,15 @@ export class TableWidget extends WidgetType {
     wrap._src = this.src;
     wrap._model = next;
     const active = document.activeElement;
+    // Compare the text first and look a cell up only when its text changed. Looking every cell up
+    // (each look-up searches the whole table) made one cell edit in a 3,000-row table take 5 seconds.
     for (let r = 0; r < next.rows.length; r++) {
       for (let c = 0; c < next.cols; c++) {
+        const text = next.rows[r].cells[c]?.text ?? '';
+        if ((prev.rows[r].cells[c]?.text ?? '') === text) continue;
         const el = cellEl(wrap, r, c);
         if (!el || el === active) continue;
-        const text = next.rows[r].cells[c]?.text ?? '';
-        if ((prev.rows[r].cells[c]?.text ?? '') !== text) el.innerHTML = cellHtml(text);
+        el.innerHTML = cellHtml(text);
       }
     }
     void view;
