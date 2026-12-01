@@ -1577,3 +1577,15 @@ body.printing .print-root {
   margin-top: 0;
   padding-top: 0.3em;
 }
+
+/* ---------- the selection highlight is drawn over the text, not under it ----------
+   The editor draws the highlight on its own layer, by default behind the text.
+   Code blocks, note boxes and the front-matter block have a background of their
+   own, which then covered the highlight: text was selected, but nothing showed
+   (found by the owner on 1 Dec 2026). The layer now sits above the text. This
+   needs the selection colour to be see-through, which every built-in theme's
+   --selection is; scripts/app-smoke.mjs checks the highlight by reading pixels. */
+.app .cm-editor .cm-scroller > .cm-selectionLayer {
+  z-index: 2 !important;
+  pointer-events: none;
+}

@@ -185,7 +185,7 @@ function buildBlocks(state: EditorState, specs: BlockSpec[]): DecorationSet {
     const touched = mode !== 'read' && selTouches(state, s.from, s.to);
     switch (s.kind) {
       case 'table':
-        if (!touched) ranges.push(Decoration.replace({ widget: new TableWidget(s.data), block: true }).range(s.from, s.to));
+        if (!touched) ranges.push(Decoration.replace({ widget: new TableWidget(s.data, mode === 'read' || state.readOnly), block: true }).range(s.from, s.to));
         break;
       case 'math':
         if (!touched) ranges.push(Decoration.replace({ widget: new MathWidget(s.data, true), block: true }).range(s.from, s.to));

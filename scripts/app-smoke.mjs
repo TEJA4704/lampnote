@@ -137,6 +137,21 @@ fs.writeFileSync(
     '',
   ].join('\n'),
 );
+// One of each kind of line that has its own background or look, for the "can you see what you selected" checks.
+fs.writeFileSync(
+  path.join(work, 'look.md'),
+  [
+    '---', 'title: Front matter here', '---', '',
+    '# Heading with harbour', '',
+    'A paragraph with lantern in it.', '',
+    '```text', 'first code line', 'code line with compass in it', 'last code line', '```', '',
+    '> a quote with anchor in it', '',
+    '> [!NOTE]', '> a callout with beacon in it', '',
+    '- a list item with pebble in it', '',
+    '| A | B |', '|---|---|', '| a cell with ribbon in it | 2 |', '',
+    'A line after the table with the word summit.', '',
+  ].join('\n'),
+);
 // A table whose cells hold formatted words, for the "select and type in a cell" checks.
 fs.writeFileSync(
   path.join(work, 'cells.md'),
@@ -579,9 +594,17 @@ try {
   });
 
   // A sub-menu: Text width → Wide column.
-  await clickTop('View');
-  await page.evaluate(() => [...document.querySelectorAll('.menubar-drop .menu-item')].find((r) => r.children[1].textContent === 'Text width').dispatchEvent(new MouseEvent('mouseenter')));
-  await clickRow('Wide column in the centre');
+  // The menus close when the window loses the keyboard focus, which another program can cause at any
+  // moment on a shared machine. So this step is tried again if the sub-menu is gone before the click.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if ((await rows()).length) await page.keyboard.press('Escape');
+    await clickTop('View');
+    await page.evaluate(() => [...document.querySelectorAll('.menubar-drop .menu-item')].find((r) => r.children[1].textContent === 'Text width')?.dispatchEvent(new MouseEvent('mouseenter')));
+    const there = await page.evaluate(() => [...document.querySelectorAll('.menubar-drop .menu-item')].some((r) => r.children[1].textContent === 'Wide column in the centre'));
+    if (!there) continue;
+    await clickRow('Wide column in the centre');
+    break;
+  }
   await wait(200);
   const width = await page.evaluate(() => ({ setting: window.__lampnote.settings.textWidth, attr: document.documentElement.dataset.width }));
   check('A sub-menu entry works (View → Text width → Wide column)', width.setting === 'wide' && width.attr === 'wide', JSON.stringify(width));
@@ -974,6 +997,166 @@ try {
   await clickOut();
   const afterReplace = await cellsText();
   check('Typing over words selected in a cell replaces only those words and keeps the Markdown marks', afterReplace.includes('| **Show HN.** Stay 3 to 4 long hours here | :smile: |'), afterReplace.split('\n')[4]);
+
+  // E) You can see what you selected. (Found by a user on 1 Dec 2026: in code blocks, note boxes and
+  // the front-matter block the highlight was drawn behind the block's own background, so text was
+  // selected but nothing showed.) These checks read the colours on screen: the same patch of the
+  // window is captured with the word selected and with only a caret in it, and the two must differ.
+  await page.evaluate((f) => window.__lampnote.openFile(f), fwd(path.join(work, 'look.md')));
+  await page.waitForFunction(() => window.__lampnote.active()?.title === 'look.md', null, { timeout: 10000 }).catch(() => {});
+  await wait(600);
+  const patch = (rect) =>
+    app.evaluate(async ({ BrowserWindow }, rect) => {
+      const img = await BrowserWindow.getAllWindows()[0].webContents.capturePage(rect);
+      const b = img.toBitmap();
+      let r = 0, g = 0, bl = 0, n = 0;
+      for (let i = 0; i < b.length; i += 4) { bl += b[i]; g += b[i + 1]; r += b[i + 2]; n++; }
+      return n ? [r / n, g / n, bl / n] : [0, 0, 0];
+    }, rect);
+  const colourGap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  /** How much the screen changes where `word` is, between "word selected" and "caret only". 0 = you cannot see the selection. */
+  const highlightOf = async (word) => {
+    const at = await page.evaluate((w) => {
+      const v = window.__lampnote.active().view;
+      const at = v.state.doc.toString().indexOf(w);
+      v.focus();
+      v.dispatch({ selection: { anchor: at, head: at + w.length }, scrollIntoView: true });
+      return at;
+    }, word);
+    await wait(260);
+    const rect = await page.evaluate(([at, len]) => {
+      const v = window.__lampnote.active().view;
+      const a = v.coordsAtPos(at);
+      const b = v.coordsAtPos(at + len);
+      return a && b ? { x: Math.round(a.left) + 1, y: Math.round(a.top) + 1, width: Math.max(4, Math.round(b.right - a.left) - 2), height: Math.max(4, Math.round(a.bottom - a.top) - 2) } : null;
+    }, [at, word.length]);
+    if (!rect) return -1;
+    const selectedLook = await patch(rect);
+    // Same place, nothing selected: only a caret at the start of the word, so the layout does not change.
+    await page.evaluate((at) => window.__lampnote.active().view.dispatch({ selection: { anchor: at } }), at);
+    await wait(200);
+    const plainLook = await patch(rect);
+    return Math.round(colourGap(selectedLook, plainLook) * 10) / 10;
+  };
+  const seen1 = {};
+  for (const mode of ['live', 'read', 'source']) {
+    await page.evaluate((m) => window.__lampnote.run('view.mode', m), mode);
+    await wait(450);
+    for (const word of ['Front matter', 'harbour', 'lantern', 'compass', 'anchor', 'beacon', 'pebble', 'summit']) seen1[`${mode}:${word}`] = await highlightOf(word);
+  }
+  const unseen = Object.entries(seen1).filter(([, d]) => d < 12).map(([k, d]) => `${k}=${d}`);
+  check(
+    'Selected text is visibly highlighted in every kind of line (front matter, heading, paragraph, code, quote, note box, list), in all three views',
+    unseen.length === 0,
+    unseen.length ? 'cannot be seen: ' + unseen.join(', ') : `24 places tried; faintest change ${Math.min(...Object.values(seen1))}`,
+  );
+  // The same in every theme, in a code block (the worst case: its own background) and in a paragraph.
+  await page.evaluate(() => window.__lampnote.run('view.mode', 'read'));
+  await wait(300);
+  const perTheme = {};
+  for (const th of await page.evaluate(() => window.__lampnote.themes.map((t) => t.id))) {
+    await page.evaluate((id) => window.__lampnote.run('theme.' + id.replace(/-(\w)/g, (_m, ch) => ch.toUpperCase())), th);
+    await wait(350);
+    perTheme[th] = Math.min(await highlightOf('compass'), await highlightOf('lantern'));
+  }
+  const dimThemes = Object.entries(perTheme).filter(([, d]) => d < 12).map(([k, d]) => `${k}=${d}`);
+  check('The highlight shows in all fifteen themes, in a code block and in a paragraph', dimThemes.length === 0, dimThemes.length ? 'too faint in: ' + dimThemes.join(', ') : `faintest: ${Object.entries(perTheme).sort((a, b) => a[1] - b[1])[0].join(' ')}`);
+  await page.evaluate(() => window.__lampnote.run('theme.paper'));
+  await wait(300);
+
+  // Reading view: drag over words in a table cell. The words must be selected and the selection must show.
+  const readCell = await page.evaluate(() => {
+    const w = document.createTreeWalker(window.__lampnote.active().view.contentDOM, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = w.nextNode())) {
+      const i = n.data.indexOf('ribbon');
+      if (i < 0) continue;
+      const r = document.createRange();
+      r.setStart(n, i);
+      r.setEnd(n, i + 6);
+      const b = r.getBoundingClientRect();
+      return { x0: b.left + 1, x1: b.right - 1, y: b.top + b.height / 2, rect: { x: Math.round(b.left) + 1, y: Math.round(b.top) + 1, width: Math.round(b.width) - 2, height: Math.round(b.height) - 2 } };
+    }
+    return null;
+  });
+  const cellPlain = await patch(readCell.rect);
+  await page.mouse.move(readCell.x0, readCell.y);
+  await page.mouse.down();
+  await page.mouse.move(readCell.x1, readCell.y, { steps: 6 });
+  await page.mouse.up();
+  await wait(300);
+  const readPicked = await page.evaluate(() => String(getSelection()));
+  const cellSelected = await patch(readCell.rect);
+  check('Reading view: dragging over words in a table selects them and the selection shows', readPicked === 'ribbon' && colourGap(cellPlain, cellSelected) >= 12, `picked "${readPicked}", colour change ${Math.round(colourGap(cellPlain, cellSelected))}`);
+  await page.evaluate(() => { getSelection().removeAllRanges(); window.__lampnote.run('view.mode', 'live'); });
+  await wait(450);
+
+  // Back in the writing view the same table must take typing again. (Found by this run on 1 Dec 2026:
+  // a table drawn for the reading view stayed locked after switching back.)
+  await page.evaluate(() => {
+    // Bring the table into view first: in a small window it may be below the fold and not drawn yet.
+    // Put the caret at the top as well: a table with the caret on it shows as plain text, by design.
+    const v = window.__lampnote.active().view;
+    v.dispatch({ selection: { anchor: 0 } });
+    v.scrollDOM.scrollTop = Math.max(0, v.lineBlockAt(v.state.doc.toString().indexOf('ribbon')).top - 150);
+  });
+  await wait(450);
+  const backCell = await page.evaluate(() => {
+    const c = [...document.querySelectorAll('.cm-cell')].find((x) => x.textContent.includes('ribbon'));
+    if (!c) return null;
+    const r = c.getBoundingClientRect();
+    return { x: r.left + 12, y: r.top + r.height / 2, editable: c.isContentEditable };
+  });
+  let typedBack = '';
+  if (backCell) {
+    await page.mouse.click(backCell.x, backCell.y);
+    await wait(400);
+    await page.keyboard.press('End');
+    await page.keyboard.type(' again');
+    await page.keyboard.press('Escape');
+    await wait(200);
+    await page.mouse.click(backCell.x, backCell.y);
+    await wait(350);
+    await page.keyboard.press('End');
+    await page.keyboard.type(' again');
+    await page.evaluate(() => window.__lampnote.active().view.focus());
+    await wait(400);
+    typedBack = await page.evaluate(() => window.__lampnote.active().view.state.doc.toString().split('\n').find((l) => l.includes('ribbon')) ?? '');
+  }
+  const backWhy = backCell
+    ? {}
+    : await page.evaluate(() => {
+        const v = window.__lampnote.active().view;
+        return { cells: document.querySelectorAll('.cm-cell').length, mode: window.__lampnote.active().handle.mode, caretLine: v.state.doc.lineAt(v.state.selection.main.head).number, scrollTop: Math.round(v.scrollDOM.scrollTop), title: window.__lampnote.active().title };
+      });
+  check('After the reading view, a table in the writing view takes typing again (and Escape drops what was typed)', backCell?.editable === true && typedBack === '| a cell with ribbon in it again | 2 |', JSON.stringify({ editable: backCell?.editable, row: typedBack, ...backWhy }));
+
+  // The keyboard must be able to walk through the whole document: no block may trap the caret.
+  // Real key presses: made-up key events do not move the caret the way a keyboard does.
+  const whereAmI = () =>
+    page.evaluate(() => {
+      const v = window.__lampnote.active().view;
+      const cell = document.activeElement?.closest?.('.cm-cell');
+      return { at: cell ? 'cell ' + cell.dataset.r : 'line ' + v.state.doc.lineAt(v.state.selection.main.head).number, line: v.state.doc.lineAt(v.state.selection.main.head).number, inCell: !!cell, lines: v.state.doc.lines };
+    });
+  await page.evaluate(() => { const v = window.__lampnote.active().view; v.focus(); v.dispatch({ selection: { anchor: 0 } }); });
+  const walk = { presses: 0, sawCells: false, reachedEnd: false, stoppedAt: '' };
+  let lastPlace = '';
+  let stuck = 0;
+  for (let i = 0; i < 90; i++) {
+    await page.keyboard.press('ArrowDown');
+    await wait(40);
+    const now = await whereAmI();
+    walk.presses++;
+    walk.stoppedAt = now.at;
+    if (now.inCell) walk.sawCells = true;
+    if (!now.inCell && now.line >= now.lines - 1) { walk.reachedEnd = true; break; }
+    stuck = now.at === lastPlace ? stuck + 1 : 0;
+    lastPlace = now.at;
+    if (stuck > 3) break;
+  }
+  check('The Down arrow walks from the first line to the last, through the table, without getting stuck', walk.reachedEnd && walk.sawCells, JSON.stringify(walk));
+  await page.evaluate(() => window.__lampnote.active().view.dispatch({ selection: { anchor: 0 } }));
 
   // 7) look
   await page.evaluate(() => window.__lampnote.run('theme.paper'));

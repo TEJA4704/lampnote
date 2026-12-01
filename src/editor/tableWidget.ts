@@ -115,6 +115,8 @@ interface TableDom extends HTMLDivElement {
   _src: string;
   _model: TableModel;
   _active?: { r: number; c: number };
+  /** Drawn for looking only (reading view, or a document that cannot be changed). */
+  _locked?: boolean;
 }
 
 let pendingFocus: { r: number; c: number } | null = null;
@@ -277,9 +279,8 @@ function commitCell(view: EditorView, wrap: TableDom, r: number, c: number, valu
   view.dispatch({ changes: { from: base + cell.from, to: base + cell.to, insert }, userEvent: 'input.table' });
 }
 
-function build(wrap: TableDom, view: EditorView) {
+function build(wrap: TableDom, view: EditorView, readOnly: boolean) {
   const model = wrap._model;
-  const readOnly = view.state.facet(previewMode) === 'read' || view.state.readOnly;
   wrap.textContent = '';
   const table = h('table', { class: 'cm-table' });
   const makeRow = (r: number) => {
@@ -291,6 +292,9 @@ function build(wrap: TableDom, view: EditorView) {
         class: 'cm-cell',
         dataset: { r: String(r), c: String(c) },
         contentEditable: readOnly ? 'false' : 'plaintext-only',
+        // Reading view: a cell cannot be typed in, but it can take the focus, so that words in
+        // it can be selected and copied. (Without this the editor takes the selection straight back.)
+        tabIndex: readOnly ? -1 : null,
         spellcheck: false,
         html: cellHtml(text),
       });
@@ -388,11 +392,13 @@ function attach(wrap: TableDom, view: EditorView) {
     const sel = window.getSelection();
     if (sel && sel.isCollapsed) showRaw(wrap, el, 'selection');
   };
+  /** Cells of the reading view are only for looking at and copying from: nothing below applies to them. */
+  const canType = (el: HTMLElement) => el.isContentEditable;
   wrap.addEventListener(
     'mousedown',
     (e) => {
       const el = (e.target as HTMLElement).closest?.('.cm-cell') as HTMLElement | null;
-      if (!el || e.button !== 0) return;
+      if (!el || e.button !== 0 || !canType(el)) return;
       pressedCell = el;
       window.addEventListener('mouseup', onRelease, true);
     },
@@ -400,7 +406,7 @@ function attach(wrap: TableDom, view: EditorView) {
   );
   wrap.addEventListener('focusin', (e) => {
     const el = e.target as HTMLElement;
-    if (!el.classList?.contains('cm-cell')) return;
+    if (!el.classList?.contains('cm-cell') || !canType(el)) return;
     const r = +el.dataset.r!;
     const c = +el.dataset.c!;
     wrap._active = { r, c };
@@ -420,7 +426,7 @@ function attach(wrap: TableDom, view: EditorView) {
   }
   wrap.addEventListener('focusout', (e) => {
     const el = e.target as HTMLElement;
-    if (!el.classList?.contains('cm-cell')) return;
+    if (!el.classList?.contains('cm-cell') || !canType(el)) return;
     el.classList.remove('editing');
     const r = +el.dataset.r!;
     const c = +el.dataset.c!;
@@ -435,7 +441,7 @@ function attach(wrap: TableDom, view: EditorView) {
   });
   wrap.addEventListener('keydown', (e) => {
     const el = e.target as HTMLElement;
-    if (!el.classList?.contains('cm-cell')) return;
+    if (!el.classList?.contains('cm-cell') || !canType(el)) return;
     const r = +el.dataset.r!;
     const c = +el.dataset.c!;
     const model = wrap._model;
@@ -498,12 +504,20 @@ function attach(wrap: TableDom, view: EditorView) {
 }
 
 export class TableWidget extends WidgetType {
-  constructor(readonly src: string) {
+  /**
+   * `locked`: the reading view, or a document that cannot be changed. It is part of what makes two
+   * tables "the same", so switching between the reading view and the writing view draws the table
+   * again. (Without it a table drawn for reading stayed locked after switching back to writing.)
+   */
+  constructor(
+    readonly src: string,
+    readonly locked = false,
+  ) {
     super();
   }
 
   eq(other: TableWidget) {
-    return other.src === this.src;
+    return other.src === this.src && other.locked === this.locked;
   }
 
   toDOM(view: EditorView): HTMLElement {
@@ -515,7 +529,8 @@ export class TableWidget extends WidgetType {
       return wrap;
     }
     wrap._model = model;
-    build(wrap, view);
+    wrap._locked = this.isLocked(view);
+    build(wrap, view, wrap._locked);
     attach(wrap, view);
     if (pendingFocus) {
       const target = pendingFocus;
@@ -525,8 +540,14 @@ export class TableWidget extends WidgetType {
     return wrap;
   }
 
+  isLocked(view: EditorView): boolean {
+    return this.locked || view.state.facet(previewMode) === 'read' || view.state.readOnly;
+  }
+
   updateDOM(dom: HTMLElement, view: EditorView): boolean {
     const wrap = dom as TableDom;
+    // A table drawn for reading cannot be reused for writing, or the other way round: draw it again.
+    if (wrap._locked !== this.isLocked(view)) return false;
     const prev = wrap._model;
     const next = parseTable(this.src);
     if (!prev || !next || next.cols !== prev.cols || next.rows.length !== prev.rows.length) return false;
