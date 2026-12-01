@@ -1114,6 +1114,255 @@ body.printing .print-root {
   flex: none;
 }
 
+/* ---------- AI helper: the message box with its bar, and the model switcher ---------- */
+.chat-box {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  transition: border-color 0.12s;
+}
+.chat-box:focus-within {
+  border-color: var(--accent);
+}
+.chat-box textarea.field {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  width: 100%;
+  resize: none;
+  padding: 10px 12px 4px;
+}
+.chat-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 6px;
+  min-width: 0;
+}
+.chat-bar .grow,
+.ai-picker-foot .grow {
+  flex: 1 1 auto;
+}
+.chat-send {
+  padding: 5px 9px;
+  border-radius: 9px;
+  flex: none;
+}
+.chat-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--faint);
+  font-size: 11.5px;
+  min-height: 24px;
+}
+.chat-where {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.35;
+}
+.chat-foot .btn {
+  flex: none;
+}
+.msg-via {
+  margin-left: auto;
+  align-self: center;
+  color: var(--faint);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 60%;
+}
+.ai-model-btn,
+.ai-context-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ai-model-btn {
+  flex: 0 1 auto;
+}
+.ai-context-btn {
+  flex: 0 2 auto;
+  overflow: hidden;
+}
+.ai-model-btn .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ai-model-btn:hover,
+.ai-context-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.modal-foot .ai-model-btn {
+  border: 1px solid var(--border);
+  max-width: 46%;
+}
+.ai-picker {
+  position: fixed;
+  z-index: 65;
+  width: min(520px, calc(100vw - 16px));
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  animation: rise 0.1s ease-out;
+}
+.ai-picker-recent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 9px 10px 0;
+}
+.ai-picker-recent:empty {
+  display: none;
+}
+.ai-picker-recent .chip {
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--text);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+}
+.ai-picker-recent .chip.on {
+  background: var(--accent-soft);
+}
+.ai-picker-body {
+  display: grid;
+  grid-template-columns: 196px minmax(0, 1fr);
+  height: min(330px, calc(100vh - 170px));
+  min-height: 0;
+}
+.ai-picker-services {
+  overflow-y: auto;
+  padding: 8px 6px;
+  border-right: 1px solid var(--border);
+}
+.ai-picker-models {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 8px;
+  gap: 8px;
+}
+.ai-picker-label {
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--faint);
+  padding: 8px 8px 3px;
+}
+.ai-picker-recent .ai-picker-label {
+  padding: 0 4px 0 2px;
+}
+.ai-picker-service,
+.ai-picker-model {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.ai-picker-service .name,
+.ai-picker-model .name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-picker-service:hover,
+.ai-picker-model:hover {
+  background: var(--surface);
+}
+.ai-picker-service.on {
+  background: var(--surface-2);
+}
+.ai-picker-service.current .name {
+  color: var(--accent);
+  font-weight: 600;
+}
+.ai-picker-model.on {
+  background: var(--accent-soft);
+}
+.ai-picker-tag {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.ai-picker-tag.free,
+.ai-picker-tag.ok {
+  color: var(--ok);
+}
+.ai-picker-search {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.ai-picker-search .field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ai-picker-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  min-height: 0;
+}
+.ai-picker-note {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+  padding: 6px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ai-picker-note.warn {
+  color: var(--warn);
+}
+.ai-picker-models > .btn {
+  align-self: flex-start;
+}
+.ai-picker-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border-top: 1px solid var(--border);
+}
+
 /* ---------- Settings → AI helper: what the chosen service costs and where text goes ---------- */
 .ai-about {
   font-size: 12.5px;
@@ -1277,4 +1526,54 @@ body.printing .print-root {
 }
 :root[data-tables='grid'] .app .cm-table tbody tr:hover td {
   background: var(--surface);
+}
+
+/* ---------- blocks drawn inside the text must carry no outer margin ----------
+   The editor works out where every line sits by measuring each block's own box.
+   A top or bottom margin lies outside that box, so it is not counted: everything
+   below the block is then drawn lower than the editor believes, and a click lands
+   on the line underneath the one you pointed at. (Found 1 Dec 2026: a table's
+   margin moved every later line by 14 px.) So the space these blocks need is put
+   inside their box: as padding, or as a see-through border where the block has a
+   background that must not grow. scripts/app-smoke.mjs fails if a margin returns. */
+.app .cm-editor .cm-table-wrap {
+  margin: 0;
+  padding: 0.35em 4px 0.5em;
+}
+.app .cm-editor .cm-html-block {
+  margin: 0;
+  padding: 0.3em 4px;
+}
+.app .cm-editor .cm-diagram,
+.app .cm-editor .cm-toc,
+.app .cm-editor .cm-narrow-bar,
+.app .cm-editor .cm-chart-link.is-missing,
+.app .cm-editor .cm-chart-link.is-unlinked {
+  margin: 0;
+  border: 0 solid transparent;
+  background-clip: padding-box;
+}
+.app .cm-editor .cm-diagram {
+  border-top-width: 0.4em;
+  border-bottom-width: 0.4em;
+}
+.app .cm-editor .cm-diagram.is-preview {
+  border-top-width: 0;
+}
+.app .cm-editor .cm-toc {
+  border-top-width: 0.3em;
+  border-bottom-width: 0.6em;
+}
+.app .cm-editor .cm-narrow-bar {
+  border-top-width: 4px;
+  border-bottom-width: 4px;
+}
+.app .cm-editor .cm-chart-link.is-missing,
+.app .cm-editor .cm-chart-link.is-unlinked {
+  border-top-width: 2px;
+  border-bottom-width: 2px;
+}
+.app .cm-editor .cm-image.is-preview {
+  margin-top: 0;
+  padding-top: 0.3em;
 }

@@ -64,6 +64,7 @@ It is off until you choose where it runs: **Settings → AI helper**.
 | Anthropic (Claude), OpenAI, xAI (Grok) | Paid per use | That service |
 | Another service | Depends | The address you type |
 
+- Switch service or model from the button under the message box, and choose what goes with each question: the open document, only your selection, or nothing but the question.
 - You bring your own key. It is encrypted on your PC with the Windows key store, sent only to its own service, and never shown again.
 - Free tiers change often, so the app names no numbers. Check the service's own page. Some free tiers may use what you send to improve their products; the app says so where that is known.
 - What the AI writes is marked as AI-written, and *Compare* shows exactly what changed before you keep it.
@@ -98,7 +99,8 @@ Node 22 or newer. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) describes how the c
 This is version 0.1, written for one person's daily use and then opened up. Be kind to it.
 
 - **Checked automatically before each release, on the packaged app and again after running the installer on a clean machine:** file fidelity, live reload of outside changes, versions, PDF export, Git, the safety limits on documents, the menu bar, themes, and the AI helper against a stand-in service.
-- **Not yet tried:** each real AI service with a real key, Pandoc exports, pull and push, typing through an input method (for example Telugu), installing over an older version.
+- **Tried by hand:** the AI helper with a real Groq key.
+- **Not yet tried:** the other AI services with real keys, Pandoc exports, pull and push, typing through an input method (for example Telugu), installing over an older version.
 - **Not built:** macOS and Linux builds, mobile, file encryption, a plugin store.
 
 Bug reports are welcome. Please say what you did, what you expected and what happened.

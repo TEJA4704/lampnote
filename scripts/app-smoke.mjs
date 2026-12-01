@@ -89,6 +89,54 @@ fs.writeFileSync(
   path.join(work, 'pdf.md'),
   '# Printed heading\n\nతెలుగు వచనం in the page.\n\n## Maths\n\n$$\ne^{i\\pi} + 1 = 0\n$$\n\n## Diagram\n\n```mermaid\nflowchart LR\n  A[Write] --> B[Share]\n```\n',
 );
+// A document with every kind of block the editor draws itself, for the "a click lands where you point" checks.
+fs.writeFileSync(
+  path.join(work, 'blocks.md'),
+  [
+    '# Blocks',
+    '',
+    '[toc]',
+    '',
+    '## A table',
+    '',
+    '| Name | Value |',
+    '| ---- | ----: |',
+    '| One  | 1 |',
+    '| Two  | 2 |',
+    '',
+    'A plain paragraph after the table, with the word **lantern** in it.',
+    '',
+    '## A diagram',
+    '',
+    '```mermaid',
+    'flowchart LR',
+    '  A --> B',
+    '```',
+    '',
+    '$$',
+    'e^{i\\pi} + 1 = 0',
+    '$$',
+    '',
+    '<div align="center">An HTML block</div>',
+    '',
+    '## Code',
+    '',
+    '```text',
+    'first code line with the word harbour in it',
+    'second code line',
+    '```',
+    '',
+    '- a list item',
+    '- [ ] a task',
+    '',
+    '> a quote',
+    '',
+    '## Last heading with the word compass',
+    '',
+    'The last paragraph.',
+    '',
+  ].join('\n'),
+);
 fs.mkdirSync(path.join(work, 'folder'));
 fs.writeFileSync(path.join(work, 'folder', 'one.md'), '# One\n\n## Goals\n\n- First goal\n\n## Later\n\nNothing yet.\n');
 fs.writeFileSync(path.join(work, 'folder', 'two.md'), '# Two\n\nUnchanged.\n');
@@ -600,7 +648,7 @@ try {
       let body = '';
       req.on('data', (c) => (body += c));
       req.on('end', () => {
-        seen.push({ url: req.url, auth: req.headers.authorization || '' });
+        seen.push({ url: req.url, auth: req.headers.authorization || '', body });
         if (req.url === '/v1/models') {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ data: [{ id: 'zeta-chat' }, { id: 'text-embedding-9' }, { id: 'alpha-chat:free' }, { id: 'limited' }] }));
@@ -623,6 +671,82 @@ try {
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const address = `http://127.0.0.1:${server.address().port}/v1`;
     try {
+      // P) The AI panel: switch service and model from the panel, and choose what is sent.
+      await page.evaluate(async (address) => {
+        const L = window.__lampnote;
+        await L.backend.setAiKey('custom', 'made-up-key-for-the-test');
+        L.setSetting('aiCustomUrl', address);
+        L.setSetting('aiProvider', 'off');
+        L.setSetting('aiContext', 'document');
+        L.run('ai.panel');
+      }, address);
+      await wait(500);
+      const offLabel = await page.evaluate(() => document.querySelector('.right-panel .ai-model-btn')?.textContent ?? '');
+      await page.click('.right-panel .ai-model-btn');
+      await page.waitForSelector('.ai-picker .ai-picker-service[data-id="custom"]', { timeout: 8000 }).catch(() => {});
+      const pickerServices = await page.evaluate(() => [...document.querySelectorAll('.ai-picker-service')].map((b) => b.dataset.id));
+      await page.click('.ai-picker .ai-picker-service[data-id="groq"]');
+      await wait(250);
+      const noKeyPane = await page.evaluate(() => document.querySelector('.ai-picker-models')?.innerText.replace(/\s+/g, ' ') ?? '');
+      await page.click('.ai-picker .ai-picker-service[data-id="custom"]');
+      await page.waitForSelector('.ai-picker .ai-picker-model', { timeout: 8000 }).catch(() => {});
+      const pickerModels = await page.evaluate(() => [...document.querySelectorAll('.ai-picker-model')].map((b) => b.dataset.model));
+      await page.click('.ai-picker .ai-picker-model[data-model="zeta-chat"]');
+      await wait(300);
+      const switched = await page.evaluate(() => ({
+        provider: window.__lampnote.settings.aiProvider,
+        model: window.__lampnote.settings.aiModel,
+        label: document.querySelector('.right-panel .ai-model-btn')?.textContent ?? '',
+        open: document.querySelectorAll('.ai-picker').length,
+        recent: window.__lampnote.settings.aiRecent[0],
+      }));
+      check(
+        'The AI panel has a switcher that lists every service',
+        /off/i.test(offLabel) && ['ollama', 'gemini', 'groq', 'openrouter', 'mistral', 'cerebras', 'anthropic', 'openai', 'xai', 'custom'].every((x) => pickerServices.includes(x)),
+        `${pickerServices.length} services; button said "${offLabel}"`,
+      );
+      check('A service with no saved key says so and offers to add one', /No key is saved/.test(noKeyPane) && /Add a key/.test(noKeyPane), noKeyPane.slice(0, 70));
+      check(
+        'Picking a service and a model in the panel switches to it',
+        switched.provider === 'custom' && switched.model === 'zeta-chat' && /zeta-chat/.test(switched.label) && switched.open === 0 && switched.recent === 'custom|zeta-chat' && pickerModels.join(' ') === 'alpha-chat:free limited zeta-chat',
+        JSON.stringify(switched),
+      );
+
+      const sendInPanel = async (text) => {
+        const before = seen.filter((s) => s.url === '/v1/chat/completions').length;
+        await page.fill('.right-panel .chat-input textarea', text);
+        await page.press('.right-panel .chat-input textarea', 'Enter');
+        await page.waitForFunction(() => /Hello/.test([...document.querySelectorAll('.right-panel .msg.ai')].pop()?.textContent ?? ''), null, { timeout: 10000 }).catch(() => {});
+        await wait(300);
+        const calls = seen.filter((s) => s.url === '/v1/chat/completions');
+        return calls.length > before ? JSON.parse(calls[calls.length - 1].body) : null;
+      };
+      const newChat = () => page.evaluate(() => [...document.querySelectorAll('.right-panel .chat-foot button')].find((b) => /New chat/.test(b.textContent))?.click());
+      const title = await page.evaluate(() => window.__lampnote.active().title);
+      const withDoc = await sendInPanel('First question.');
+      const second = await sendInPanel('Second question.');
+      const via = await page.evaluate(() => document.querySelector('.right-panel .msg-via')?.textContent ?? '');
+      await newChat();
+      await page.evaluate(() => window.__lampnote.setSetting('aiContext', 'none'));
+      const withNothing = await sendInPanel('A question on its own.');
+      const lastUser = (b) => b?.messages.filter((m) => m.role === 'user').pop()?.content ?? '';
+      check(
+        'With "this document", the document goes with the first message and is not sent twice',
+        lastUser(withDoc).includes('<document name="' + title) && lastUser(withDoc).endsWith('First question.') && lastUser(second) === 'Second question.' && second.messages.length === 4,
+        `first message ${lastUser(withDoc).length} characters, second "${lastUser(second)}"`,
+      );
+      check(
+        'With "nothing extra", only the question leaves the app',
+        withNothing && lastUser(withNothing) === 'A question on its own.' && !JSON.stringify(withNothing.messages.slice(1)).includes('<document'),
+        withNothing ? JSON.stringify(withNothing.messages.slice(1)) : 'no request was made',
+      );
+      check('Each answer says which model wrote it', /zeta-chat/.test(via), via);
+      await newChat();
+      await page.evaluate(() => {
+        window.__lampnote.setSetting('aiContext', 'document');
+        window.__lampnote.setSetting('rightPanel', '');
+      });
+
       const ai = await page.evaluate(async (address) => {
         const b = window.__lampnote.backend;
         const services = await b.aiProviders();
@@ -673,6 +797,102 @@ try {
       server.close();
     }
   }
+
+  // C) A click lands where you point. (A user found on 1 Dec 2026 that text under a table could not
+  // be selected: the table's outer margin was not counted, so every later line sat 14 px lower than
+  // the editor believed.) Checked on a document with every block the editor draws itself.
+  await page.evaluate((f) => window.__lampnote.openFile(f), fwd(path.join(work, 'blocks.md')));
+  await page.waitForFunction(() => window.__lampnote.active()?.title === 'blocks.md' && !!document.querySelector('.cm-diagram svg'), null, { timeout: 15000 }).catch(() => {});
+  await wait(800);
+  const aim = async (mode) => {
+    await page.evaluate((m) => window.__lampnote.run('view.mode', m), mode);
+    await wait(500);
+    return page.evaluate(async () => {
+      const v = window.__lampnote.active().view;
+      v.dispatch({ selection: { anchor: 0 } });
+      let total = 0;
+      const bad = [];
+      for (let top = 0; top <= v.scrollDOM.scrollHeight; top += 300) {
+        v.scrollDOM.scrollTop = top;
+        await new Promise((r) => setTimeout(r, 150));
+        const box = v.scrollDOM.getBoundingClientRect();
+        for (const l of v.contentDOM.querySelectorAll('.cm-line')) {
+          const r = l.getBoundingClientRect();
+          if (r.height < 4 || r.top < box.top + 4 || r.bottom > box.bottom - 4) continue;
+          const pos = v.posAtCoords({ x: r.left + 40, y: r.top + r.height / 2 });
+          if (pos == null) continue;
+          const want = v.state.doc.lineAt(v.posAtDOM(l, 0)).number;
+          const got = v.state.doc.lineAt(pos).number;
+          total++;
+          if (want !== got) bad.push(`line ${want} -> ${got}`);
+        }
+      }
+      // No block the editor draws may have an outer margin above or below it.
+      const margins = [...v.contentDOM.children]
+        .filter((c) => !c.classList.contains('cm-line'))
+        .map((c) => ({ cls: c.className.split(' ')[0], m: parseFloat(getComputedStyle(c).marginTop) + parseFloat(getComputedStyle(c).marginBottom) }))
+        .filter((x) => x.m > 0.01);
+      v.scrollDOM.scrollTop = 0;
+      return { total, bad, margins, blocks: [...new Set([...v.contentDOM.children].filter((c) => !c.classList.contains('cm-line')).map((c) => c.className.split(' ')[0]))] };
+    });
+  };
+  const aimLive = await aim('live');
+  const aimRead = await aim('read');
+  await page.evaluate(() => window.__lampnote.run('view.mode', 'live'));
+  await wait(500);
+  check(
+    'A click in the middle of any line lands on that line (writing view and reading view)',
+    aimLive.total > 12 && aimRead.total > 12 && aimLive.bad.length === 0 && aimRead.bad.length === 0,
+    `${aimLive.total} + ${aimRead.total} lines tried; wrong: ${[...aimLive.bad, ...aimRead.bad].slice(0, 4).join(', ') || 'none'}; blocks: ${aimLive.blocks.join(' ')}`,
+  );
+  check('No block drawn inside the text has an outer margin', aimLive.margins.length === 0 && aimRead.margins.length === 0, JSON.stringify([...aimLive.margins, ...aimRead.margins]));
+
+  // Real mouse: double-click a word in a code block that sits below a table, a diagram and maths.
+  const wordBox = (word) =>
+    page.evaluate((w) => {
+      const v = window.__lampnote.active().view;
+      const at = v.state.doc.toString().indexOf(w);
+      v.dispatch({ selection: { anchor: 0 }, effects: [] });
+      v.scrollDOM.scrollTop = Math.max(0, v.lineBlockAt(at).top - 250);
+      return new Promise((res) =>
+        setTimeout(() => {
+          const a = v.coordsAtPos(at);
+          const b = v.coordsAtPos(at + w.length);
+          res(a && b ? { x: (a.left + b.right) / 2, y: (a.top + a.bottom) / 2, x0: a.left + 1, x1: b.right - 1 } : null);
+        }, 500),
+      );
+    }, word);
+  const selected = () => page.evaluate(() => { const v = window.__lampnote.active().view; const s = v.state.selection.main; return v.state.sliceDoc(s.from, s.to); });
+  const harbour = await wordBox('harbour');
+  await page.mouse.dblclick(harbour.x, harbour.y);
+  await wait(450);
+  const dbl = await selected();
+  const lantern = await wordBox('lantern');
+  await page.mouse.move(lantern.x0, lantern.y);
+  await page.mouse.down();
+  await page.mouse.move(lantern.x1, lantern.y, { steps: 6 });
+  await page.mouse.up();
+  await wait(200);
+  const dragged = await selected();
+  check('Double-clicking a word in a code block selects that word; dragging over a word selects it', dbl === 'harbour' && dragged === 'lantern', `double-click: "${dbl}", drag: "${dragged}"`);
+
+  // While the mouse button is down, Markdown symbols must not appear and push the text sideways.
+  const compass = await wordBox('compass');
+  const headingText = () => page.evaluate(() => [...document.querySelectorAll('.cm-line')].find((l) => l.textContent.includes('compass'))?.textContent ?? '');
+  const beforePress = await headingText();
+  await page.mouse.move(compass.x, compass.y);
+  await page.mouse.down();
+  await wait(150);
+  const whilePressed = await headingText();
+  await page.mouse.up();
+  await wait(500);
+  const afterRelease = await headingText();
+  check(
+    'The text does not move while the mouse button is held; the heading marks appear after release',
+    !beforePress.startsWith('#') && whilePressed === beforePress && afterRelease.startsWith('## '),
+    JSON.stringify({ beforePress, whilePressed, afterRelease }),
+  );
+  await page.evaluate(() => window.__lampnote.active().view.dispatch({ selection: { anchor: 0 } }));
 
   // 7) look
   await page.evaluate(() => window.__lampnote.run('theme.paper'));

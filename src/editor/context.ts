@@ -1,7 +1,7 @@
 // Shared editor configuration: which view mode is active, how visible the
 // Markdown symbols are, and what the editor needs to know about its document.
 
-import { EditorState, Facet, StateEffect } from '@codemirror/state';
+import { EditorSelection, EditorState, Facet, StateEffect, StateField } from '@codemirror/state';
 import type { Text } from '@codemirror/state';
 import type { SyntaxLevel } from '../app/settings';
 import { scan, type ScanResult } from '../core/scan';
@@ -53,8 +53,27 @@ export function scanOf(state: EditorState): ScanResult {
   return r;
 }
 
+/**
+ * While a mouse button is held down, this holds the selection as it was just
+ * before the press. Markdown symbols appear when the cursor is on them, and
+ * that moves the text; if it happened in the middle of a click or a drag, the
+ * words would slide out from under the pointer and the wrong text would be
+ * selected. So "which symbols are showing" stays frozen until the button is
+ * released.
+ */
+export const setPress = StateEffect.define<EditorSelection | null>();
+export const pressField = StateField.define<EditorSelection | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setPress)) return e.value;
+    return value && tr.docChanged ? value.map(tr.changes) : value;
+  },
+});
+
+/** Is the cursor (or the selection) on this stretch of text? Decides whether its Markdown symbols show. */
 export function selTouches(state: EditorState, from: number, to: number): boolean {
-  for (const r of state.selection.ranges) {
+  const sel = state.field(pressField, false) ?? state.selection;
+  for (const r of sel.ranges) {
     if (r.from <= to && r.to >= from) return true;
   }
   return false;

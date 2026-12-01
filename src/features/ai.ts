@@ -13,8 +13,10 @@ import { addOrigins, trackRange } from '../editor/extras';
 import { sanitizeHtml } from '../render/blocks';
 import { renderMarkdown } from '../render/markdown';
 import { clear, h, icon } from '../ui/dom';
-import { openModal, toast } from '../ui/overlays';
+import { openMenu, openModal, toast } from '../ui/overlays';
 import { registerRightPanel, showRight } from '../ui/shell';
+import { hashText } from '../core/fidelity';
+import { currentModelLabel, modelButton, openModelPicker } from './aiPicker';
 import { startReview } from './review';
 
 const SYSTEM = `You are a careful writing assistant built into Lampnote, a Markdown editor. The user is working on their own documents.
@@ -54,10 +56,17 @@ function whereItRuns(): string {
 }
 
 export function aiReady(): string | null {
-  if (settings.aiProvider === 'off') return 'The AI helper is turned off. Choose a model in Settings → AI helper.';
-  if (!settings.aiModel) return 'No AI model is chosen yet. Pick one in Settings → AI helper.';
+  if (settings.aiProvider === 'off') return 'The AI helper is turned off. Use the model button below the message box to choose where it runs.';
+  if (!settings.aiModel) return 'No AI model is chosen yet. Pick one with the model button below the message box.';
   return null;
 }
+
+/** What the chat sends along with your question, in the words shown on the button. */
+const CONTEXT: Record<'document' | 'selection' | 'none', { short: string; label: string; says: string }> = {
+  document: { short: 'Document', label: 'This document (and any selected text)', says: 'Sends this document' },
+  selection: { short: 'Selection', label: 'Only the text I have selected', says: 'Sends only your selection' },
+  none: { short: 'Nothing', label: 'Nothing: only my question', says: 'Sends only your question' },
+};
 
 /** Ask the model; `onText` receives the answer so far. Returns the full answer. */
 export function ask(messages: Turn[], onText: (soFar: string) => void, maxTokens?: number): { promise: Promise<string>; stop(): void } {
@@ -109,7 +118,9 @@ function stripFence(s: string): string {
 // ---------- chat panel ----------
 
 let history: Turn[] = [];
-let shown: { role: 'user' | 'assistant'; text: string }[] = [];
+let shown: { role: 'user' | 'assistant'; text: string; via?: string }[] = [];
+/** Which document text the model already has in this chat, so it is sent again only when it changed. */
+let sentDoc = '';
 
 function chatPanel(el: HTMLElement) {
   el.style.display = 'flex';
@@ -117,22 +128,54 @@ function chatPanel(el: HTMLElement) {
   el.style.padding = '0';
   const list = h('div', { class: 'chat', style: { flex: '1', overflow: 'auto', padding: '6px 14px 10px' } });
   const input = h('textarea', { class: 'field', rows: 3, placeholder: 'Ask about this document, or ask for a change…', 'aria-label': 'Message to the AI helper' });
-  const send = h('button', { class: 'btn primary', title: 'Send (Enter)' }, icon('send'));
+  const send = h('button', { class: 'btn primary chat-send', title: 'Send (Enter)', 'aria-label': 'Send' }, icon('send'));
   let current: { stop(): void } | null = null;
+
+  // Under the message box: what is sent, which model answers, and where the text goes.
+  const picker = modelButton();
+  const contextBtn = h('button', { class: 'ai-context-btn', 'aria-haspopup': 'menu' });
+  const where = h('span', { class: 'chat-where' });
+  const paintBar = () => {
+    const c = CONTEXT[settings.aiContext] ?? CONTEXT.document;
+    contextBtn.replaceChildren(icon(settings.aiContext === 'none' ? 'x' : 'fileText', 13), c.short, icon('chevDown', 12));
+    contextBtn.title = `${c.says} with each question. Click to change what is sent.`;
+    const place = whereItRuns() === 'on this computer' ? 'It stays on this computer.' : `It is ${whereItRuns()}.`;
+    where.textContent = settings.aiProvider === 'off' || !settings.aiModel ? '' : `${c.says}. ${place}`;
+    where.title = where.textContent;
+  };
+  contextBtn.onclick = () => {
+    const r = contextBtn.getBoundingClientRect();
+    openMenu(
+      r.left,
+      r.top - 118,
+      (Object.keys(CONTEXT) as (keyof typeof CONTEXT)[]).map((k) => ({
+        label: 'Send: ' + CONTEXT[k].label,
+        hint: settings.aiContext === k ? '✓' : '',
+        run: () => setSetting('aiContext', k),
+      })),
+    );
+  };
 
   const md = (text: string) => h('div', { class: 'md-content', html: sanitizeHtml(renderMarkdown(text).html) });
 
   const render = () => {
     clear(list);
     const problem = aiReady();
+    paintBar();
     if (problem) {
       list.append(
         h('div', { class: 'side-empty' }, problem),
-        h('button', { class: 'btn', onclick: () => run('app.settings', 'ai') }, icon('settings'), 'Open AI settings'),
+        h('button', { class: 'btn', onclick: () => openModelPicker(picker.el) }, icon('sparkles'), 'Choose a model'),
       );
     } else if (!shown.length) {
       list.append(
-        h('div', { class: 'side-empty' }, `Using ${settings.aiModel} (${whereItRuns()}). The open document is shared with the model only when you send a message.`),
+        h(
+          'div',
+          { class: 'side-empty' },
+          settings.aiContext === 'none'
+            ? 'Only your question is sent. Nothing from the document goes to the model.'
+            : `${settings.aiContext === 'document' ? 'The open document' : 'The text you select'} is shared with the model only when you send a message.`,
+        ),
         h(
           'div',
           { class: 'quick-prompts' },
@@ -153,6 +196,7 @@ function chatPanel(el: HTMLElement) {
               { class: 'msg-actions' },
               h('button', { class: 'btn small', onclick: () => insertAnswer(m.text) }, 'Insert at cursor'),
               h('button', { class: 'btn small', onclick: () => navigator.clipboard.writeText(m.text) }, 'Copy'),
+              m.via ? h('span', { class: 'msg-via', title: 'The model that wrote this answer' }, m.via) : null,
             ),
           );
         }
@@ -181,11 +225,24 @@ function chatPanel(el: HTMLElement) {
     const doc = active();
     const sel = doc ? doc.view.state.selection.main : null;
     const selection = doc && sel && !sel.empty ? doc.view.state.sliceDoc(sel.from, sel.to) : '';
-    const first = !history.length;
-    const content =
-      (first && doc ? docBlock(doc) + '\n\n' : '') + (selection ? `<selection>\n${selection}\n</selection>\n\n` : '') + text.trim();
+    // What goes along with the question is the user's choice ("Sends: …" under the box).
+    // The document is sent at the start of a chat, and again only if it is another
+    // document or its text has changed since, so the model never works from a stale copy.
+    const mode = settings.aiContext;
+    const sentBefore = sentDoc;
+    let docPart = '';
+    if (mode === 'document' && doc) {
+      const key = doc.id + ':' + hashText(docText(doc));
+      if (key !== sentDoc) {
+        docPart = (sentDoc ? 'The document now reads:\n' : '') + docBlock(doc) + '\n\n';
+        sentDoc = key;
+      }
+    }
+    const selPart = mode !== 'none' && selection ? `<selection>\n${selection}\n</selection>\n\n` : '';
+    const content = docPart + selPart + text.trim();
+    const via = currentModelLabel();
     history.push({ role: 'user', content });
-    shown.push({ role: 'user', text: text.trim() }, { role: 'assistant', text: '' });
+    shown.push({ role: 'user', text: text.trim() }, { role: 'assistant', text: '', via });
     input.value = '';
     render();
     const job = ask(history, (soFar) => {
@@ -204,6 +261,7 @@ function chatPanel(el: HTMLElement) {
       shown[shown.length - 1].text = answer;
     } catch (err: any) {
       history.pop();
+      sentDoc = sentBefore; // the document went with the message that failed, so it has to go again
       shown[shown.length - 1].text = '**Could not get an answer.** ' + (err?.message ?? err);
     } finally {
       current = null;
@@ -220,37 +278,43 @@ function chatPanel(el: HTMLElement) {
     }
     e.stopPropagation();
   });
+  const newChat = h(
+    'button',
+    {
+      class: 'btn small',
+      title: 'Forget this conversation and start again',
+      onclick: () => {
+        current?.stop();
+        history = [];
+        shown = [];
+        sentDoc = '';
+        render();
+        input.focus();
+      },
+    },
+    icon('plus', 13),
+    'New chat',
+  );
   el.append(
     list,
     h(
       'div',
       { class: 'chat-input' },
-      h('div', { class: 'rowline' }, input, send),
-      h(
-        'div',
-        { style: { display: 'flex', gap: '8px', alignItems: 'center', color: 'var(--faint)', fontSize: '11.5px' } },
-        h('span', { style: { flex: '1' } }, 'Enter to send · Shift+Enter for a new line'),
-        h(
-          'button',
-          {
-            class: 'btn small',
-            onclick: () => {
-              current?.stop();
-              history = [];
-              shown = [];
-              render();
-            },
-          },
-          'New chat',
-        ),
-      ),
+      h('div', { class: 'chat-box' }, input, h('div', { class: 'chat-bar' }, contextBtn, picker.el, h('span', { class: 'grow' }), send)),
+      h('div', { class: 'chat-foot' }, where, h('span', { class: 'grow' }), newChat),
     ),
   );
-  const off = on('settings', (k: string) => k.startsWith('ai') && render());
+  // Switching the model keeps the conversation; changing what is sent only repaints the bar.
+  const off = on('settings', (k: string) => {
+    if (!k.startsWith('ai')) return;
+    if (shown.length) paintBar();
+    else render();
+  });
   render();
   setTimeout(() => input.focus(), 0);
   return () => {
     off();
+    picker.dispose();
     current?.stop();
   };
 }
@@ -294,7 +358,14 @@ async function editWithAi(presetIndex?: number) {
   // right words, and a changed passage is shown again before it is replaced.
   const tracked = trackRange(doc.view, from, to);
 
-  const m = openModal('Ask AI to change this text', { wide: true, onClose: () => tracked.release() });
+  const dialogPicker = modelButton();
+  const m = openModal('Ask AI to change this text', {
+    wide: true,
+    onClose: () => {
+      tracked.release();
+      dialogPicker.dispose();
+    },
+  });
   m.body.style.display = 'grid';
   m.body.style.gridTemplateColumns = 'minmax(0, 1fr) minmax(0, 1fr)';
   m.body.style.gap = '16px';
@@ -370,6 +441,8 @@ async function editWithAi(presetIndex?: number) {
     toast('AI text added. It is marked as AI-written.', { label: 'Compare', run: () => startReview(doc, beforeDoc, 'Showing what the AI changed.') });
   };
   m.foot.append(
+    dialogPicker.el,
+    h('span', { class: 'grow' }),
     h('button', { class: 'btn', onclick: () => { job?.stop(); m.close(); } }, 'Cancel'),
     h('button', { class: 'btn', onclick: () => apply('below') }, 'Insert below'),
     h('button', { class: 'btn primary', onclick: () => apply('replace') }, 'Use this'),

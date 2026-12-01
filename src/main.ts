@@ -367,7 +367,7 @@ async function start() {
     });
   }
   // A small handle for the automated checks (scripts/app-smoke.mjs).
-  (window as any).__lampnote ={ docs, active, run, settings, index, workspace, openFile, fidelityCheck, missingMenuCommands, themes: THEMES, backend: backend() };
+  (window as any).__lampnote = { docs, active, run, settings, setSetting, index, workspace, openFile, fidelityCheck, missingMenuCommands, themes: THEMES, backend: backend() };
   document.documentElement.dataset.ready = 'true';
 }
 

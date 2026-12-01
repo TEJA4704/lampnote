@@ -8,7 +8,7 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import type { SyntaxNode, Tree } from '@lezer/common';
 import { RENDERED_LANGS, emojiMap, renderInline } from '../render/markdown';
 import { sanitizeHtml } from '../render/blocks';
-import { docContext, previewMode, refreshPreview, scanOf, selTouches, syntaxLevel } from './context';
+import { docContext, pressField, previewMode, refreshPreview, scanOf, selTouches, setPress, syntaxLevel } from './context';
 import { TableWidget, focusTableAt } from './tableWidget';
 import {
   BulletWidget, CalloutLabelWidget, ChartLinkWidget, CheckboxWidget, CodeHeaderWidget, DiagramWidget, EmojiWidget, HiddenMarker,
@@ -247,7 +247,7 @@ export const blockField = StateField.define<BlockState>({
       tr.startState.facet(syntaxLevel) !== tr.state.facet(syntaxLevel) ||
       tr.startState.facet(docContext) !== tr.state.facet(docContext);
     if (tr.docChanged || force || syntaxTree(tr.state) !== value.tree) return computeBlocks(tr.state);
-    if (tr.selection) return { ...value, deco: buildBlocks(tr.state, value.specs) };
+    if (tr.selection || tr.effects.some((e) => e.is(setPress))) return { ...value, deco: buildBlocks(tr.state, value.specs) };
     return value;
   },
   provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
@@ -731,7 +731,7 @@ const inlinePlugin = ViewPlugin.fromClass(
         syntaxTree(u.startState) !== syntaxTree(u.state) ||
         u.startState.facet(previewMode) !== u.state.facet(previewMode) ||
         u.startState.facet(syntaxLevel) !== u.state.facet(syntaxLevel) ||
-        u.transactions.some((tr) => tr.effects.some((e) => e.is(refreshPreview)))
+        u.transactions.some((tr) => tr.effects.some((e) => e.is(refreshPreview) || e.is(setPress)))
       ) {
         this.result = buildInline(u.view);
       }
@@ -824,6 +824,48 @@ const hovers = hoverTooltip(
   { hoverTime: 350 },
 );
 
+/**
+ * Keeps the text still while the mouse button is down (see `pressField`).
+ * After a drag the symbols update at once. After a plain click they wait a
+ * moment, so a double-click or triple-click lands on the same words as the
+ * first click did.
+ */
+const pressGuard = ViewPlugin.fromClass(
+  class {
+    timer: ReturnType<typeof setTimeout> | null = null;
+    constructor(readonly view: EditorView) {
+      view.contentDOM.addEventListener('mousedown', this.down, true);
+      window.addEventListener('mouseup', this.up, true);
+      window.addEventListener('dragend', this.release, true);
+      window.addEventListener('blur', this.release);
+    }
+    down = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      if (this.timer) clearTimeout(this.timer);
+      this.timer = null;
+      if (this.view.state.field(pressField, false) === null) this.view.dispatch({ effects: setPress.of(this.view.state.selection) });
+    };
+    up = () => {
+      if (!this.view.state.field(pressField, false)) return;
+      if (this.timer) clearTimeout(this.timer);
+      if (!this.view.state.selection.main.empty) this.release();
+      else this.timer = setTimeout(this.release, 260);
+    };
+    release = () => {
+      if (this.timer) clearTimeout(this.timer);
+      this.timer = null;
+      if (this.view.state.field(pressField, false)) this.view.dispatch({ effects: setPress.of(null) });
+    };
+    destroy() {
+      if (this.timer) clearTimeout(this.timer);
+      this.view.contentDOM.removeEventListener('mousedown', this.down, true);
+      window.removeEventListener('mouseup', this.up, true);
+      window.removeEventListener('dragend', this.release, true);
+      window.removeEventListener('blur', this.release);
+    }
+  },
+);
+
 export function livePreview(): Extension {
-  return [blockField, inlinePlugin, blockKeys, linkClicks, hovers];
+  return [pressField, blockField, inlinePlugin, pressGuard, blockKeys, linkClicks, hovers];
 }

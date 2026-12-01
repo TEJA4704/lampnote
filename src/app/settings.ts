@@ -62,6 +62,10 @@ export interface Settings {
   ollamaUrl: string;
   /** The address used when aiProvider is "custom". */
   aiCustomUrl: string;
+  /** The last few "service|model" pairs used, newest first, for one-click switching. */
+  aiRecent: string[];
+  /** What the chat sends along with your question: the open document, only the selected text, or nothing. */
+  aiContext: 'document' | 'selection' | 'none';
 
   readAloudVoice: string;
   readAloudRate: number;
@@ -126,6 +130,8 @@ export const defaults: Settings = {
   aiModelFor: {},
   ollamaUrl: 'http://localhost:11434',
   aiCustomUrl: '',
+  aiRecent: [],
+  aiContext: 'document',
 
   readAloudVoice: '',
   readAloudRate: 1,

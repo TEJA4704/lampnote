@@ -62,7 +62,8 @@ async function models(provider, baseUrl, dir) {
     const r = await fetch(String(baseUrl || 'http://localhost:11434').replace(/\/$/, '') + '/api/tags').catch(() => null);
     if (!r || !r.ok) return [];
     const j = await r.json();
-    return (j.models || []).map((m) => m.name).sort();
+    // Embedding models cannot hold a conversation, so they are left out of the list.
+    return (j.models || []).map((m) => m.name).filter((name) => !/embed/i.test(name)).sort();
   }
   if (provider === 'anthropic') {
     if (!hasKey(dir)) return [];

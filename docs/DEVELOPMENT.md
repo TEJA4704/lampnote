@@ -106,6 +106,7 @@ The chart follows its own table and never switches to another one. If the table 
 - **Keys:** one encrypted file per service in `%APPDATA%\Lampnote\keys` (Claude's is `anthropic.key`), written with Electron's `safeStorage`. A built-in service's key can only be sent to that service's fixed address. For "another service", plain `http://` is accepted only for an address on the same computer.
 - **Models:** the list is fetched from the service, never hard-coded, because model names change. For a cloud service nothing is picked automatically, since prices differ a lot between models.
 - **Free tiers:** the notes in `PROVIDERS` say which services have one. They name no numbers because the limits change often; they were last checked in November 2026.
+- **The panel** (`src/features/ai.ts`, switcher in `src/features/aiPicker.ts`): under the message box sit two buttons. One opens the switcher: services on the left (this computer, free to start, paid, other), that service's models on the right, the last five choices on top. The other sets what goes with each question: the open document, only the selection, or nothing. The document is sent at the start of a chat and again only when it has changed. Each answer names the model that wrote it.
 - AI text is marked as AI-written; "Compare" shows exactly what changed. The passage being changed is tracked while a dialog is open, so the result goes to the right words even if the document changes meanwhile.
 
 ## What the automated run covers
@@ -120,6 +121,8 @@ The chart follows its own table and never switches to another one. If the table 
 - Git status, show, commit and log;
 - a code block runs only after Windows asks; a switched-on plugin loads and a switched-off one does not; a theme file loads; the page has no Node access and cannot fetch from the internet;
 - the menu bar; all fifteen themes; the room under the last line;
+- a click in the middle of any line lands on that line, in a document with every block the editor draws (table, diagram, maths, HTML, contents list); a double-click and a drag with the real mouse select the right word; the text does not move while the mouse button is held;
+- the AI panel: the switcher lists every service, picking a model switches to it, "nothing extra" sends only the question, each answer names its model;
 - the AI helper against a stand-in service on the same computer: the list of services, key saved and never sent back, model list, streamed answer, a used-up limit explained, no key over plain `http://` to the internet;
 - data kept under the old name ("Patram") is carried over on first start, and the AI key is not.
 
@@ -129,13 +132,13 @@ The chart follows its own table and never switches to another one. If the table 
 - The PDF check proves bookmarks and fonts are in the file; nobody has looked at every page.
 - The safety checks cover documents; a plugin that is switched on has full access.
 - The menu checks cover the bar and a handful of named entries, not each of the roughly 130. Cut, Copy and Paste from the Edit menu were not exercised.
-- The AI checks prove the client speaks the format correctly to a stand-in. Each service's address was confirmed to answer, but **no real service was tried with a real key**.
+- The AI checks prove the client speaks the format correctly to a stand-in. Each service's address was confirmed to answer. With a real key, only Groq has been tried (by the owner, 1 Dec 2026); the others have not.
 - The theme check proves each theme loads its colours; looks are a matter of taste, and only a few were looked at in pictures.
 - The carry-over check uses a made-up pair of folders. The release workflow runs the installer on a clean machine and checks the installed copy; installing over an older version, and the upgrade from an installed Patram, have not been tried.
 
 ## Written but not yet exercised
 
-Claude and the other AI services with real keys; Pandoc exports; pull and push; the spelling menu; picture paste and drag-and-drop; "act on comments" with AI; read-aloud sound; the Typora compatibility report on a real Typora folder; typing through an input method such as Telugu (selection, backspace, undo, table cells). Only a person at the keyboard can check that last one.
+Claude and the AI services other than Groq with real keys; Pandoc exports; pull and push; the spelling menu; picture paste and drag-and-drop; "act on comments" with AI; read-aloud sound; the Typora compatibility report on a real Typora folder; typing through an input method such as Telugu (selection, backspace, undo, table cells). Only a person at the keyboard can check that last one.
 
 ## Not built
 
@@ -143,6 +146,8 @@ macOS and Linux builds, mobile apps, file encryption, PlantUML, Typora's legacy 
 
 ## Things that bit once
 
+- **No outer margin on anything drawn inside the text.** The editor works out where each line sits by measuring each block's own box. A top or bottom margin lies outside that box and is not counted, so every line below the block is drawn lower than the editor believes, and a click lands on the line underneath. A table's 14 px of margin made text below it impossible to select properly (found by the owner on 1 Dec 2026, fixed in 0.1.1). Put the space inside the box: padding, or a see-through border when the block has a background. The automated run fails if a margin comes back.
+- **Do not change what is shown while the mouse button is down.** Markdown symbols appear when the cursor is on them, which moves the text. `pressField` in `src/editor/context.ts` holds the old selection until the button is released, so a click or a drag works on text that stays still.
 - **"Electron" under Open with.** `package.json` has `"signExecutable": false` (skip signing only). Do not use `signAndEditExecutable: false`: that also skips writing the name and icon into `Lampnote.exe`, and Windows then lists the app as "Electron".
 - **Renaming the app.** Change `APP_NAME` in `src/app/name.ts`; `name`, `productName`, `appId` and `shortcutName` in `package.json`; the title in `index.html`; the window title in `electron/main.cjs`. The data folder name follows the product name; `adoptOldData()` in `electron/main.cjs` shows how the last rename carried the data over. A new `appId` makes Windows treat it as a different program, so the old one has to be uninstalled by hand, before installing the new one (the two share the `.md` file link).
 - **Colours in checks.** The packaged build shortens `#ffffff` to `#fff`; compare colours after writing both the long way.
