@@ -34,13 +34,22 @@ Most editors that show Markdown "live" quietly rewrite your file: line endings c
 
 ## Install
 
+**From the Microsoft Store (the easy way).** [Get Lampnote from the Microsoft Store](https://apps.microsoft.com/detail/9P1G1VPRG11S). Microsoft signs it, so there is no warning, and updates arrive by themselves. Or from a terminal:
+
+```
+winget install 9P1G1VPRG11S --source msstore
+```
+
+**From GitHub.**
+
 1. Download `Lampnote-Setup-x.y.z.exe` from the [Releases](https://github.com/TEJA4704/lampnote/releases) page.
-2. Run it. Windows will show a blue "Windows protected your PC" box, because the installer is not signed with a paid certificate. Choose **More info**, then **Run anyway**.
-3. Open any `.md` file, or a folder of them.
+2. Run it. Windows will show a blue "Windows protected your PC" box, because this installer is not signed with a paid certificate. Choose **More info**, then **Run anyway**.
 
-Every release is built by GitHub from this source, not on a private computer, and ships with checksums and a build record you can verify. [docs/SIGNING.md](docs/SIGNING.md) explains how, and what is being done about the warning.
+Every GitHub release is built by GitHub from this source, not on a private computer, and ships with checksums and a build record you can verify. [docs/SIGNING.md](docs/SIGNING.md) explains how.
 
-Windows 10 or 11, 64-bit. Settings, versions and notes live in `%APPDATA%\Lampnote`, never inside your folders.
+Then open any `.md` file, or a folder of them.
+
+Windows 10 or 11, 64-bit. Settings, versions and notes stay on your computer, never inside your folders: in `%APPDATA%\Lampnote` for the GitHub installer, and in the app's own storage area for the Store version. The two keep separate settings and can sit side by side.
 
 ## The AI helper
 
