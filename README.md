@@ -24,7 +24,7 @@ Most editors that show Markdown "live" quietly rewrite your file: line endings c
 | **Organise** | Folder sidebar, outline, search, backlinks, tags and open tasks, note graph, rename a file or heading with links updated. |
 | **Review** | See what another program changed, three-way merge, comments and suggestions in the file, private notes outside it, "changed since I last read". |
 | **Share** | PDF with bookmarks, HTML, Word, EPUB and LaTeX through Pandoc, slides, a GitHub preview, a package with its pictures and chart data. |
-| **Look** | Fifteen themes, three text widths, a menu bar that can fold to one button. |
+| **Look** | Fifteen themes, three text widths, zoom from 25% to 300%, a menu bar that can fold to one button. |
 | **AI helper** | A model on your own PC, or your own key for Claude, Gemini, Groq, OpenRouter, Mistral, Cerebras, OpenAI, Grok, or any OpenAI-compatible address. |
 | **Git** | Status, compare with the last commit, commit, pull and push. |
 
@@ -89,6 +89,7 @@ npm ci
 npm run build
 npm run app:run        # start the desktop app
 npm run test:app       # the automated checks, on the real app
+npm run test:probes    # the longer probes: odd files, hostile documents, races, big documents
 npm run dist           # build the installer into release/
 ```
 

@@ -14,8 +14,9 @@ export function initOverlays(root: HTMLElement) {
 
 // ---------- toast ----------
 
+/** `ms` 0 keeps the message until it is answered or closed with its × (used for the offer to restore unsaved text). */
 export function toast(message: string, action?: { label: string; run(): void }, ms = 4200) {
-  const el = h('div', { class: 'toast' }, h('span', null, message));
+  const el = h('div', { class: 'toast' + (ms === 0 ? ' sticky' : '') }, h('span', null, message));
   if (action) {
     el.append(
       h(
@@ -30,8 +31,15 @@ export function toast(message: string, action?: { label: string; run(): void }, 
       ),
     );
   }
+  if (ms === 0) {
+    el.append(h('button', { class: 'toast-close', title: 'Hide this message', 'aria-label': 'Hide this message', onclick: () => el.remove() }, '×'));
+    toastHost.appendChild(el);
+    return;
+  }
   toastHost.appendChild(el);
-  setTimeout(() => el.remove(), action ? Math.max(ms, 7000) : ms);
+  // Longer messages get more time to be read: about a second for every 14 letters.
+  const time = Math.max(action ? Math.max(ms, 7000) : ms, Math.min(15000, message.length * 70));
+  setTimeout(() => el.remove(), time);
 }
 
 // ---------- palette ----------
@@ -274,7 +282,8 @@ export type MenuItem = { label: string; icon?: string; hint?: string; run(): voi
 
 export function openMenu(x: number, y: number, items: MenuItem[]) {
   document.querySelectorAll('.menu').forEach((m) => m.remove());
-  const menu = h('div', { class: 'menu', role: 'menu' });
+  // Pressing on the list must not take the keyboard away from the document: Cut, Copy and Paste act on whatever has it.
+  const menu = h('div', { class: 'menu', role: 'menu', onmousedown: (e: MouseEvent) => e.preventDefault() });
   const close = () => {
     menu.remove();
     window.removeEventListener('mousedown', onDown, true);

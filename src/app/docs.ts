@@ -12,6 +12,8 @@ import { basename, dirname, isMarkdown, norm, rekeyPaths } from '../core/path';
 import { createEditor, type EditorHandle } from '../editor/editor';
 import type { DocContext, PreviewMode } from '../editor/context';
 import { scanOf } from '../editor/context';
+// Loaded with the app, not at the moment it is needed: see reloadFromDisk.
+import { mergeDiff3 } from 'node-diff3';
 import {
   applyTextUpdate, clearFresh, eolStateFor, originRanges, serializeDoc, setEol, setOrigins, type OriginRange,
 } from '../editor/extras';
@@ -36,6 +38,8 @@ export interface Doc {
   /** True when the file's old encoding cannot hold a character now in the text; saving waits for a choice. */
   encodingBlocked: boolean;
   deletedOnDisk: boolean;
+  /** The last try to save failed. Autosave then stays quiet instead of repeating the message every few seconds. */
+  saveFailed?: boolean;
   outsideChanges: number;
   lastSnapshot: number;
   review: { label: string } | null;
@@ -255,9 +259,20 @@ export function nudgeAutosave(doc: Doc) {
   if (doc.dirty) scheduleAutosave(doc);
 }
 
+/**
+ * Text found at start-up that was not saved last time and has not been restored yet. It stays in
+ * the safety copy until the writer restores it; before 0.1.1 the first edit in any document
+ * replaced the safety copy, so an offer that was not taken within seconds was gone for good.
+ */
+let heldRecovery: { path: string | null; title: string; text: string; t: number }[] = [];
+
+export function holdRecovery(list: typeof heldRecovery) {
+  heldRecovery = list;
+}
+
 const recover = debounce(() => {
   const unsaved = docs.filter((d) => d.dirty).map((d) => ({ path: d.path, title: d.title, text: serializeDoc(d.view.state), t: Date.now() }));
-  backend().storeSet('recovery', unsaved).catch(() => {});
+  backend().storeSet('recovery', [...heldRecovery, ...unsaved]).catch(() => {});
 }, 2500);
 
 function onEditorUpdate(doc: Doc, u: { docChanged: boolean; selectionSet: boolean; focusChanged: boolean; userEdit: boolean }) {
@@ -287,7 +302,7 @@ function onEditorUpdate(doc: Doc, u: { docChanged: boolean; selectionSet: boolea
   if (u.selectionSet && doc === activeDoc) emit('doc:selection', doc);
 }
 
-export async function saveDoc(doc: Doc, auto = false): Promise<boolean> {
+export async function saveDoc(doc: Doc, auto = false, again = false): Promise<boolean> {
   if (!doc.path) return auto ? false : saveDocAs(doc);
   if (doc.conflict) {
     if (!auto) emit('toast', 'This file changed on disk. Choose what to keep in the bar above the document first.');
@@ -308,11 +323,12 @@ export async function saveDoc(doc: Doc, auto = false): Promise<boolean> {
     return false;
   }
   try {
-    const { mtime } = await backend().writeText(doc.path, text, { bom: doc.bom, encoding: doc.encoding });
+    const { mtime } = await backend().writeText(doc.path, text, { bom: doc.bom, encoding: doc.encoding, ifMtime: doc.deletedOnDisk ? 0 : doc.mtime });
     doc.mtime = mtime;
     doc.saved = normalized;
     doc.seen = normalized;
     doc.deletedOnDisk = false;
+    doc.saveFailed = false;
     doc.dirty = doc.view.state.doc.toString() !== normalized;
     updateIndexed(doc.path, normalized);
     rememberAuthorship(doc);
@@ -325,7 +341,20 @@ export async function saveDoc(doc: Doc, auto = false): Promise<boolean> {
     emit('doc:saved', doc);
     return true;
   } catch (err) {
-    reportError('Could not save ' + doc.title, err);
+    if (/ECHANGED/.test(String((err as any)?.message ?? err))) {
+      // Another program wrote the file a moment ago. Take its change in first (merge, or show the clash);
+      // saving on top of it would have thrown that change away without a word.
+      await reloadFromDisk(doc);
+      if (!docs.includes(doc) || doc.conflict !== null) return false;
+      if (!doc.dirty) return true;
+      if (!again) return saveDoc(doc, auto, true);
+      scheduleAutosave(doc);
+      return false;
+    }
+    // Said once for a run of failed autosaves, and every time the writer asks for a save.
+    if (!auto || !doc.saveFailed) reportError('Could not save ' + doc.title, err);
+    else console.warn('Could not save ' + doc.title, err);
+    doc.saveFailed = true;
     return false;
   }
 }
@@ -401,6 +430,10 @@ export async function saveDocAs(doc: Doc): Promise<boolean> {
   doc.path = p;
   doc.title = basename(p);
   doc.saved = '\u0000';
+  // A new place: the file time remembered belongs to the old file. With it, the "only if nobody
+  // else has written it since" guard in saveDoc would take the file being replaced for an outside
+  // change and try to merge with it.
+  if (!same) doc.mtime = 0;
   doc.handle.setContext(contextFor(() => doc, p));
   const ok = await saveDoc(doc);
   emit('docs:changed');
@@ -546,7 +579,10 @@ async function reloadFromDisk(doc: Doc) {
     doc.view.dispatch({ effects: setEol.of(eolStateFor(doc.view.state.doc, eol)) });
     doc.dirty = false;
   } else {
-    const { mergeDiff3 } = await import('node-diff3');
+    // Nothing may wait between reading the text on screen ("mine", above) and writing the merged text
+    // back. This line used to fetch the merge code first; letters typed during that moment were not in
+    // "mine", so the merged text did not have them and they vanished from the screen and the file.
+    // Found on 1 Dec 2026 by typing while another program rewrote the file every 0.2 seconds.
     const result = mergeDiff3(mine.split('\n'), base.split('\n'), theirs.split('\n'), { label: { a: 'mine', o: 'base', b: 'disk' } });
     if (!result.conflict) {
       doc.saved = theirs;
@@ -604,9 +640,14 @@ export function docText(doc: Doc): string {
 
 export async function recoverable(): Promise<{ path: string | null; title: string; text: string; t: number }[]> {
   const list = (await backend().storeGet<any[]>('recovery')) ?? [];
-  return Array.isArray(list) ? list.filter((x) => x && typeof x.text === 'string') : [];
+  if (!Array.isArray(list)) return [];
+  // Only entries of the right shape: this file is read at every start, and a wrong entry must not stop the app.
+  return list
+    .filter((x) => x && typeof x === 'object' && typeof x.text === 'string' && (x.path === null || x.path === undefined || typeof x.path === 'string'))
+    .map((x) => ({ path: typeof x.path === 'string' ? x.path : null, title: typeof x.title === 'string' ? x.title : 'Untitled', text: x.text, t: typeof x.t === 'number' ? x.t : 0 }));
 }
 
 export function clearRecovery() {
-  backend().storeSet('recovery', []).catch(() => {});
+  heldRecovery = [];
+  recover();
 }

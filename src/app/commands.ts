@@ -20,6 +20,17 @@ export function register(...list: Command[]) {
   }
 }
 
+let beforeRun: () => void = () => {};
+
+/**
+ * Something to do just before any command runs. The app uses it to store a table cell that is
+ * being typed in: Save, Export and the rest must see what is on the screen, not the text from
+ * before the cell was opened.
+ */
+export function setBeforeRun(fn: () => void) {
+  beforeRun = fn;
+}
+
 export function run(id: string, arg?: any) {
   const c = commands.get(id);
   if (!c) {
@@ -27,6 +38,11 @@ export function run(id: string, arg?: any) {
     return;
   }
   if (c.when && !c.when()) return;
+  try {
+    beforeRun();
+  } catch (err) {
+    console.error('before a command', err);
+  }
   try {
     const r = c.run(arg);
     if (r instanceof Promise) r.catch((err) => reportError(c.title, err));
@@ -41,9 +57,40 @@ export function setErrorSink(fn: (message: string) => void) {
   errorSink = fn;
 }
 
+/**
+ * What went wrong, in plain words. Errors from Windows arrive as codes ("EPERM: operation not
+ * permitted, open C:\\…") wrapped in the app's own plumbing; nobody should have to read that.
+ */
+export function plainError(err: unknown): string {
+  const raw = String((err as any)?.message ?? err);
+  const code = /\b(EPERM|EACCES|EBUSY|ENOSPC|ENOENT|EROFS|EMFILE|ENAMETOOLONG|EISDIR|ENOTDIR|EEXIST)\b/.exec(raw)?.[1];
+  switch (code) {
+    case 'EPERM':
+    case 'EACCES':
+      return 'the file is read-only, or Windows does not allow changing it. Your text is still here; File → Save as keeps it under another name.';
+    case 'EBUSY':
+      return 'another program is using the file. Close it there and save again; your text is still here.';
+    case 'ENOSPC':
+      return 'the disk is full.';
+    case 'EROFS':
+      return 'the disk is read-only.';
+    case 'ENOENT':
+      return 'the file or its folder is no longer there.';
+    case 'ENAMETOOLONG':
+      return 'the name or path is too long for Windows.';
+    case 'EMFILE':
+      return 'too many files are open at once. Try again in a moment.';
+    case 'EISDIR':
+    case 'ENOTDIR':
+    case 'EEXIST':
+      return 'that name is already taken by a folder or a file.';
+  }
+  return raw.replace(/^Error invoking remote method '[^']*':\s*/, '').replace(/^Error:\s*/, '');
+}
+
 export function reportError(what: string, err: unknown) {
   console.error(what, err);
-  errorSink(`${what}: ${(err as any)?.message ?? err}`);
+  errorSink(`${what}: ${plainError(err)}`);
 }
 
 function normalizeKeys(k: string): string {
@@ -61,6 +108,10 @@ export function keyFromEvent(e: KeyboardEvent): string {
   if (e.code === 'Slash') key = '/';
   if (e.code === 'Period') key = '.';
   if (e.code === 'Comma') key = ',';
+  // With Shift held these keys report another character ("+" for "=", "_" for "-", "{" for "["),
+  // so a shortcut such as Ctrl+Shift+= would never match. The key itself is what the shortcut names.
+  const byCode: Record<string, string> = { Equal: '=', Minus: '-', BracketLeft: '[', BracketRight: ']', Backquote: '`', Semicolon: ';', Quote: "'" };
+  if (byCode[e.code]) key = byCode[e.code];
   const mods: string[] = [];
   if (e.ctrlKey || e.metaKey) mods.push('ctrl');
   if (e.altKey) mods.push('alt');

@@ -13,6 +13,7 @@ import { active } from '../app/docs';
 import { APP_NAME } from '../app/name';
 import { activeTheme, runtime, setSetting, settings } from '../app/settings';
 import { THEMES, themeCommandId } from '../app/themes';
+import { ZOOM_MENU_STEPS } from './zoom';
 import { h, icon } from './dom';
 import { openModal, overlayOpen } from './overlays';
 
@@ -183,6 +184,17 @@ const MENUS: TopMenu[] = [
       c('view.foldAll'),
       c('view.unfoldAll'),
       'sep',
+      {
+        label: 'Zoom',
+        sub: [
+          c('view.zoomIn'),
+          c('view.zoomOut'),
+          c('view.zoomReset', 'Actual size (100%)'),
+          'sep',
+          ...ZOOM_MENU_STEPS.map((s) => t(`view.zoom${s}`, `${s}%`, () => settings.zoom === s)),
+          t('view.zoomCustom', 'Custom…', () => !ZOOM_MENU_STEPS.includes(settings.zoom)),
+        ],
+      },
       c('view.bigger'),
       c('view.smaller'),
       c('view.fullscreen'),

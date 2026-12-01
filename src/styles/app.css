@@ -1578,14 +1578,133 @@ body.printing .print-root {
   padding-top: 0.3em;
 }
 
-/* ---------- the selection highlight is drawn over the text, not under it ----------
-   The editor draws the highlight on its own layer, by default behind the text.
-   Code blocks, note boxes and the front-matter block have a background of their
-   own, which then covered the highlight: text was selected, but nothing showed
-   (found by the owner on 1 Dec 2026). The layer now sits above the text. This
-   needs the selection colour to be see-through, which every built-in theme's
-   --selection is; scripts/app-smoke.mjs checks the highlight by reading pixels. */
-.app .cm-editor .cm-scroller > .cm-selectionLayer {
-  z-index: 2 !important;
+/* ---------- the selection highlight ----------
+   Drawn by src/editor/selectionLayer.ts: one box per piece of selected text, above
+   the text. Two faults led here, both found by the owner on 1 Dec 2026:
+   - the editor's own highlight sits behind the text, so a code block, a note box
+     or the front-matter block hid it with their background;
+   - it paints whole bands (to the page edge at a line's end, full width on an
+     empty line, from the left edge on the last line), which looked like spaces
+     and margins being selected.
+   So the editor's own bands are made see-through here and only its caret is kept.
+   The colour must be see-through too (every built-in theme's --selection is),
+   because it lies over the letters. scripts/app-smoke.mjs reads the screen to
+   check both that the highlight shows and that it stays on the words. */
+.app .cm-editor .cm-selectionLayer .cm-selectionBackground {
+  background: transparent !important;
+}
+.app .cm-editor .cm-tight-sel-layer {
   pointer-events: none;
+}
+.app .cm-editor .cm-tight-sel {
+  background: var(--selection);
+  border-radius: 2px;
+}
+
+/* ---------- a pop-up list never grows taller than the window ----------
+   At a large zoom (or in a small window) a long list, such as the zoom sizes,
+   would run off the bottom with no way to reach the last entries. */
+.menu {
+  max-height: calc(100vh - 14px);
+  overflow-y: auto;
+}
+
+/* ---------- a message that stays until it is answered ---------- */
+.toast .toast-close {
+  text-decoration: none;
+  font-size: 17px;
+  line-height: 1;
+  opacity: 0.7;
+  padding: 0 2px;
+}
+.toast .toast-close:hover {
+  opacity: 1;
+}
+
+/* ---------- wide pieces scroll inside themselves, never the whole page ----------
+   A table with many columns, a long formula or a wide HTML block used to make the
+   whole document wider than the window: every line then ran off to the right and
+   the page scrolled sideways. The text area is now held to the window's width
+   (min-width: 0 lets it shrink below its widest piece), and each wide piece has
+   its own sideways scroll bar. Checked by scripts/probes/p4-layout.mjs. */
+.app .cm-editor .cm-content {
+  min-width: 0;
+}
+.app .cm-editor .cm-html-block,
+.app .cm-editor .cm-math-block,
+.app .cm-editor .cm-diagram,
+.app .cm-editor .cm-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* ---------- a small window keeps the document usable ----------
+   With the sidebar and a side panel both open in a narrow window, the document
+   between them was squeezed to a few pixels. The panels now give way first. */
+.stage {
+  min-width: min(300px, 55vw);
+}
+.sidebar {
+  flex: 0 1 var(--sidebar-width, 270px);
+  max-width: 40vw;
+}
+.right-panel {
+  flex: 0 1 var(--right-width, 340px);
+  max-width: 48vw;
+}
+
+/* ---------- the status bar can be read ----------
+   Its text used the faintest colour (about 2.5:1 against the page in the light
+   themes). It stays quiet, but is now dark enough to read. */
+.status {
+  color: color-mix(in srgb, var(--muted) 82%, var(--faint));
+}
+/* The window's one column never grows wider than the window (a grid column otherwise takes the
+   width of its widest content, and the whole app then ran off the right edge). */
+.app {
+  grid-template-columns: minmax(0, 1fr);
+}
+.sidebar,
+.right-panel {
+  overflow: hidden;
+}
+
+/* ---------- deep lists in a narrow column ----------
+   Each list level moves the text further right. Ten levels deep in a narrow
+   column, the indent alone was wider than the column and the text was pushed
+   out of it. The indent now stops at 45% of the editor's width. (The width is
+   read with a container unit: a plain percentage here made the page scroll
+   sideways, because a percentage padding is not counted when the browser
+   works out how wide a line wants to be.) */
+.app .cm-editor .cm-scroller {
+  container-type: inline-size;
+}
+.app .cm-editor .cm-li {
+  padding-left: calc(min((var(--li-depth) + 1) * var(--li-step), 45cqw) + 4px) !important;
+  text-indent: calc(min((var(--li-depth) + 1) * var(--li-step), 45cqw) * -1);
+}
+.app .cm-editor .cm-li-cont {
+  padding-left: calc(min((var(--li-depth) + 1) * var(--li-step), 45cqw) + 4px) !important;
+}
+
+/* ---------- a table keeps its words whole ----------
+   The document's text may break anywhere when it has to (a long web address).
+   Inside a table that rule let a many-column table squeeze every column to a
+   few letters and break each word letter by letter. A cell now breaks between
+   words only, so a table that needs more room than the page scrolls sideways
+   inside itself. One endless word (a long address) still breaks, at 44em. */
+.app .cm-editor .cm-cell {
+  overflow-wrap: break-word;
+  word-break: normal;
+  max-width: 44em;
+}
+
+/* ---------- HTML from a document stays in its own box ----------
+   A second line of defence behind the style filter in render/blocks.ts: whatever
+   a piece of HTML in a document tries, it is laid out and painted inside its own
+   box, so it cannot be drawn over the app's menus, tabs or other documents. */
+.app .cm-editor .cm-html-block,
+.md-content,
+.cm-tip {
+  contain: layout paint;
 }

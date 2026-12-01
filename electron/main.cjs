@@ -61,6 +61,17 @@ const IGNORE_DIRS = new Set([
 ]);
 
 let win = null;
+// The window buttons sit on a strip that has to follow the theme colour and the zoom.
+let overlay = { color: '#f7f2e8', symbolColor: '#6e665a' };
+let zoom = 1;
+function applyOverlay() {
+  if (process.platform !== 'win32' || !win || win.isDestroyed()) return;
+  try {
+    win.setTitleBarOverlay({ ...overlay, height: Math.round(40 * zoom) });
+  } catch {
+    /* colour not understood */
+  }
+}
 let allowClose = false;
 let closeAskedAt = 0;
 const allowedRoots = new Set();
@@ -143,16 +154,37 @@ function encode(text, opts = {}) {
 }
 
 /** Write through a temporary file so a crash can never leave a half-written document. */
-async function atomicWrite(file, buf) {
+/**
+ * Write a file so that a crash can never leave it half written: the new text goes into a
+ * temporary file beside it, which then takes the place of the old one in a single step.
+ * `ifMtime`: write only if the file still has this time ("nobody else has written it since").
+ * It is checked as the very last thing before the swap, so that another program's write has
+ * well under a millisecond in which it could slip through unseen.
+ */
+async function atomicWrite(file, buf, ifMtime) {
+  const unchanged = async () => {
+    if (!(typeof ifMtime === 'number' && ifMtime > 0)) return;
+    const now = await fsp.stat(file).catch(() => null);
+    if (now && Math.abs(now.mtimeMs - ifMtime) > 1) throw Object.assign(new Error('ECHANGED: the file changed on disk'), { code: 'ECHANGED' });
+  };
   await fsp.mkdir(path.dirname(file), { recursive: true });
+  // A read-only file: say so at once. (Left to the write below, Windows took over two seconds to refuse.)
+  try {
+    await fsp.access(file, fs.constants.W_OK);
+  } catch (err) {
+    if (err && err.code !== 'ENOENT') throw Object.assign(new Error('EPERM: the file is read-only'), { code: 'EPERM' });
+  }
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${crypto.randomBytes(4).toString('hex')}.lampnote-tmp`);
   try {
     await fsp.writeFile(tmp, buf);
+    await unchanged();
     await fsp.rename(tmp, file);
   } catch (err) {
     await fsp.rm(tmp, { force: true }).catch(() => {});
-    if (err && (err.code === 'EPERM' || err.code === 'EBUSY' || err.code === 'EACCES')) await fsp.writeFile(file, buf);
-    else throw err;
+    if (err && (err.code === 'EPERM' || err.code === 'EBUSY' || err.code === 'EACCES')) {
+      await unchanged();
+      await fsp.writeFile(file, buf);
+    } else throw err;
   }
 }
 
@@ -337,7 +369,15 @@ async function gitRepo(start) {
 const api = {
   async init() {
     const settings = await readJson(path.join(userData(), 'settings.json'), {});
-    const sessionData = await readJson(path.join(userData(), 'session.json'), { folder: null, files: [], active: null });
+    // The session file is read at every start. Whatever it holds, the page gets the shape it expects.
+    const rawSession = await readJson(path.join(userData(), 'session.json'), null);
+    const s = rawSession && typeof rawSession === 'object' && !Array.isArray(rawSession) ? rawSession : {};
+    const sessionData = {
+      ...s,
+      folder: typeof s.folder === 'string' ? s.folder : null,
+      files: Array.isArray(s.files) ? s.files.filter((f) => typeof f === 'string') : [],
+      active: typeof s.active === 'string' ? s.active : null,
+    };
     const [pandoc, git] = await Promise.all([run('pandoc', ['--version']), run('git', ['--version'])]);
     return {
       settings,
@@ -437,7 +477,10 @@ const api = {
     return out;
   },
   async writeText(file, text, opts) {
-    await atomicWrite(file, encode(text, opts || {}));
+    // "Only if nobody else has written it since": the page passes the file time it last saw. If the
+    // file on disk is newer, another program changed it a moment ago and writing now would wipe
+    // that change out. The page then reads the file, merges, and saves again.
+    await atomicWrite(file, encode(text, opts || {}), opts ? opts.ifMtime : undefined);
     allowRoot(path.dirname(file));
     const st = await fsp.stat(file);
     return { mtime: st.mtimeMs };
@@ -521,11 +564,21 @@ const api = {
     if (opts.background) {
       try {
         win.setBackgroundColor(opts.background);
-        if (process.platform === 'win32') win.setTitleBarOverlay({ color: opts.background, symbolColor: opts.foreground || '#888888', height: 40 });
+        overlay = { color: opts.background, symbolColor: opts.foreground || '#888888' };
+        applyOverlay();
       } catch {
         /* colour not understood */
       }
     }
+  },
+  /** Make everything in the window larger or smaller. 100 is the size Windows itself asks for. */
+  async setZoom(percent) {
+    if (!win || win.isDestroyed()) return 100;
+    const p = Math.min(300, Math.max(25, Math.round(Number(percent) || 100)));
+    zoom = p / 100;
+    win.webContents.setZoomFactor(zoom);
+    applyOverlay();
+    return p;
   },
   async editAction(name) {
     // The Edit menu: the same actions as Ctrl+X, Ctrl+C, Ctrl+V and Ctrl+A.
@@ -800,7 +853,8 @@ function windowState() {
       const a = d.workArea;
       return s.x < a.x + a.width - 80 && s.x + s.width > a.x + 80 && s.y < a.y + a.height - 80 && s.y + 40 > a.y;
     });
-    if (Number.isFinite(s.width) && Number.isFinite(s.height) && onScreen) return s;
+    const sane = [s.x, s.y, s.width, s.height].every((n) => typeof n === 'number' && Number.isFinite(n)) && s.width >= 300 && s.height >= 200 && s.width <= 20000 && s.height <= 20000;
+    if (sane && onScreen) return { x: Math.round(s.x), y: Math.round(s.y), width: Math.round(s.width), height: Math.round(s.height), maximized: s.maximized === true };
   } catch {
     /* first run */
   }
@@ -830,6 +884,20 @@ function createWindow() {
       spellcheck: true,
     },
   });
+  // The window must come back exactly as large as it was left. On Windows that takes care:
+  // - the size given when creating a window with a hidden title bar comes out larger, so it is set again;
+  // - on a screen scaled to 125% or 150%, Windows hands back a size a pixel or two larger than the one
+  //   asked for. Written down as it is, the window grew by a few pixels at every start.
+  // So the size is asked for, the answer is compared, the difference is taken off once, and as long as
+  // the window keeps the size it was given here, the size written down is the one that was read.
+  let restored = null;
+  if (last) {
+    const want = { x: last.x, y: last.y, width: last.width, height: last.height };
+    win.setBounds(want);
+    const got = win.getBounds();
+    if (got.width !== want.width || got.height !== want.height) win.setBounds({ ...want, width: want.width - (got.width - want.width), height: want.height - (got.height - want.height) });
+    restored = { asked: want, seen: win.getNormalBounds() };
+  }
   if (!last || last.maximized) win.maximize();
   win.once('ready-to-show', () => win.show());
   let saveTimer = null;
@@ -837,7 +905,10 @@ function createWindow() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       if (!win || win.isDestroyed() || win.isMinimized() || win.isFullScreen()) return;
-      writeJson(path.join(userData(), 'window.json'), { ...win.getNormalBounds(), maximized: win.isMaximized() }).catch(() => {});
+      const now = win.getNormalBounds();
+      const untouched = restored && now.width === restored.seen.width && now.height === restored.seen.height;
+      const size = untouched ? { width: restored.asked.width, height: restored.asked.height } : { width: now.width, height: now.height };
+      writeJson(path.join(userData(), 'window.json'), { x: now.x, y: now.y, ...size, maximized: win.isMaximized() }).catch(() => {});
     }, 400);
   };
   for (const ev of ['resize', 'move', 'maximize', 'unmaximize']) win.on(ev, remember);

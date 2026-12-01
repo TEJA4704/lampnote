@@ -20,6 +20,7 @@
     "app:run": "electron .",
     "app:dev": "electron . --dev",
     "test:app": "node scripts/app-smoke.mjs",
+    "test:probes": "node scripts/probes/run-all.mjs",
     "notices": "node scripts/notices.mjs",
     "dist": "vite build && electron-builder --win nsis --publish never",
     "dist:store": "vite build && electron-builder --win appx --publish never",

@@ -16,6 +16,8 @@ export interface Settings {
   darkTheme: string;
   /** The four text controls. */
   fontSize: number;
+  /** Zoom of the whole window in percent. 100 is the size Windows itself asks for. */
+  zoom: number;
   lineHeight: number;
   lineWidth: number;
   paragraphSpacing: number;
@@ -93,6 +95,7 @@ export const defaults: Settings = {
   lightTheme: 'paper',
   darkTheme: 'ink',
   fontSize: 17,
+  zoom: 100,
   lineHeight: 1.7,
   lineWidth: 72,
   paragraphSpacing: 0.55,
@@ -149,16 +152,76 @@ export const defaults: Settings = {
 
 export const settings: Settings = { ...defaults };
 
+let saveFailureTold = false;
+
 const persist = debounce(() => {
   backend()
     .saveSettings({ ...settings })
-    .catch((e) => console.error('saving settings failed', e));
+    .then(() => (saveFailureTold = false))
+    .catch((e) => {
+      // Said once, in plain words: the change works for now but will be gone after a restart.
+      console.warn('saving settings failed', e);
+      if (!saveFailureTold) emit('toast', 'Your settings could not be saved (the settings file cannot be written). The change stays until you close Lampnote.');
+      saveFailureTold = true;
+    });
 }, 300);
 
+/** Numbers that only make sense inside a range. Anything outside is pulled back to the nearest end. */
+const RANGES: Partial<Record<keyof Settings, [number, number]>> = {
+  fontSize: [12, 28],
+  zoom: [25, 300],
+  lineHeight: [1, 3],
+  lineWidth: [30, 200],
+  paragraphSpacing: [0, 3],
+  autosaveDelay: [400, 600000],
+  sidebarWidth: [190, 520],
+  rightWidth: [260, 760],
+  readAloudRate: [0.4, 3],
+  wordGoal: [0, 10000000],
+};
+
+/** Settings that take one of a few words. Anything else falls back to the default. */
+const CHOICES: Partial<Record<keyof Settings, readonly string[]>> = {
+  appearance: ['auto', 'light', 'dark'],
+  textWidth: ['full', 'wide', 'column'],
+  tableStyle: ['grid', 'lines'],
+  syntax: ['hidden', 'dimmed', 'shown'],
+  defaultEol: ['lf', 'crlf'],
+  aiContext: ['document', 'selection', 'none'],
+};
+
+const isList = (v: unknown, of: (x: unknown) => boolean) => Array.isArray(v) && v.every(of);
+const isText = (x: unknown) => typeof x === 'string';
+
+/**
+ * Take the saved settings, one by one, and keep only values that make sense. The file can be
+ * edited by hand, cut short by a crash or written by an older version; a wrong value must never
+ * stop the app or leave it unusable (a zoom of 99999%, a text size of 0, a list that is not a list).
+ */
 export function loadSettings(saved: Record<string, any> | null | undefined) {
-  if (saved && typeof saved === 'object') {
-    for (const key of Object.keys(defaults) as (keyof Settings)[]) {
-      if (key in saved && typeof saved[key] === typeof defaults[key]) (settings as any)[key] = saved[key];
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
+  for (const key of Object.keys(defaults) as (keyof Settings)[]) {
+    if (!(key in saved)) continue;
+    const value = saved[key];
+    const standard = defaults[key];
+    if (typeof standard === 'number') {
+      if (typeof value !== 'number' || !Number.isFinite(value)) continue;
+      const range = RANGES[key];
+      (settings as any)[key] = range ? Math.min(range[1], Math.max(range[0], value)) : value;
+    } else if (typeof standard === 'boolean') {
+      if (typeof value === 'boolean') (settings as any)[key] = value;
+    } else if (typeof standard === 'string') {
+      if (typeof value !== 'string') continue;
+      const choices = CHOICES[key];
+      if (choices && !choices.includes(value)) continue;
+      (settings as any)[key] = value;
+    } else if (Array.isArray(standard)) {
+      if (key === 'snippets') {
+        if (isList(value, (s: any) => s && typeof s === 'object' && typeof s.trigger === 'string' && typeof s.text === 'string')) (settings as any)[key] = value;
+      } else if (isList(value, isText)) (settings as any)[key] = value;
+    } else if (standard && typeof standard === 'object') {
+      // aiModelFor: a plain table of text to text
+      if (value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every(isText)) (settings as any)[key] = value;
     }
   }
 }

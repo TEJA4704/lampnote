@@ -8,6 +8,7 @@ import { h, icon } from './dom';
 import { openModal, toast } from './overlays';
 import { applyTheme } from './shell';
 import { THEMES } from '../app/themes';
+import { ZOOM_STEPS } from './zoom';
 
 
 let custom: { name: string; dark: boolean }[] = [];
@@ -94,7 +95,11 @@ function openSettings(section?: string) {
   ]) as HTMLSelectElement;
   appearance.addEventListener('change', () => setTimeout(drawCards, 0));
   row('Light or dark', appearance, 'With "Follow Windows", your last light theme and last dark theme are used.');
-  row('Text size', slider('fontSize', 13, 24, 1, (v) => v + ' px'));
+  const zoomSel = h('select', { class: 'field' });
+  for (const z of [...new Set([...ZOOM_STEPS, settings.zoom])].sort((a, b) => a - b)) zoomSel.append(h('option', { value: String(z), selected: settings.zoom === z }, z + '%'));
+  zoomSel.onchange = () => setSetting('zoom', parseInt(zoomSel.value, 10));
+  row('Zoom', zoomSel, 'Makes everything larger or smaller. 100% is the size Windows asks for on this screen. Also Ctrl+Shift+= and Ctrl+Shift+-, or Ctrl + mouse wheel.');
+  row('Text size', slider('fontSize', 13, 24, 1, (v) => v + ' px'), 'The size of the document text only.');
   row('Line height', slider('lineHeight', 1.3, 2.1, 0.05, (v) => v.toFixed(2)));
   row(
     'Text width',

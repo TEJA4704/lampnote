@@ -130,6 +130,7 @@ export function buildShell(root: HTMLElement) {
     refreshPanels();
   });
   on('doc:selection', debounce(renderStatus, 120));
+  on('settings', (key: string) => key === 'zoom' && renderStatus());
   on('doc:changed', debounce(renderStatus, 250));
   on('doc:conflict', renderBanners);
   on('doc:outside', renderBanners);
@@ -377,6 +378,11 @@ function renderStatus() {
     d.conflict !== null || d.encodingBlocked ? h('span', { style: { color: 'var(--warn)' } }, 'Needs your choice') : null,
     h('span', null, d.dirty ? (settings.autosave && d.path && !d.encodingBlocked && d.conflict === null ? 'Saving…' : 'Not saved') : d.path ? 'Saved' : 'New'),
     h('span', { title: 'Line endings are kept exactly as the file has them' }, describeEol(eol.dominant) + (eol.marks.size ? ' (mixed)' : '')),
+    h(
+      'span',
+      { role: 'button', class: 'status-zoom', title: 'Zoom. Click to change (Ctrl+Shift+= and Ctrl+Shift+-, or Ctrl + mouse wheel).', onclick: (e: MouseEvent) => run('view.zoomMenu', { x: e.clientX - 40, y: e.clientY }) },
+      `${settings.zoom}%`,
+    ),
     h('span', { title: 'Text encoding' }, (d.encoding === 'utf8' ? 'UTF-8' : d.encoding === 'latin1' ? 'Bytes kept' : 'UTF-16') + (d.bom ? ' BOM' : '')),
   ]);
 }

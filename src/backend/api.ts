@@ -26,6 +26,8 @@ export interface LoadedFile {
 export interface WriteOptions {
   bom?: boolean;
   encoding?: LoadedFile['encoding'];
+  /** The file time last seen. When given (and not 0), the write is refused if the file on disk has another time. */
+  ifMtime?: number;
 }
 
 export interface HistoryEntry {
@@ -110,6 +112,7 @@ export interface Backend {
   listFiles(root: string): Promise<{ md: FileStat[]; assets: FileStat[] }>;
   readText(path: string): Promise<LoadedFile>;
   readTexts(paths: string[]): Promise<{ path: string; text: string }[]>;
+  /** With `ifMtime`, the write is refused ("ECHANGED") when the file on disk is not the one last seen. */
   writeText(path: string, text: string, opts?: WriteOptions): Promise<{ mtime: number }>;
   /** True when `text`, encoded the way it would be saved, equals the bytes on disk. */
   sameBytes(path: string, text: string, opts?: WriteOptions): Promise<boolean>;
@@ -143,6 +146,8 @@ export interface Backend {
   showInFolder(path: string): Promise<void>;
   setWindow(opts: { title?: string; dark?: boolean; fullscreen?: boolean; background?: string; foreground?: string }): Promise<void>;
   closeWindow(): Promise<void>;
+  /** Zoom the whole window, in percent (50 to 300). Resolves with the zoom now in use. */
+  setZoom(percent: number): Promise<number>;
   /** Cut, copy, paste or select all, wherever the text cursor is (used by the Edit menu). */
   editAction(name: 'cut' | 'copy' | 'paste' | 'pastePlain' | 'selectAll'): Promise<void>;
 

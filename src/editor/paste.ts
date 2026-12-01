@@ -28,6 +28,24 @@ function getTurndown(): Promise<any> {
       });
       service.use((g as any).gfm);
       service.remove(['style', 'script', 'meta', 'title', 'head', 'noscript']);
+      // The library writes lists as '-   item' (three spaces). One space is what people type and what this editor writes.
+      service.addRule('listItem', {
+        filter: 'li',
+        replacement(content: string, node: HTMLElement) {
+          const parent = node.parentNode as HTMLElement | null;
+          let prefix = '- ';
+          if (parent?.nodeName === 'OL') {
+            const start = parent.getAttribute('start');
+            const index = Array.prototype.indexOf.call(parent.children, node);
+            prefix = (start ? Number(start) + index : index + 1) + '. ';
+          }
+          const body = content
+            .replace(/^\n+/, '')
+            .replace(/\n+$/, '\n')
+            .replace(/\n/gm, '\n' + ' '.repeat(prefix.length));
+          return prefix + body + (node.nextSibling && !/\n$/.test(body) ? '\n' : '');
+        },
+      });
       service.addRule('mark', { filter: ['mark'], replacement: (content: string) => `==${content}==` });
       return service;
     });

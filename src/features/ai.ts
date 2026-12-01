@@ -4,6 +4,7 @@
 // address). Nothing is sent anywhere until you ask.
 // Every AI edit is marked as AI-written and can be compared and undone.
 
+import { mergeDiff3 } from 'node-diff3';
 import { backend } from '../backend/api';
 import { on } from '../app/bus';
 import { register, run } from '../app/commands';
@@ -255,6 +256,9 @@ function chatPanel(el: HTMLElement) {
     });
     current = job;
     send.replaceChildren(icon('stop'));
+    // The button's name follows what it does: a screen reader and the tooltip said "Send" while it stopped the answer.
+    send.title = 'Stop the answer';
+    send.setAttribute('aria-label', 'Stop the answer');
     try {
       const answer = await job.promise;
       history.push({ role: 'assistant', content: answer });
@@ -266,6 +270,8 @@ function chatPanel(el: HTMLElement) {
     } finally {
       current = null;
       send.replaceChildren(icon('send'));
+      send.title = 'Send (Enter)';
+      send.setAttribute('aria-label', 'Send');
       render();
     }
   };
@@ -508,7 +514,7 @@ async function actOnComments() {
     const current = docText(doc);
     let next = text;
     if (current !== beforeDoc) {
-      const { mergeDiff3 } = await import('node-diff3');
+      // No waiting between reading "current" and writing the result back (see reloadFromDisk in app/docs.ts).
       const merged = mergeDiff3(current.split('\n'), beforeDoc.split('\n'), text.split('\n'));
       if (merged.conflict) {
         return toast('The document changed in the same places while the AI was working, so nothing was applied. Run it again.');

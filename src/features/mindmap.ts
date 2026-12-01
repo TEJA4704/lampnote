@@ -4,7 +4,7 @@
 import { debounce, on } from '../app/bus';
 import { register } from '../app/commands';
 import { active, goTo, type Doc } from '../app/docs';
-import { chartPalette } from '../render/blocks';
+import { chartPalette, sanitizeHtml } from '../render/blocks';
 import { splitFrontMatter } from '../render/markdown';
 import { h } from '../ui/dom';
 import { registerRightPanel, toggleRight } from '../ui/shell';
@@ -48,6 +48,14 @@ export async function renderMarkmapInto(el: HTMLElement, markdown: string, onLin
   const { Transformer, Markmap } = await load();
   transformer ??= new Transformer();
   const { root } = transformer.transform(markdown);
+  // The map library puts each heading's HTML straight into the page. Clean it first, as everywhere else:
+  // a heading may hold HTML from the document (a picture from the internet, an element with a script handler).
+  // Pictures are left out of the map altogether.
+  const cleanNode = (node: any) => {
+    if (node && typeof node.content === 'string') node.content = sanitizeHtml(node.content, () => null);
+    for (const child of node?.children ?? []) cleanNode(child);
+  };
+  cleanNode(root);
   el.textContent = '';
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('class', 'markmap-svg');

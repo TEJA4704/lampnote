@@ -75,15 +75,53 @@ export function makeAssetResolver(docPath: string | null): AssetResolver {
   };
 }
 
+/**
+ * The style="…" of a piece of HTML in a document may change how that piece looks, and nothing
+ * more. Kept: colours, fonts, spacing, sizes, borders, alignment. Dropped: anything that can
+ * place the piece over the app (position: fixed, z-index, transform), fetch from the internet
+ * (url(…) in a background, a cursor, a list bullet), or override the app's own rules (!important).
+ * Found on 1 Dec 2026: one <div style="position:fixed;inset:0"> in a document covered the whole
+ * window, and a background url() called out to a web server although remote pictures were off.
+ */
+const SAFE_STYLE =
+  /^(color|background-color|opacity|font(-[a-z-]+)?|text-(align|align-last|decoration(-[a-z]+)*|indent|transform|shadow|wrap|overflow|underline-offset)|line-height|letter-spacing|word-spacing|white-space(-collapse)?|word-break|overflow-wrap|hyphens|tab-size|vertical-align|direction|unicode-bidi|width|height|min-width|min-height|max-width|max-height|aspect-ratio|box-sizing|margin(-[a-z]+)*|padding(-[a-z]+)*|border(-[a-z]+)*|outline(-[a-z]+)*|box-shadow|display|float|clear|overflow(-x|-y)?|list-style-(type|position)|border-collapse|border-spacing|table-layout|caption-side|empty-cells|gap|row-gap|column-gap|flex(-[a-z]+)*|align-(items|self|content)|justify-(items|self|content)|place-(items|self|content)|order|grid(-[a-z]+)*|columns|column-(count|width|rule(-[a-z]+)?|span|fill)|break-(before|after|inside)|page-break-(before|after|inside)|object-fit|object-position|top|bottom|left|right|position)$/;
+
+function safeStyle(value: string): string {
+  const probe = document.createElement('span');
+  probe.setAttribute('style', value);
+  const keep: string[] = [];
+  for (let i = 0; i < probe.style.length; i++) {
+    const prop = probe.style[i];
+    const val = probe.style.getPropertyValue(prop);
+    if (!SAFE_STYLE.test(prop)) continue;
+    if (/url\(|image-set|expression|javascript:|\\|var\(|env\(|attr\(/i.test(val)) continue;
+    // Maths needs "position: relative" with small offsets; nothing in a document needs more.
+    if (prop === 'position' && !/^(relative|static)$/.test(val.trim())) continue;
+    keep.push(`${prop}: ${val}`);
+  }
+  // Offsets only make sense together with "position: relative"; without it they are dropped as well.
+  const relative = keep.some((d) => d === 'position: relative');
+  return keep.filter((d) => relative || !/^(top|bottom|left|right):/.test(d)).join('; ');
+}
+
 export function sanitizeHtml(html: string, resolve?: AssetResolver): string {
   const clean = DOMPurify.sanitize(html, {
     FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select', 'iframe', 'object', 'embed', 'base', 'link', 'meta'],
     FORBID_ATTR: ['srcset', 'ping'],
     ALLOW_DATA_ATTR: true,
   });
-  if (!resolve) return clean;
   const tpl = document.createElement('template');
   tpl.innerHTML = clean;
+  tpl.content.querySelectorAll('[style]').forEach((el) => {
+    const safe = safeStyle(el.getAttribute('style') ?? '');
+    if (safe) el.setAttribute('style', safe);
+    else el.removeAttribute('style');
+  });
+  // Old-style attributes that fetch a picture or run as a link without being a src or an href.
+  tpl.content.querySelectorAll('[background], [poster], [lowsrc], [dynsrc]').forEach((el) => {
+    for (const a of ['background', 'poster', 'lowsrc', 'dynsrc']) el.removeAttribute(a);
+  });
+  if (!resolve) return tpl.innerHTML;
   tpl.content.querySelectorAll('img, video, audio, source').forEach((el) => {
     const src = el.getAttribute('src');
     if (!src) return;

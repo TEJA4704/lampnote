@@ -40,7 +40,9 @@ export class IndentWidget extends WidgetType {
     return o.depth === this.depth;
   }
   toDOM() {
-    return h('span', { class: 'cm-indent', style: { width: `calc(${this.depth} * var(--li-step))` }, 'aria-hidden': 'true' });
+    // The same cap as the line's own indent in app.css (45% of the editor's width), less the bullet's own step:
+    // a list ten levels deep in a narrow column must not push its text out of the column.
+    return h('span', { class: 'cm-indent', style: { width: `max(0px, calc(min(${this.depth + 1} * var(--li-step), 45cqw) - var(--li-step)))` }, 'aria-hidden': 'true' });
   }
 }
 

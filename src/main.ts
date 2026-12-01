@@ -21,12 +21,15 @@ import { backend, setBackend } from './backend/api';
 import { createElectronBackend, hasElectron } from './backend/electron';
 import { createWebBackend } from './backend/web';
 import { emit, on } from './app/bus';
-import { commands, handleKey, register, run, setErrorSink } from './app/commands';
+import { commands, handleKey, register, run, setBeforeRun, setErrorSink } from './app/commands';
+import { commitActiveCell } from './editor/tableWidget';
 import { loadSettings, runtime, setSetting, settings } from './app/settings';
 import { missingMenuCommands } from './ui/menubar';
+import { initEditorMenu } from './ui/editorMenu';
+import { initZoom } from './ui/zoom';
 import { THEMES, themeById, themeCommandId } from './app/themes';
 import {
-  active, activate, clearRecovery, closeDoc, convertToUtf8, docs, findDoc, goTo, handleFsEvent, initDocs, loadSideData, newDoc,
+  active, activate, clearRecovery, holdRecovery, closeDoc, convertToUtf8, docs, findDoc, goTo, handleFsEvent, initDocs, loadSideData, newDoc,
   openFile, recoverable, retarget, saveAll, saveDoc, saveDocAs, setFolderGetter, setReplaceOpenPrompt, setUnsavedPrompt, type Doc,
 } from './app/docs';
 import { addAsset, index, inRoot, removeIndexed, resolveWiki, updateIndexed } from './app/index';
@@ -279,6 +282,9 @@ async function start() {
   applyTheme();
   registerCorePanels();
   registerCoreCommands();
+  initZoom();
+  initEditorMenu();
+  setBeforeRun(commitActiveCell);
   await registerFeatures();
   applyLayout();
   refreshPanels();
@@ -337,37 +343,68 @@ async function start() {
   });
   backend().onCommand((id) => run(id));
 
-  await loadSideData();
-  await initUnread();
+  // Everything from here on brings back what was there last time. Each step stands alone: a broken
+  // file in the settings folder (a session, notes, a safety copy) may cost that one thing, but it
+  // must never leave the window empty and unusable. Before 0.1.1 two such files did exactly that.
+  const attempt = async (what: string, fn: () => unknown) => {
+    try {
+      await fn();
+    } catch (err) {
+      console.warn('At start-up, skipped: ' + what, err);
+    }
+  };
+  await attempt('notes and other side data', loadSideData);
+  await attempt('unread marks', initUnread);
 
   // Restore the last session, then open anything passed on the command line.
-  if (init.session.folder && (await backend().exists(init.session.folder))) await setFolder(init.session.folder);
-  for (const f of init.session.files ?? []) if (await backend().exists(f)) await openFile(f, { background: true });
-  const last = init.session.active && findDoc(init.session.active);
-  if (last) activate(last);
-  else if (docs.length) activate(docs[docs.length - 1]);
-  for (const f of init.cliFiles) {
-    const m = /^(.*?)(?::(\d+))?$/.exec(f)!;
-    await openFile(m[1], m[2] ? { line: +m[2] } : {});
-  }
-
-  const lost = (await recoverable()).filter((r) => !r.path || !findDoc(r.path) || findDoc(r.path)!.view.state.doc.toString() !== r.text.replace(/\r\n?/g, '\n'));
-  if (lost.length) {
-    toast(`${lost.length} document${lost.length === 1 ? ' was' : 's were'} not saved last time.`, {
-      label: 'Restore',
-      run: async () => {
-        for (const r of lost) {
-          if (r.path) {
-            const d = await openFile(r.path);
-            if (d) d.view.dispatch({ changes: { from: 0, to: d.view.state.doc.length, insert: r.text.replace(/\r\n?/g, '\n') } });
-          } else newDoc(r.text.replace(/\r\n?/g, '\n'));
-        }
-        clearRecovery();
-      },
+  const session = init.session ?? { folder: null, files: [], active: null };
+  await attempt('the last folder', async () => {
+    if (typeof session.folder === 'string' && (await backend().exists(session.folder))) await setFolder(session.folder);
+  });
+  for (const f of Array.isArray(session.files) ? session.files : []) {
+    await attempt('a document from last time', async () => {
+      if (typeof f === 'string' && (await backend().exists(f))) await openFile(f, { background: true });
     });
   }
+  await attempt('the document that was in front', () => {
+    const last = typeof session.active === 'string' && findDoc(session.active);
+    if (last) activate(last);
+    else if (docs.length) activate(docs[docs.length - 1]);
+  });
+  for (const f of init.cliFiles ?? []) {
+    await attempt('a document given on the command line', async () => {
+      const m = /^(.*?)(?::(\d+))?$/.exec(f)!;
+      await openFile(m[1], m[2] ? { line: +m[2] } : {});
+    });
+  }
+
+  let lost: Awaited<ReturnType<typeof recoverable>> = [];
+  await attempt('the safety copy of unsaved text', async () => {
+    lost = (await recoverable()).filter((r) => !r.path || !findDoc(r.path) || findDoc(r.path)!.view.state.doc.toString() !== r.text.replace(/\r\n?/g, '\n'));
+  });
+  // Kept in the safety copy until restored, and the offer stays on screen until it is answered:
+  // it used to vanish after seven seconds, and the first edit anywhere then threw the text away.
+  holdRecovery(lost);
+  if (lost.length) {
+    toast(
+      `${lost.length} document${lost.length === 1 ? ' was' : 's were'} not saved last time.`,
+      {
+        label: 'Restore',
+        run: async () => {
+          for (const r of lost) {
+            if (r.path) {
+              const d = await openFile(r.path);
+              if (d) d.view.dispatch({ changes: { from: 0, to: d.view.state.doc.length, insert: r.text.replace(/\r\n?/g, '\n') } });
+            } else newDoc(r.text.replace(/\r\n?/g, '\n'));
+          }
+          clearRecovery();
+        },
+      },
+      0,
+    );
+  }
   // A small handle for the automated checks (scripts/app-smoke.mjs).
-  (window as any).__lampnote = { docs, active, run, settings, setSetting, index, workspace, openFile, fidelityCheck, missingMenuCommands, themes: THEMES, backend: backend() };
+  (window as any).__lampnote = { docs, active, run, commands, settings, setSetting, index, workspace, openFile, fidelityCheck, missingMenuCommands, themes: THEMES, backend: backend() };
   document.documentElement.dataset.ready = 'true';
 }
 
@@ -530,8 +567,8 @@ function registerCoreCommands() {
     { id: 'view.narrow', title: 'Show only this section', group: 'View', keys: 'Ctrl+Shift+L', run: withView((v) => narrowToSection(v) || toast('Put the cursor under a heading first.')) },
     { id: 'view.widen', title: 'Show the whole document', group: 'View', run: withView((v) => v.dispatch({ effects: setNarrow.of(null) })) },
     { id: 'view.fullscreen', title: 'Full screen', group: 'View', keys: 'F11', run: () => backend().setWindow({ fullscreen: true }) },
-    { id: 'view.bigger', title: 'Larger text', group: 'View', keys: 'Ctrl+Shift+=', run: () => setSetting('fontSize', Math.min(28, settings.fontSize + 1)) },
-    { id: 'view.smaller', title: 'Smaller text', group: 'View', keys: 'Ctrl+Shift+-', run: () => setSetting('fontSize', Math.max(12, settings.fontSize - 1)) },
+    { id: 'view.bigger', title: 'Larger text (document only)', group: 'View', run: () => setSetting('fontSize', Math.min(28, settings.fontSize + 1)) },
+    { id: 'view.smaller', title: 'Smaller text (document only)', group: 'View', run: () => setSetting('fontSize', Math.max(12, settings.fontSize - 1)) },
     { id: 'view.syntaxHidden', title: 'Markdown symbols: hidden until the cursor is on them', group: 'View', run: () => setSetting('syntax', 'hidden') },
     { id: 'view.syntaxDimmed', title: 'Markdown symbols: always shown, dimmed', group: 'View', run: () => setSetting('syntax', 'dimmed') },
     { id: 'view.syntaxShown', title: 'Markdown symbols: always shown', group: 'View', run: () => setSetting('syntax', 'shown') },

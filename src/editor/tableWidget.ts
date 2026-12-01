@@ -3,6 +3,7 @@
 // file; adding or removing rows and columns rewrites just that one table.
 
 import { EditorView, WidgetType } from '@codemirror/view';
+import { redo, undo } from '@codemirror/commands';
 import { h, icon } from '../ui/dom';
 import { renderInline } from '../render/markdown';
 import { sanitizeHtml } from '../render/blocks';
@@ -491,9 +492,30 @@ function attach(wrap: TableDom, view: EditorView) {
       el.dataset.raw = '1'; // the cell holds the file's own text again, so nothing is stored and it is redrawn
       el.blur();
       view.focus();
-    } else if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'y' || e.key === 's')) {
-      // Let the editor handle undo/redo/save after storing this cell.
+    } else if ((e.ctrlKey || e.metaKey) && !e.altKey && ['z', 'y'].includes(e.key.toLowerCase())) {
+      // Undo and redo belong to the document, so that one history covers cells and text alike.
+      // The cell is stored first (its typing becomes one step), then the step is taken back.
+      // Left to the browser, the cell on screen went back while the document kept the typing.
+      e.preventDefault();
+      const { from } = tableRange(view, wrap);
       commitFrom(view, wrap, el);
+      const back = e.key.toLowerCase() === 'z' && !e.shiftKey;
+      (back ? undo : redo)(view);
+      // The table is drawn again from the document. Stay in the same cell, showing what the document now holds.
+      const again =
+        (Array.from(view.contentDOM.querySelectorAll('.cm-table-wrap')) as TableDom[]).find((w) => {
+          try {
+            return view.posAtDOM(w) === from;
+          } catch {
+            return false;
+          }
+        }) ?? null;
+      const cell = again && cellEl(again, r, c);
+      if (again && cell && cell.isContentEditable) {
+        cell.textContent = unescapeCell(again._model.rows[r]?.cells[c]?.text ?? '');
+        cell.dataset.raw = '1';
+        focusCell(again, r, c);
+      } else view.focus();
     }
     e.stopPropagation();
   });
@@ -501,6 +523,19 @@ function attach(wrap: TableDom, view: EditorView) {
   for (const type of ['keypress', 'keyup', 'input', 'beforeinput', 'paste', 'cut', 'copy', 'mousedown', 'compositionstart', 'compositionend']) {
     wrap.addEventListener(type, (e) => e.stopPropagation());
   }
+}
+
+/**
+ * Store the table cell that is being typed in, if there is one. Called before every command
+ * (Save, Export, a menu entry): pressing Ctrl+S in a cell used to save the text from before
+ * the cell was opened, because the cell is only stored when the cursor leaves it.
+ */
+export function commitActiveCell() {
+  const el = document.activeElement as HTMLElement | null;
+  if (!el?.classList?.contains('cm-cell')) return;
+  const wrap = el.closest('.cm-table-wrap') as TableDom | null;
+  const view = wrap && EditorView.findFromDOM(wrap);
+  if (wrap && view && el.isContentEditable) commitFrom(view, wrap, el);
 }
 
 export class TableWidget extends WidgetType {

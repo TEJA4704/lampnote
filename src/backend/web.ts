@@ -227,6 +227,10 @@ export function createWebBackend(): Backend {
       if (opts.title) document.title = opts.title;
     },
     async closeWindow() {},
+    async setZoom(percent) {
+      (document.body.style as any).zoom = String(percent / 100);
+      return percent;
+    },
     async editAction(name) {
       document.execCommand(name === 'pastePlain' ? 'paste' : name);
     },

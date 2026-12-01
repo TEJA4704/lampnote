@@ -5,7 +5,7 @@ import { Compartment, EditorState, Extension, StateEffect } from '@codemirror/st
 import {
   EditorView, crosshairCursor, drawSelection, dropCursor, keymap, lineNumbers, placeholder, rectangularSelection,
 } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentWithTab, redo } from '@codemirror/commands';
 import {
   HighlightStyle, bracketMatching, codeFolding, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting,
 } from '@codemirror/language';
@@ -20,6 +20,7 @@ import type { EolInfo } from '../core/fidelity';
 import { markdownExtensions } from './mdExtensions';
 import { DocContext, PreviewMode, docContext, previewMode, refreshPreview, syntaxLevel } from './context';
 import { livePreview } from './livePreview';
+import { tightSelection } from './selectionLayer';
 import { anchorField, eolField, eolStateFor, focusMode, freshField, narrowField, originField, sectionNumbers, typewriterMode } from './extras';
 import { completionSources } from './complete';
 import { pasteAndDrop } from './paste';
@@ -125,6 +126,8 @@ export function createEditor(opts: EditorOptions): EditorHandle {
     { key: 'Mod-Shift-x', run: toggleLinePrefix('task') },
     { key: 'Mod-Enter', run: toggleTaskDone },
     { key: 'Mod-t', run: insertTable },
+    // Redo is Ctrl+Y on Windows; many people's fingers know Ctrl+Shift+Z from other programs.
+    { key: 'Mod-Shift-z', run: redo, preventDefault: true },
   ]);
 
   let handle: EditorHandle;
@@ -135,6 +138,7 @@ export function createEditor(opts: EditorOptions): EditorHandle {
       comp.vim.of([]),
       history(),
       drawSelection(),
+      tightSelection(),
       dropCursor(),
       EditorState.allowMultipleSelections.of(true),
       rectangularSelection(),

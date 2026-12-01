@@ -24,7 +24,7 @@ export function createElectronBackend(): Backend {
     'readTexts', 'writeText', 'readBinary', 'writeBinary', 'exists', 'mkdir', 'rename', 'copyFile', 'trash', 'watch',
     'storeGet', 'storeSet', 'historyAdd', 'historyList', 'historyGet', 'openExternal', 'showInFolder', 'setWindow',
     'exportPdf', 'pandoc', 'gitInfo', 'gitShow', 'gitStatus', 'gitLog', 'gitCommit', 'gitSync', 'aiModels', 'aiStart',
-    'aiStop', 'setAnthropicKey', 'runCode', 'listPlugins', 'listThemes', 'closeWindow', 'sameBytes', 'historyMove', 'editAction', 'aiProviders', 'setAiKey',
+    'aiStop', 'setAnthropicKey', 'runCode', 'listPlugins', 'listThemes', 'closeWindow', 'sameBytes', 'historyMove', 'editAction', 'aiProviders', 'setAiKey', 'setZoom',
   ];
   const api: any = { kind: 'electron' };
   for (const m of methods) api[m] = call(m);
