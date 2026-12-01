@@ -124,8 +124,101 @@ function cellHtml(text: string): string {
   return sanitizeHtml(renderInline(unescapeCell(text).replace(/\n/g, '<br>')));
 }
 
-function isPlain(text: string): boolean {
-  return !/[*_`\[\]<>~=$\\!]/.test(text);
+/** The words a cell shows when it is drawn (bold without its stars, a link without its address…). */
+function shownText(text: string): string {
+  const el = document.createElement('div');
+  el.innerHTML = cellHtml(text);
+  return el.textContent ?? '';
+}
+
+/**
+ * True when what a cell shows is exactly what the file holds for it. Then it
+ * can be typed in as it is. Otherwise typing must happen on the file's own
+ * text (the "raw" text), or the hidden symbols would be lost on saving.
+ */
+function showsItsSource(text: string): boolean {
+  return shownText(text) === unescapeCell(text);
+}
+
+/**
+ * A place in the shown words, as a place in the file's text for that cell.
+ * Walks both together and steps over the symbols that are not shown. Returns
+ * null when the two cannot be lined up (then the caret goes to the end).
+ */
+function rawOffset(raw: string, shown: string, shownOffset: number): number | null {
+  let i = 0;
+  let j = 0;
+  while (j < shownOffset) {
+    if (i >= raw.length) return null;
+    if (raw[i] === shown[j]) j++;
+    i++;
+  }
+  return i;
+}
+
+/** How far into the cell's shown words a point of the page's selection is. */
+function offsetIn(el: HTMLElement, node: Node, offset: number): number {
+  const r = document.createRange();
+  r.selectNodeContents(el);
+  try {
+    r.setEnd(node, offset);
+  } catch {
+    return (el.textContent ?? '').length;
+  }
+  return r.toString().length;
+}
+
+function setCaret(el: HTMLElement, from: number, to = from) {
+  const text = el.firstChild;
+  const sel = window.getSelection();
+  if (!sel) return;
+  const range = document.createRange();
+  if (text && text.nodeType === Node.TEXT_NODE) {
+    const len = (text as Text).data.length;
+    range.setStart(text, Math.min(from, len));
+    range.setEnd(text, Math.min(to, len));
+  } else {
+    range.selectNodeContents(el);
+    range.collapse(false);
+  }
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+/**
+ * Show the file's own text in a cell, ready for typing. The caret (or the
+ * selected words) stays on the same words where that can be worked out.
+ */
+function showRaw(wrap: TableDom, el: HTMLElement, keep: 'selection' | 'end') {
+  if (el.dataset.raw === '1') return;
+  const r = +el.dataset.r!;
+  const c = +el.dataset.c!;
+  const text = wrap._model.rows[r]?.cells[c]?.text ?? '';
+  const raw = unescapeCell(text);
+  el.dataset.raw = '1';
+  if (showsItsSource(text)) return; // already the same words: nothing moves
+  const shown = el.textContent ?? '';
+  const sel = window.getSelection();
+  let from: number | null = null;
+  let to: number | null = null;
+  if (keep === 'selection' && sel && sel.rangeCount && el.contains(sel.anchorNode) && el.contains(sel.focusNode)) {
+    const a = offsetIn(el, sel.anchorNode!, sel.anchorOffset);
+    const b = offsetIn(el, sel.focusNode!, sel.focusOffset);
+    from = rawOffset(raw, shown, Math.min(a, b));
+    to = rawOffset(raw, shown, Math.max(a, b));
+  }
+  el.textContent = raw;
+  if (from !== null && to !== null) setCaret(el, from, to);
+  else setCaret(el, raw.length);
+}
+
+/** Store what was typed in a cell. A cell that was only looked at or selected from is left exactly as it is in the file. */
+function commitFrom(view: EditorView, wrap: TableDom, el: HTMLElement) {
+  const r = +el.dataset.r!;
+  const c = +el.dataset.c!;
+  const text = wrap._model.rows[r]?.cells[c]?.text ?? '';
+  if (el.dataset.raw !== '1' && !showsItsSource(text)) return;
+  commitCell(view, wrap, r, c, el.textContent ?? '');
 }
 
 function cellEl(wrap: TableDom, r: number, c: number): HTMLElement | null {
@@ -279,6 +372,32 @@ function build(wrap: TableDom, view: EditorView) {
 }
 
 function attach(wrap: TableDom, view: EditorView) {
+  // A cell shows formatted words (bold without its stars). To type in it, it has to show the
+  // file's own text instead, and that moves the words. So the switch never happens while the
+  // mouse button is down: a click or a drag always works on words that stay where they are.
+  //   - click            -> after release, the cell shows its own text with the caret where you clicked
+  //   - drag over words  -> the words stay formatted and selected, ready to copy
+  //   - start typing     -> the cell shows its own text first, then takes the key
+  //   - Tab / arrow keys -> the cell shows its own text at once
+  let pressedCell: HTMLElement | null = null;
+  const onRelease = () => {
+    const el = pressedCell;
+    pressedCell = null;
+    window.removeEventListener('mouseup', onRelease, true);
+    if (!el || !el.isConnected || document.activeElement !== el) return;
+    const sel = window.getSelection();
+    if (sel && sel.isCollapsed) showRaw(wrap, el, 'selection');
+  };
+  wrap.addEventListener(
+    'mousedown',
+    (e) => {
+      const el = (e.target as HTMLElement).closest?.('.cm-cell') as HTMLElement | null;
+      if (!el || e.button !== 0) return;
+      pressedCell = el;
+      window.addEventListener('mouseup', onRelease, true);
+    },
+    true,
+  );
   wrap.addEventListener('focusin', (e) => {
     const el = e.target as HTMLElement;
     if (!el.classList?.contains('cm-cell')) return;
@@ -286,18 +405,19 @@ function attach(wrap: TableDom, view: EditorView) {
     const c = +el.dataset.c!;
     wrap._active = { r, c };
     wrap.classList.add('is-active');
-    const text = wrap._model.rows[r]?.cells[c]?.text ?? '';
-    if (!isPlain(text)) {
-      el.textContent = unescapeCell(text);
-      const sel = window.getSelection();
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      range.collapse(false);
-      sel?.removeAllRanges();
-      sel?.addRange(range);
-    }
     el.classList.add('editing');
+    if (pressedCell !== el) showRaw(wrap, el, 'end'); // reached by keyboard
   });
+  for (const type of ['beforeinput', 'compositionstart']) {
+    wrap.addEventListener(
+      type,
+      (e) => {
+        const el = e.target as HTMLElement;
+        if (el.classList?.contains('cm-cell')) showRaw(wrap, el, 'selection');
+      },
+      true,
+    );
+  }
   wrap.addEventListener('focusout', (e) => {
     const el = e.target as HTMLElement;
     if (!el.classList?.contains('cm-cell')) return;
@@ -305,11 +425,13 @@ function attach(wrap: TableDom, view: EditorView) {
     const r = +el.dataset.r!;
     const c = +el.dataset.c!;
     const value = el.textContent ?? '';
+    const wasRaw = el.dataset.raw === '1';
     if (!wrap.contains(e.relatedTarget as Node)) wrap.classList.remove('is-active');
-    commitCell(view, wrap, r, c, value);
-    // Re-render from the model (commitCell may have updated it through updateDOM).
-    const text = wrap._model.rows[r]?.cells[c]?.text ?? escapeCell(value);
-    if (document.activeElement !== el) el.innerHTML = cellHtml(text);
+    commitFrom(view, wrap, el);
+    delete el.dataset.raw;
+    // Draw the cell again from the file's text (commitCell may have updated it through updateDOM).
+    const text = wrap._model.rows[r]?.cells[c]?.text ?? (wasRaw ? escapeCell(value) : '');
+    if (document.activeElement !== el && wasRaw) el.innerHTML = cellHtml(text);
   });
   wrap.addEventListener('keydown', (e) => {
     const el = e.target as HTMLElement;
@@ -319,7 +441,7 @@ function attach(wrap: TableDom, view: EditorView) {
     const model = wrap._model;
     const go = (nr: number, nc: number) => {
       e.preventDefault();
-      commitCell(view, wrap, r, c, el.textContent ?? '');
+      commitFrom(view, wrap, el);
       if (nr >= wrap._model.rows.length) {
         const m = tableToMatrix(wrap._model);
         m.push([]);
@@ -360,11 +482,12 @@ function attach(wrap: TableDom, view: EditorView) {
     } else if (e.key === 'Escape') {
       e.preventDefault();
       el.textContent = unescapeCell(model.rows[r]?.cells[c]?.text ?? '');
+      el.dataset.raw = '1'; // the cell holds the file's own text again, so nothing is stored and it is redrawn
       el.blur();
       view.focus();
     } else if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'y' || e.key === 's')) {
       // Let the editor handle undo/redo/save after storing this cell.
-      commitCell(view, wrap, r, c, el.textContent ?? '');
+      commitFrom(view, wrap, el);
     }
     e.stopPropagation();
   });

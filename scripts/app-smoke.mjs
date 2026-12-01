@@ -137,6 +137,11 @@ fs.writeFileSync(
     '',
   ].join('\n'),
 );
+// A table whose cells hold formatted words, for the "select and type in a cell" checks.
+fs.writeFileSync(
+  path.join(work, 'cells.md'),
+  '# Cells\n\n| Note | Mark |\n| ---- | ---- |\n| **Show HN.** Stay 3 to 4 hours here | :smile: |\n| plain words only | `code` and [a link](https://example.com) |\n\nAfter the table.\n',
+);
 fs.mkdirSync(path.join(work, 'folder'));
 fs.writeFileSync(path.join(work, 'folder', 'one.md'), '# One\n\n## Goals\n\n- First goal\n\n## Later\n\nNothing yet.\n');
 fs.writeFileSync(path.join(work, 'folder', 'two.md'), '# Two\n\nUnchanged.\n');
@@ -170,9 +175,11 @@ try {
 // instead of the development build.
 const packaged = process.env.LAMPNOTE_EXE;
 if (packaged) console.log('Testing the packaged app: ' + packaged + '\n');
+// LAMPNOTE_TEST_SCALE=1.25 runs the checks the way a screen set to 125% in Windows shows the app.
+const scaleFlag = process.env.LAMPNOTE_TEST_SCALE ? [`--force-device-scale-factor=${process.env.LAMPNOTE_TEST_SCALE}`] : [];
 const app = await electron.launch({
   executablePath: packaged || electronPath,
-  args: packaged ? [fwd(path.join(work, 'crlf.md'))] : [root, fwd(path.join(work, 'crlf.md'))],
+  args: packaged ? [...scaleFlag, fwd(path.join(work, 'crlf.md'))] : [root, ...scaleFlag, fwd(path.join(work, 'crlf.md'))],
   cwd: root,
   env: { ...process.env, LAMPNOTE_USER_DATA: userData },
 });
@@ -893,6 +900,80 @@ try {
     JSON.stringify({ beforePress, whilePressed, afterRelease }),
   );
   await page.evaluate(() => window.__lampnote.active().view.dispatch({ selection: { anchor: 0 } }));
+
+  // D) Table cells. (Found by a user on 1 Dec 2026: pressing the mouse in a cell with bold text switched
+  // it to raw Markdown at once, the words shifted, and a drag selected the wrong letters.)
+  await page.evaluate((f) => window.__lampnote.openFile(f), fwd(path.join(work, 'cells.md')));
+  await page.waitForFunction(() => window.__lampnote.active()?.title === 'cells.md' && !!document.querySelector('.cm-cell'), null, { timeout: 10000 }).catch(() => {});
+  await wait(500);
+  const cellsText = () => page.evaluate(() => window.__lampnote.active().view.state.doc.toString());
+  const cellsBefore = await cellsText();
+  const inCell = (needle) =>
+    page.evaluate((needle) => {
+      const w = document.createTreeWalker(window.__lampnote.active().view.contentDOM, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = w.nextNode())) {
+        const i = n.data.indexOf(needle);
+        if (i < 0 || !n.parentElement.closest('.cm-cell')) continue;
+        const r = document.createRange();
+        r.setStart(n, i);
+        r.setEnd(n, i + needle.length);
+        const b = r.getBoundingClientRect();
+        return { x0: b.left + 1, x1: b.right - 1, y: b.top + b.height / 2 };
+      }
+      return null;
+    }, needle);
+  const dragOver = async (b) => {
+    await page.mouse.move(b.x0, b.y);
+    await page.mouse.down();
+    await page.mouse.move((b.x0 + b.x1) / 2, b.y, { steps: 4 });
+    await page.mouse.move(b.x1, b.y, { steps: 4 });
+    await page.mouse.up();
+    await wait(350);
+  };
+  const clickOut = async () => {
+    const out = await page.evaluate(() => { const l = [...document.querySelectorAll('.cm-line')].find((x) => x.textContent.startsWith('After the table')); const r = l.getBoundingClientRect(); return { x: r.left + 200, y: r.top + r.height / 2 }; });
+    await page.mouse.click(out.x, out.y);
+    await wait(450);
+  };
+  // 1) Drag over words that follow bold text: exactly those words, still formatted, file untouched.
+  await dragOver(await inCell('Stay 3 to 4 hours'));
+  const cellDrag = await page.evaluate(() => ({ picked: String(getSelection()), shown: document.activeElement?.textContent ?? '' }));
+  await clickOut();
+  const afterLooking = await cellsText();
+  // The emoji cell and the link cell: click in, click out. Nothing may change in the file.
+  for (const word of ['😄', 'a link']) {
+    const b = await inCell(word);
+    if (b) await page.mouse.click((b.x0 + b.x1) / 2, b.y);
+    await wait(350);
+    await clickOut();
+  }
+  const afterClicks = await cellsText();
+  check(
+    'Dragging over words in a table cell selects exactly those words and leaves them formatted',
+    cellDrag.picked === 'Stay 3 to 4 hours' && !cellDrag.shown.includes('**'),
+    JSON.stringify(cellDrag),
+  );
+  check('Selecting in a cell, or clicking into one and out again, never changes the file', afterLooking === cellsBefore && afterClicks === cellsBefore, afterClicks === cellsBefore ? 'unchanged' : JSON.stringify(afterClicks.slice(40, 140)));
+  // 2) Click on a word: after release the cell shows its own text, the caret is where you clicked, typing goes there.
+  const hours = await inCell('hours');
+  await page.mouse.click(hours.x0 + 1, hours.y);
+  await wait(400);
+  const rawShown = await page.evaluate(() => document.activeElement?.textContent ?? '');
+  await page.keyboard.type('good ');
+  await clickOut();
+  const afterType = await cellsText();
+  check(
+    'A click in a formatted cell puts the caret on the word you clicked, and typing goes there',
+    rawShown.startsWith('**Show HN.**') && afterType.includes('| **Show HN.** Stay 3 to 4 good hours here |'),
+    JSON.stringify({ rawShown, row: afterType.split('\n')[4] }),
+  );
+  // 3) Select a word with the mouse, then type: only that word is replaced; the bold marks stay.
+  await dragOver(await inCell('good'));
+  await page.keyboard.type('long');
+  await clickOut();
+  const afterReplace = await cellsText();
+  check('Typing over words selected in a cell replaces only those words and keeps the Markdown marks', afterReplace.includes('| **Show HN.** Stay 3 to 4 long hours here | :smile: |'), afterReplace.split('\n')[4]);
 
   // 7) look
   await page.evaluate(() => window.__lampnote.run('theme.paper'));
