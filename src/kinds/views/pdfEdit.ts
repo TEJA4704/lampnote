@@ -179,7 +179,10 @@ export function pdfEditing(host: PdfEditHost): PdfEditing {
     }
   }
 
-  async function pick(t: Tool) {
+  async function pick(t: Tool, again = false) {
+    // A second click on the tool in hand puts it down (back to Select). (`again`: the same tool
+    // taken up again after the PDF was read anew, not a click.)
+    if (!again && t === tool && t !== 'select') t = 'select';
     if (t === 'signature') {
       const file = await askSignature();
       if (!file) return;
@@ -701,7 +704,7 @@ export function pdfEditing(host: PdfEditHost): PdfEditing {
       // Opened again (after a save): the tool in hand stays in hand.
       if (editing && tool !== 'select' && tool !== 'picture') {
         const t = tool;
-        setTimeout(() => void pick(t), 0);
+        setTimeout(() => void pick(t, true), 0);
       }
       paintBoxes();
     },

@@ -568,11 +568,13 @@ function renderStatus() {
   // A PDF, a book, a comic, a picture: what it is and where the reader is; nothing about saving.
   if (isReader(d)) {
     append(status, [
-      h('span', { class: 'status-kind', title: 'Only read: Lampnote never changes this file' }, d.kind.name),
+      h('span', { class: 'status-kind', title: d.kind.id === 'pdf' ? 'Changed only when you save a change, and only by adding to its end' : 'Only read: Lampnote never changes this file' }, d.kind.name),
       h('span', null, richViewOf(d)?.status?.() ?? ''),
       ...pens.map((pen) => h('span', { role: 'button', class: 'status-pen', style: `--pen-color: var(--pen-${pen.color})`, title: `“${pen.word}” is lit up. Click to put this pen away.`, onclick: () => togglePen(pen.word) }, pen.word.length > 18 ? pen.word.slice(0, 17) + '…' : pen.word)),
       h('span', { class: 'grow' }),
-      h('span', { title: 'Lampnote has no way to write this file' }, 'Read only'),
+      d.kind.id === 'pdf'
+        ? h('span', { title: 'A saved change is added to the end of the file; More → Earlier saves goes back' }, d.dirty ? 'Unsaved changes' : 'Saved')
+        : h('span', { title: 'Lampnote has no way to write this file' }, 'Read only'),
       h('span', { role: 'button', class: 'status-zoom', title: 'Zoom of the whole window. Click to change.', onclick: (e: MouseEvent) => run('view.zoomMenu', { x: e.clientX - 40, y: e.clientY }) }, `${settings.zoom}%`),
     ]);
     return;

@@ -160,6 +160,19 @@ export function createPdfView(doc: Doc): RichView {
 
   // ---- opening ----
   async function open(place: number | null) {
+    opening = true;
+    try {
+      await openNow(place);
+    } finally {
+      opening = false;
+      // The theme changed while it was opening: draw it again in the new colours.
+      if (coloursDue && !destroyed) {
+        coloursDue = false;
+        applyPageColors(true);
+      }
+    }
+  }
+  async function openNow(place: number | null) {
     failed = '';
     problem.hidden = true;
     ready = false;
@@ -397,17 +410,49 @@ export function createPdfView(doc: Doc): RichView {
   function tintMenu(e: MouseEvent) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const pick = (t: typeof settings.pdfTint, label: string) => ({ label, icon: settings.pdfTint === t ? 'check' : undefined, run: () => setSetting('pdfTint', t) });
-    openMenu(r.left, r.bottom + 2, [pick('paper', 'Pages as printed'), pick('sepia', 'Warm (sepia) pages'), pick('dark', 'Dark pages (colours turned round)'), pick('theme', 'Pages in the theme: dark in a dark theme')] as any);
+    openMenu(r.left, r.bottom + 2, [pick('paper', 'Pages as printed'), pick('sepia', 'Warm (sepia) pages'), pick('dark', 'Dark pages (colours turned round)'), pick('theme', "Pages in the theme's colours")] as any);
   }
   function applyTint() {
-    const dark = settings.pdfTint === 'dark' || (settings.pdfTint === 'theme' && isDarkTheme());
-    container.classList.toggle('tint-dark', dark);
+    container.classList.toggle('tint-dark', settings.pdfTint === 'dark');
     container.classList.toggle('tint-sepia', settings.pdfTint === 'sepia');
+    applyPageColors(true);
   }
-  function isDarkTheme(): boolean {
-    const bg = getComputedStyle(document.querySelector('.app') ?? document.body).getPropertyValue('--bg').trim();
-    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(bg);
-    return !!m && (parseInt(m[1], 16) * 299 + parseInt(m[2], 16) * 587 + parseInt(m[3], 16) * 114) / 1000 < 128;
+  // "Pages in the theme's colours": PDF.js draws the page on the theme's background and its text
+  // and lines in the theme's text colour (its "page colours", made for high-contrast reading);
+  // pictures keep their own colours. The viewer takes the colours up when a document is set, so a
+  // change of theme reads the PDF again, at the same place.
+  let shownColours = '';
+  let opening = false;
+  let coloursDue = false;
+  function themeColours(): { background: string; foreground: string } {
+    const probe = h('span', { style: { position: 'absolute', visibility: 'hidden', color: 'var(--text)', background: 'var(--bg)' } });
+    (document.querySelector('.app') ?? document.body).append(probe);
+    const cs = getComputedStyle(probe);
+    const hex = (c: string) => {
+      const m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)/.exec(c);
+      return m ? '#' + [m[1], m[2], m[3]].map((v) => Math.round(Number(v)).toString(16).padStart(2, '0')).join('') : c;
+    };
+    const out = { background: hex(cs.backgroundColor), foreground: hex(cs.color) };
+    probe.remove();
+    return out;
+  }
+  function applyPageColors(reopen: boolean) {
+    const want = settings.pdfTint === 'theme' ? themeColours() : null;
+    const key = want ? `${want.background}/${want.foreground}` : '';
+    if (key === shownColours) return;
+    // While the PDF is being opened (or opened again), the colours are taken up when it is open.
+    if (opening) {
+      coloursDue = true;
+      return;
+    }
+    if (ready && editing.dirty()) {
+      toast('The pages take the new colours once your marks are saved (or undone).');
+      return;
+    }
+    shownColours = key;
+    (viewer as any).pageColors = want;
+    if (!want) viewerDiv.style.removeProperty('--page-bg-color');
+    if (ready && reopen) opened = open(hereNow());
   }
 
   // ---- full screen ----
@@ -645,7 +690,8 @@ export function createPdfView(doc: Doc): RichView {
   });
   const offs = [
     on('settings', (k: string) => {
-      if (k === 'pdfTint' || k === 'theme' || k === 'appearance') applyTint();
+      // (A new theme arrives as the 'theme' event, once its colours are in place.)
+      if (k === 'pdfTint') applyTint();
       if ((k === 'pdfScroll' || k === 'pdfSpread') && ready) applyLayout();
     }),
     on('theme', applyTint),

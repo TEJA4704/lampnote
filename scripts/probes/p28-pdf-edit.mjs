@@ -107,6 +107,13 @@ await h.page.click('.editor-host.active .pdf-edit-toggle');
 await wait(300);
 r.note('…pressed, the tools show', (await L(() => document.querySelector('.editor-host.active .pdf-tools')?.hidden)) === false);
 
+// ================= a tool in hand is put down by a second click
+const pressed = () => L(() => [...document.querySelectorAll('.editor-host.active .pdf-tool[aria-pressed="true"]')].map((b) => b.dataset.tool));
+await tool('draw');
+const drawOn = (await pressed()).join();
+await tool('draw');
+r.note('a second click on the tool in hand puts it down (back to Select)', drawOn === 'draw' && (await pressed()).join() === 'select', `${drawOn} → ${(await pressed()).join()}`);
+
 // ================= drawing, Undo, Redo
 await tool('draw');
 let p = await pageBox(1);
@@ -393,6 +400,54 @@ r.note('…and the other program’s file is left exactly as it wrote it', bytes
 await h.open('mark.pdf');
 await until(async () => /of 1/.test(await st()), 8000);
 r.note('…and the tab shows the file as it now is, with nothing left unsaved', /of 1/.test(await st()) && !(await dirty()), await st());
+
+// ================= full screen shows the pages (it went blank: the pages were drawn 3 pixels tall)
+await h.page.click('.editor-host.active .tv-bar button:has-text("Full screen")');
+await wait(1500);
+const full = await L(() => {
+  const c = document.querySelector('.editor-host.active .pdf-container').getBoundingClientRect();
+  const p = document.querySelector('.editor-host.active .page[data-page-number="1"] canvas')?.getBoundingClientRect();
+  return { container: Math.round(c.height), window: innerHeight, page: Math.round(p?.height ?? 0), titlebar: getComputedStyle(document.querySelector('.titlebar')).display };
+});
+r.note('Full screen: the pages fill the window, nothing else on it', full.container > full.window * 0.9 && full.page > 300 && full.titlebar === 'none', full);
+await L(() => document.querySelector('.editor-host.active .pdf-container')?.focus());
+await h.page.keyboard.press('Escape');
+await wait(1200);
+const back = await L(() => ({ titlebar: getComputedStyle(document.querySelector('.titlebar')).display, container: Math.round(document.querySelector('.editor-host.active .pdf-container').getBoundingClientRect().height) }));
+r.note('…and Esc brings the window back as it was', back.titlebar !== 'none' && back.container > 300, back);
+
+// ================= pages in the theme's colours
+/** The colour of the page's top-left corner (paper, no text there), as #rrggbb. */
+const corner = () =>
+  L(() => {
+    const c = document.querySelector('.editor-host.active .page[data-page-number="1"] canvas');
+    if (!c) return null;
+    const d = c.getContext('2d').getImageData(4, 4, 1, 1).data;
+    return '#' + [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, '0')).join('');
+  });
+const near = (a, b) => !!a && !!b && [1, 3, 5].every((i) => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)) <= 6);
+const drawnAgain = async () => {
+  await wait(400);
+  await ready();
+  await until(async () => !!(await corner()), 6000);
+  await wait(500);
+};
+// (Lampnote's theme is the dark or the light one, by `appearance`.)
+await L(() => window.__lampnote.setSetting('darkTheme', 'midnight'));
+await L(() => window.__lampnote.setSetting('appearance', 'dark'));
+await L(() => window.__lampnote.setSetting('pdfTint', 'theme'));
+await drawnAgain();
+const mid = await corner();
+await h.shot('pdf-theme-midnight');
+r.note("Pages in the theme's colours: a dark theme's background on the page (Midnight)", near(mid, '#0f1628'), mid);
+await L(() => window.__lampnote.setSetting('lightTheme', 'sepia'));
+await L(() => window.__lampnote.setSetting('appearance', 'light'));
+await drawnAgain();
+const sep = await corner();
+r.note('…and another theme, chosen while the PDF is open, follows (Sepia)', near(sep, '#f3e9d2'), sep);
+await L(() => window.__lampnote.setSetting('pdfTint', 'paper'));
+await drawnAgain();
+r.note('…and "as printed" gives white paper again', near(await corner(), '#ffffff'), await corner());
 
 // ================= the shell refuses a save that would not keep the file
 const refused = await L(async (f) => {

@@ -1334,6 +1334,24 @@ html.reading-full .way-here,
 html.reading-full .right-panel {
   display: none !important;
 }
+/* Each part of the window keeps its own row of the grid. Without this, hiding the title bar let
+   the main area slip into the title bar's 40-pixel row: the pages were drawn 3 pixels tall and
+   full screen looked blank. In full screen the title bar's and status bar's rows close up. */
+.app > .titlebar {
+  grid-row: 1;
+}
+.app > .body {
+  grid-row: 2;
+}
+.app > .status {
+  grid-row: 3;
+}
+.app > .overlay-host {
+  grid-row: 4;
+}
+html.reading-full .app {
+  grid-template-rows: 0 minmax(0, 1fr) 0;
+}
 
 /* ---------- a book or a comic, to read ---------- */
 .book-stage {
