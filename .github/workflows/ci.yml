@@ -36,6 +36,7 @@ jobs:
       - name: Very large files (the Rust core) and the "never lost" tools
         run: |
           node scripts/probes/p14-very-large.mjs
+          node scripts/probes/p14b-large-restore.mjs
           node scripts/probes/p13-never-lost.mjs
       - name: Keep the pictures when a check fails
         if: failure()

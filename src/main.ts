@@ -444,7 +444,8 @@ async function start() {
 
   let lost: Awaited<ReturnType<typeof recoverable>> = [];
   await attempt('the safety copy of unsaved text', async () => {
-    lost = (await recoverable()).filter((r) => !r.path || !findDoc(r.path) || findDoc(r.path)!.view.state.doc.toString() !== r.text.replace(/\r\n?/g, '\n'));
+    // A very large file's edits are always offered: its text view is empty, so comparing texts says nothing.
+    lost = (await recoverable()).filter((r) => (r as any).large || !r.path || !findDoc(r.path) || findDoc(r.path)!.view.state.doc.toString() !== r.text.replace(/\r\n?/g, '\n'));
   });
   // Kept in the safety copy until restored, and the offer stays on screen until it is answered:
   // it used to vanish after seven seconds, and the first edit anywhere then threw the text away.

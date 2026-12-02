@@ -125,6 +125,16 @@ try {
   const edits = await L(() => window.__lampnote.places.largeEdits(window.__lampnote.active()));
   r.note('three edits are waiting: a cell, a removed row, a new row', edits === 3, edits);
   r.note('nothing is written before saving', fs.readFileSync(path.join(work, 'big.csv'), 'utf8') === big);
+  // The safety copy of these edits is kept apart from the text one: Lampnote 0.1 reads "recovery"
+  // after a downgrade and would offer to restore an empty text over the file.
+  await wait(3000);
+  const kept = await L(async () => {
+    const b = window.__lampnote.backend;
+    const plain = (await b.storeGet('recovery')) ?? [];
+    const large = (await b.storeGet('recovery-large')) ?? [];
+    return { plainLarge: plain.filter((x) => x.large).length, large: large.filter((x) => x.large && /big\.csv$/.test(x.path)).length };
+  });
+  r.note("the safety copy of a very large file's edits is kept where Lampnote 0.1 does not look", kept.plainLarge === 0 && kept.large === 1, kept);
 
   t0 = Date.now();
   await h.page.keyboard.press('Control+s');

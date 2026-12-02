@@ -3,7 +3,7 @@
 
 import { EditorView } from '@codemirror/view';
 import { backend, type FsEvent, type LoadedFile } from '../backend/api';
-import { debounce, emit } from './bus';
+import { debounce, emit, on } from './bus';
 import { settings } from './settings';
 import { reportError } from './commands';
 import { updateIndexed } from './index';
@@ -59,6 +59,8 @@ let navigate: { openLink(doc: Doc, href: string): void; openWiki(doc: Doc, targe
 export function initDocs(host: HTMLElement, nav: typeof navigate) {
   hostEl = host;
   navigate = nav;
+  // Edits to a very large file do not pass through the text editor: they ask for the safety copy themselves.
+  on('large:edited', () => recover());
 }
 
 export function active(): Doc | null {
@@ -371,8 +373,18 @@ export function holdRecovery(list: typeof heldRecovery) {
 const recover = debounce(() => {
   const unsaved = docs
     .filter((d) => d.dirty)
-    .map((d) => (isLarge(d) ? { path: d.path, title: d.title, text: '', large: largeEditsForRecovery(d), t: Date.now() } : { path: d.path, title: d.title, text: serializeDoc(d.view.state), t: Date.now() }));
-  backend().storeSet('recovery', [...heldRecovery, ...unsaved]).catch(() => {});
+    .flatMap((d) => {
+      if (!isLarge(d)) return [{ path: d.path, title: d.title, text: serializeDoc(d.view.state), t: Date.now() }];
+      // A very large file never gets a text entry: an empty text restored over it would empty it.
+      const large = largeEditsForRecovery(d);
+      return large ? [{ path: d.path, title: d.title, text: '', large, t: Date.now() }] : [];
+    });
+  // Unsaved edits to very large files are kept apart. Lampnote 0.1 reads "recovery" too (after a
+  // downgrade) and knows nothing of them: it would offer an empty text for such a file, and
+  // restoring that would empty the file.
+  const all: any[] = [...heldRecovery, ...unsaved];
+  backend().storeSet('recovery', all.filter((r) => !r.large)).catch(() => {});
+  backend().storeSet('recovery-large', all.filter((r) => r.large)).catch(() => {});
 }, 2500);
 
 function onEditorUpdate(doc: Doc, u: { docChanged: boolean; selectionSet: boolean; focusChanged: boolean; userEdit: boolean }) {
@@ -756,8 +768,13 @@ export function docText(doc: Doc): string {
 }
 
 export async function recoverable(): Promise<{ path: string | null; title: string; text: string; t: number }[]> {
-  const list = (await backend().storeGet<any[]>('recovery')) ?? [];
-  if (!Array.isArray(list)) return [];
+  const read = async (name: string) => {
+    const l = await backend().storeGet<any[]>(name);
+    return Array.isArray(l) ? l : [];
+  };
+  const isLargeEntry = (x: any) => x && typeof x === 'object' && x.large && typeof x.large === 'object' && typeof x.path === 'string';
+  // An entry for a very large file must carry its edits; without them it would restore an empty text.
+  const list = [...(await read('recovery')).filter((x) => !(x && typeof x === 'object' && 'large' in x) || isLargeEntry(x)), ...(await read('recovery-large')).filter(isLargeEntry)];
   // Only entries of the right shape: this file is read at every start, and a wrong entry must not stop the app.
   return list
     .filter((x) => x && typeof x === 'object' && typeof x.text === 'string' && (x.path === null || x.path === undefined || typeof x.path === 'string'))
