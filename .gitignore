@@ -4,3 +4,5 @@ release/
 scripts/out/
 *.patram-tmp
 *.lampnote-tmp
+native/target/
+native/lampnote-native.node

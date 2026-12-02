@@ -31,13 +31,24 @@ export function setBeforeRun(fn: () => void) {
   beforeRun = fn;
 }
 
+let gate: (c: Command) => boolean = () => true;
+
+/** Whether a command can run right now: its own condition, and the app's (Markdown-only commands in a JSON file…). */
+export function available(c: Command): boolean {
+  return (!c.when || c.when()) && gate(c);
+}
+
+export function setCommandGate(fn: (c: Command) => boolean) {
+  gate = fn;
+}
+
 export function run(id: string, arg?: any) {
   const c = commands.get(id);
   if (!c) {
     console.warn('Unknown command', id);
     return;
   }
-  if (c.when && !c.when()) return;
+  if (!available(c)) return;
   try {
     beforeRun();
   } catch (err) {
@@ -125,7 +136,7 @@ export function handleKey(e: KeyboardEvent): boolean {
   const id = keyMap.get(keyFromEvent(e));
   if (!id) return false;
   const c = commands.get(id);
-  if (!c || (c.when && !c.when())) return false;
+  if (!c || !available(c)) return false;
   e.preventDefault();
   e.stopPropagation();
   run(id);

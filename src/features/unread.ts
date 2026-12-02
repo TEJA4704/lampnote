@@ -55,7 +55,9 @@ async function keepCopy(path: string, text: string, reason: 'Read' | 'Baseline')
 }
 
 function entry(doc: Doc): Entry | null {
-  if (!doc.path) return null;
+  // Reading records follow Markdown sections. A log, a table or plain text has none, and reading
+  // a big one as Markdown every second would freeze typing.
+  if (!doc.path || doc.kind.id !== 'markdown') return null;
   const key = norm(doc.path);
   let e = state[key];
   if (!e) {
@@ -308,6 +310,7 @@ export async function initUnread() {
 
   // Your own typing counts as reading the section you are in.
   const ownEdit = debounce((doc: Doc) => {
+    if (doc.kind.id !== 'markdown') return;
     const sc = scanOf(doc.view.state);
     const pos = doc.view.state.selection.main.head;
     const s = sc.sections.find((x) => pos >= x.from && pos <= x.to);

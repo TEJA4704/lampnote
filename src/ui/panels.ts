@@ -7,6 +7,24 @@ import { settings, setSetting } from '../app/settings';
 import { active, goTo, openFile, type Doc } from '../app/docs';
 import { workspace } from '../app/workspace';
 import { basename, dirname, isImage, isMarkdown, join } from '../core/path';
+import { isTextFile, kindFromName, type KindId } from '../kinds/kinds';
+import { isLarge } from '../kinds/large';
+import { outlineOf, placeNow, revealPlace } from '../kinds/wayfinding';
+
+const KIND_ICONS: Record<KindId, string> = {
+  markdown: 'fileText',
+  text: 'fileText',
+  table: 'table',
+  json: 'braces',
+  jsonl: 'table',
+  settings: 'settings',
+  xml: 'code',
+  svg: 'image',
+  html: 'globe',
+  log: 'list',
+  diff: 'columns',
+  code: 'code',
+};
 import { subtreeRange } from '../core/scan';
 import { scanOf } from '../editor/context';
 import { setNarrow } from '../editor/extras';
@@ -64,20 +82,23 @@ function filesPanel(el: HTMLElement) {
       return;
     }
     const md = isMarkdown(node.path);
+    // Every text file opens in Lampnote; pictures go into the document; anything else is shown in Explorer.
+    const text = md || isTextFile(node.path);
+    const kind = kindFromName(node.path);
     into.append(
       h(
         'div',
         {
-          class: 'row' + (cur?.path === node.path ? ' active' : '') + (md ? '' : ' muted'),
+          class: 'row' + (cur?.path === node.path ? ' active' : '') + (text ? '' : ' muted'),
           title: node.path,
           onclick: () => {
-            if (md) openFile(node.path);
+            if (text) openFile(node.path);
             else if (isImage(node.path)) run('image.insertPath', node.path);
             else backend().showInFolder(node.path);
           },
           oncontextmenu: (e: MouseEvent) => fileMenu(e, node),
         },
-        icon(md ? 'fileText' : isImage(node.path) ? 'image' : 'file', 14),
+        icon(md ? 'fileText' : isImage(node.path) ? 'image' : kind ? KIND_ICONS[kind] : 'file', 14),
         h('span', { class: 'label' }, md ? node.name.replace(/\.(md|markdown)$/i, '') : node.name),
       ),
     );
@@ -161,6 +182,7 @@ function outlinePanel(el: HTMLElement) {
       return;
     }
     const state = doc.view.state;
+    if (doc.kind.id !== 'markdown') return renderOther(doc);
     const sc = scanOf(state);
     if (!sc.headings.length) {
       list.append(h('div', { class: 'side-empty' }, 'No headings yet. Start a line with # to add one.'));
@@ -214,6 +236,41 @@ function outlinePanel(el: HTMLElement) {
     });
   };
 
+  // Other kinds of file: their functions, keys, sections, elements or hours.
+  const renderOther = (doc: Doc) => {
+    if (isLarge(doc)) {
+      list.append(h('div', { class: 'side-empty' }, 'A very large file is read in parts, so it has no outline. The map beside it shows where you are; pins (Ctrl+F2) keep places.'));
+      return;
+    }
+    const items = outlineOf(doc);
+    if (!items.length) {
+      const why = doc.kind.id === 'table' || doc.kind.id === 'jsonl' ? 'A table has no outline: its columns are its parts.' : doc.kind.id === 'text' ? 'Plain text has no headings. "Show as…" (click its kind in the status bar) can show it as Markdown.' : 'Nothing to list in this file.';
+      list.append(h('div', { class: 'side-empty' }, why));
+      return;
+    }
+    const here = placeNow(doc);
+    let current = -1;
+    items.forEach((it, i) => {
+      if (it.at <= here) current = i;
+    });
+    const min = Math.min(...items.map((x) => x.level));
+    items.forEach((it, i) => {
+      if (filter && !it.label.toLowerCase().includes(filter)) return;
+      list.append(
+        h(
+          'div',
+          {
+            class: `row outline-row l${it.level - min + 1}` + (i === current ? ' active' : ''),
+            style: { '--depth': String(filter ? 0 : it.level - min) } as any,
+            title: it.label,
+            onclick: () => revealPlace(doc, it.at),
+          },
+          h('span', { class: 'label' }, it.label),
+        ),
+      );
+    });
+  };
+
   const head = h(
     'div',
     { class: 'side-title' },
@@ -234,6 +291,9 @@ function outlinePanel(el: HTMLElement) {
   const offs = [
     on('doc:changed', (d: Doc) => d === active() && rerender()),
     on('doc:selection', rerender),
+    on('doc:mode', rerender),
+    on('rich:where', rerender),
+    on('way:outline', (d: Doc) => d === active() && rerender()),
     on('unread:changed', rerender),
     on('settings', (k: string) => k === 'sectionNumbers' && render()),
   ];

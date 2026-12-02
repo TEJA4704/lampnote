@@ -1,0 +1,159 @@
+// Puts a kind's rich view (a table, a tree, a log…) in a document's place, and takes it away
+// when the plain text is wanted. The views are loaded only when a file of their kind is shown,
+// so they cost nothing at start-up.
+//
+// A rich view never holds the document itself. It reads the text from the editor and makes
+// every change through it, as the smallest change to the text that does what was asked.
+
+import { emit, on } from '../app/bus';
+import type { Doc } from '../app/docs';
+import { active, docs } from '../app/docs';
+import type { KindId } from './kinds';
+import { richIn } from './kinds';
+import { isLarge } from './large';
+
+export interface RichView {
+  el: HTMLElement;
+  /** The text changed (typing in the source view, an outside change, undo, the AI helper). */
+  refresh(): void;
+  /** Read-only (the reading view) or not. */
+  setReadOnly?(readOnly: boolean): void;
+  focus(): void;
+  destroy(): void;
+  /** Find inside the view (Ctrl+F). Returns false to let the plain-text search take over. */
+  find?(): boolean;
+  /** Where the reader is, outermost first ("orders", "[12]", "customer"), for the "you are here" bar. */
+  where?(): Crumb[];
+  /** Go to a place in the file's text (a pin, a trail stop): the view shows the row, the key… that holds it. */
+  reveal?(pos: number): void;
+  /** The place in the file's text the reader is looking at, for the trail and pins. */
+  here?(): number;
+}
+
+/** One part of "you are here": a name, and the place it starts (to go there with a click). */
+export interface Crumb {
+  label: string;
+  at?: number;
+}
+
+export type RichFactory = (doc: Doc) => RichView;
+
+const loaders: Partial<Record<KindId, () => Promise<RichFactory>>> = {
+  table: () => import('./views/tableView').then((m) => m.createTableView),
+  jsonl: () => import('./views/tableView').then((m) => m.createTableView),
+  json: () => import('./views/treeView').then((m) => m.createJsonView),
+  xml: () => import('./views/treeView').then((m) => m.createXmlView),
+  settings: () => import('./views/settingsView').then((m) => m.createSettingsView),
+  log: () => import('./views/logView').then((m) => m.createLogView),
+  html: () => import('./views/pageView').then((m) => m.createPageView),
+  svg: () => import('./views/pageView').then((m) => m.createSvgView),
+  diff: () => import('./views/diffView').then((m) => m.createDiffView),
+};
+
+interface Slot {
+  box: HTMLElement;
+  view: RichView | null;
+  loading: Promise<void> | null;
+  /** The kind the view was made for: another kind ("Show as…", Save As) needs another view. */
+  kind: string;
+}
+const slots = new WeakMap<Doc, Slot>();
+
+/** The document shows its rich view now, or its text. */
+export function richShown(doc: Doc): boolean {
+  if (isLarge(doc)) return true;
+  return richIn(doc.kind, doc.handle.mode) && !!loaders[doc.kind.id];
+}
+
+/** Very large files: a table for tables (and JSON lines), lines for everything else. */
+const largeLoaders: Partial<Record<KindId, () => Promise<RichFactory>>> = {
+  table: () => import('./views/tableView').then((m) => m.createTableView),
+  jsonl: () => import('./views/tableView').then((m) => m.createTableView),
+  log: () => import('./views/logView').then((m) => m.createLogView),
+};
+const linesLoader = () => import('./views/logView').then((m) => m.createLinesView);
+
+export function richViewOf(doc: Doc): RichView | null {
+  return slots.get(doc)?.view ?? null;
+}
+
+/** Show the rich view or the text, as the document's mode says. */
+export function syncRich(doc: Doc) {
+  const want = richShown(doc);
+  doc.host.classList.toggle('show-rich', want);
+  let slot = slots.get(doc);
+  const kindKey = doc.kind.id + ':' + (doc.kind.syntax ?? '');
+  if (slot && slot.kind !== kindKey) {
+    dropRich(doc);
+    slot = undefined;
+  }
+  if (!want) {
+    if (slot) slot.box.hidden = true;
+    return;
+  }
+  if (!slot) {
+    const box = document.createElement('div');
+    box.className = 'rich-host';
+    doc.host.appendChild(box);
+    slot = { box, view: null, loading: null, kind: kindKey };
+    slots.set(doc, slot);
+  }
+  slot.box.hidden = false;
+  if (slot.view) {
+    slot.view.setReadOnly?.(doc.handle.mode === 'read');
+    slot.view.refresh();
+    return;
+  }
+  if (slot.loading) return;
+  const s = slot;
+  slot.loading = factoryFor(doc)().then((make) => {
+    s.loading = null;
+    if (!docs.includes(doc) || slots.get(doc) !== s) return;
+    // The kind may have changed while loading (Save As, "Show as…").
+    if (!richShown(doc)) return;
+    const view = make(doc);
+    s.view = view;
+    s.box.replaceChildren(view.el);
+    view.setReadOnly?.(doc.handle.mode === 'read');
+    // The keyboard was given to the document before its view existed: hand it to the view,
+    // unless the person has moved on to something else (a search box, another dialog).
+    const focused = document.activeElement;
+    if (doc === active() && (!focused || focused === document.body || doc.host.contains(focused))) view.focus();
+    emit('rich:ready', doc);
+  });
+}
+
+function factoryFor(doc: Doc): () => Promise<RichFactory> {
+  return isLarge(doc) ? (largeLoaders[doc.kind.id] ?? linesLoader) : loaders[doc.kind.id]!;
+}
+
+/** A second view of the same document, for side by side. It reads and changes the same text. */
+export async function makeRichView(doc: Doc): Promise<RichView> {
+  const make = await factoryFor(doc)();
+  return make(doc);
+}
+
+/** Put the keyboard in the document: in its rich view when one is shown, else in the text. */
+export function focusDoc(doc: Doc) {
+  const v = richShown(doc) ? richViewOf(doc) : null;
+  if (v) v.focus();
+  else doc.view.focus();
+}
+
+/** The kind changed (Save As with another ending): the old rich view goes. */
+export function dropRich(doc: Doc) {
+  const slot = slots.get(doc);
+  if (!slot) return;
+  slot.view?.destroy();
+  slot.box.remove();
+  slots.delete(doc);
+}
+
+export function initRichViews() {
+  on('doc:mode', (doc: Doc) => syncRich(doc));
+  on('doc:changed', (doc: Doc) => {
+    const v = richShown(doc) ? richViewOf(doc) : null;
+    v?.refresh();
+  });
+  on('doc:closed', (doc: Doc) => dropRich(doc));
+}

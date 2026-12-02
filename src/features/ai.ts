@@ -17,6 +17,7 @@ import { clear, h, icon, iconButton } from '../ui/dom';
 import { confirmDialog, openMenu, openModal, toast } from '../ui/overlays';
 import { registerRightPanel, showRight } from '../ui/shell';
 import { hashText } from '../core/fidelity';
+import { hideSecrets } from '../kinds/secrets';
 import { currentModelLabel, modelButton, openModelPicker } from './aiPicker';
 import { startReview } from './review';
 
@@ -106,8 +107,9 @@ export function ask(messages: Turn[], onText: (soFar: string) => void, maxTokens
 }
 
 function docBlock(doc: Doc): string {
-  const text = docText(doc);
+  const { text, hidden } = hideSecrets(docText(doc));
   if (text.length > 300000) toast('This is a very long document. A small local model may not be able to read all of it.');
+  if (hidden) toast(`${hidden} value${hidden === 1 ? ' that looks' : 's that look'} secret (a password, a token, a key) ${hidden === 1 ? 'was' : 'were'} left out of what is sent.`);
   return `<document name="${doc.title}">\n${text}\n</document>`;
 }
 
@@ -434,7 +436,7 @@ function chatPanel(el: HTMLElement) {
         sentDoc = key;
       }
     }
-    const selPart = mode !== 'none' && selection ? `<selection>\n${selection}\n</selection>\n\n` : '';
+    const selPart = mode !== 'none' && selection ? `<selection>\n${hideSecrets(selection).text}\n</selection>\n\n` : '';
     const content = docPart + selPart + text.trim();
     const via = currentModelLabel();
     history.push({ role: 'user', content });
@@ -582,8 +584,12 @@ async function editWithAi(presetIndex?: number) {
     to = b.to;
   }
   let original = state.sliceDoc(from, to);
-  const before = state.sliceDoc(Math.max(0, from - 700), from);
-  const after = state.sliceDoc(to, Math.min(state.doc.length, to + 700));
+  // The text around it goes along for context only: secret-looking values are left out of it.
+  const before = hideSecrets(state.sliceDoc(Math.max(0, from - 700), from)).text;
+  const after = hideSecrets(state.sliceDoc(to, Math.min(state.doc.length, to + 700))).text;
+  // The passage itself is to be changed, so it goes as it is; if it holds a secret, ask first.
+  const secrets = hideSecrets(original).hidden;
+  if (secrets && !(await confirmDialog('Send a secret?', `The text to change holds ${secrets === 1 ? 'a value that looks' : `${secrets} values that look`} secret (a password, a token, a key). Asking the AI sends ${secrets === 1 ? 'it' : 'them'} to ${currentModelLabel()}.`, 'Send anyway'))) return;
   // The passage is tracked while this dialog is open. If you or another
   // program change the document meanwhile, the result still goes to the
   // right words, and a changed passage is shown again before it is replaced.

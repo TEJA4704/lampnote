@@ -7,6 +7,7 @@ import {
   Hash, History, Image, Link2, List, ListTree, Maximize2, MessageSquare, Minus, Network, PanelLeft, PanelRight,
   Pencil, Play, Plus, RefreshCw, Search, Settings as SettingsIcon, Sparkles, Square, StickyNote, Table, Tag, Trash2,
   Type, Undo2, Volume2, Waypoints, X, ChartColumn, Presentation, ShieldAlert, Send, CircleStop, Rows2, Menu as MenuIcon,
+  Braces, Globe, Pin, Map as MapIcon, Funnel as Filter, Highlighter, ArrowUpDown, Footprints, EyeOff, ChevronLeft, ChevronUp, TextWrap as WrapText, ArrowDownToLine,
 } from 'lucide';
 
 type Child = Node | string | number | null | undefined | false | Child[];
@@ -56,6 +57,8 @@ const ICONS: Record<string, any> = {
   search: Search, settings: SettingsIcon, sparkles: Sparkles, square: Square, note: StickyNote, table: Table, tag: Tag,
   trash: Trash2, type: Type, undo: Undo2, volume: Volume2, mindmap: Waypoints, x: X, chart: ChartColumn,
   present: Presentation, shield: ShieldAlert, github: GitBranch, send: Send, stop: CircleStop, rows: Rows2, menu: MenuIcon,
+  braces: Braces, globe: Globe, pin: Pin, map: MapIcon, filter: Filter, highlighter: Highlighter, split: Columns2, arrowUpDown: ArrowUpDown,
+  arrowUp: ArrowUp, arrowDown: ArrowDown, footprints: Footprints, eyeOff: EyeOff, chevLeft: ChevronLeft, chevUp: ChevronUp, wrap: WrapText, follow: ArrowDownToLine,
 };
 
 export function icon(name: string, size = 16): SVGElement {

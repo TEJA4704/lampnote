@@ -1,0 +1,40 @@
+{
+  "_": "The file endings Lampnote opens, by kind. Read by the app's page (src/kinds/kinds.ts) and by the desktop shell (electron/main.cjs), so the two never disagree.",
+  "endings": {
+    "markdown": "md markdown mdown mkd mdx",
+    "text": "txt text rst adoc asciidoc org srt vtt sub nfo",
+    "table": "csv tsv tab psv",
+    "json": "json jsonc json5 geojson topojson webmanifest har ipynb babelrc eslintrc prettierrc",
+    "jsonl": "jsonl ndjson",
+    "settings": "yaml yml toml ini cfg conf properties env editorconfig gitconfig npmrc",
+    "xml": "xml plist rss atom xsd xsl xslt xaml csproj vbproj fsproj vcxproj props targets resx kml gpx nuspec",
+    "svg": "svg",
+    "html": "html htm xhtml",
+    "log": "log out err",
+    "diff": "diff patch",
+    "code": "js mjs cjs ts mts cts jsx tsx py pyw rb go rs java kt kts c h cc cpp cxx hpp hh cs fs vb php sql sh bash zsh fish ps1 psm1 psd1 bat cmd lua r swift dart scala sc pl pm hs elm clj cljs ex exs erl jl nim zig v sol vue svelte astro css scss sass less styl graphql gql proto tf hcl nix dockerfile mk cmake gradle groovy mm asm wat tex bib"
+  },
+  "names": {
+    "dockerfile": "code",
+    "makefile": "code",
+    "gnumakefile": "code",
+    "cmakelists": "code",
+    "jenkinsfile": "code",
+    "vagrantfile": "code",
+    "gemfile": "code",
+    "rakefile": "code",
+    "procfile": "settings",
+    ".env": "settings",
+    ".gitignore": "text",
+    ".gitattributes": "text",
+    ".dockerignore": "text",
+    ".npmignore": "text",
+    ".editorconfig": "settings",
+    ".gitconfig": "settings",
+    ".npmrc": "settings",
+    "license": "text",
+    "readme": "text",
+    "changelog": "text",
+    "authors": "text"
+  }
+}

@@ -15,7 +15,11 @@ The app was called "Patram" until 28 Nov 2026. Everything the user sees says Lam
 | Start without plugins, theme files or your own CSS | `Lampnote.exe --safe` |
 | Build the installer | `npm run dist` (writes `release/Lampnote-Setup-x.y.z.exe` and `release/win-unpacked/Lampnote.exe`) |
 | Run the checks | `npm run build`, then `npm run test:app`. Set `LAMPNOTE_EXE` to test the packaged app. Set `LAMPNOTE_SAMPLE_DIR` to a folder of your own Markdown to check many more files (read only). |
-| Run the probes | `npm run build`, then `npm run test:probes` (about 13 minutes; `npm run test:probes -- p3 p7` for some). `LAMPNOTE_EXE` works here too. Keep the mouse off the test windows. |
+| Run the probes | `npm run build`, then `npm run test:probes` (about 15 minutes; `npm run test:probes -- p3 p7` for some). `LAMPNOTE_EXE` works here too. Keep the mouse off the test windows. |
+| Build the large-file core alone | `npm run native` (needs Rust from https://rustup.rs; `npm run build` and `npm run dist` run it first). `LAMPNOTE_SKIP_NATIVE=1` builds the app without it: very large files then say they cannot be opened. |
+| Measure a real very large file | `npm run build`, then `node scripts/real-bigfile.mjs "C:\path\big.csv" Miller` (opens it in the app, reads only, checks the file is untouched) or `node scripts/native-try.mjs "C:\path\big.csv"` (the core alone) |
+| Typing speed in big files that are not Markdown | `npm run build`, then `node scripts/perf-text.mjs` (a 22 MB text file, a 21 MB CSV in Source, a 17 MB log in Text: open time, time per letter in a burst and at a person's pace, longest freeze after a pause) |
+| Pictures of every kind of file | `npm run build`, then `node scripts/kinds-shot.mjs` and `node scripts/way-shot.mjs` (into `scripts/out/`) |
 | Regenerate the notices | `npm run notices` |
 | Retake the README pictures | `npm run build`, then `node scripts/readme-shots.mjs` |
 
@@ -43,15 +47,25 @@ src/features/    review, notes, unread (changed since last read), readAloud, min
 src/ui/          shell (frame and tab row), menubar, editorMenu (right-click in the document), zoom,
                  panels, overlays (palette, dialogs), settings screen
 src/styles/      themes.css (the fifteen themes), editor.css, app.css, content.css
+src/kinds/       kinds.ts (what kind a file is, its views), host.ts (puts a view in place), large.ts (very
+                 large files: edits kept until saved), places.ts + wayfinding.ts ("never lost"), csv.ts,
+                 sourceLook.ts, views/ (table, tree, settings sheet, log, web page, SVG, changes, map strip)
+native/          the large-file core in Rust (napi-rs): src/lib.rs (open, rows, filter, sort, statistics,
+                 save), src/scan.rs (CSV rows, quotes); built into native/lampnote-native.node
+electron/text-kinds.json   the endings and names of text files, read by the page and the shell alike
 src/backend/     api.ts (the one doorway to the computer), electron.ts, web.ts (in-memory test folder)
 scripts/         app-smoke.mjs (the automated checks, on the real app), open-probe.mjs (open time),
-                 probes/ (twenty-one longer probes, run-all.mjs runs them), lib/launch.mjs (starts the app
+                 build-native.mjs (builds native/), native-try.mjs and real-bigfile.mjs (measure a very large
+                 file, read only), kinds-shot.mjs and way-shot.mjs (pictures of the kinds and of "never lost"),
+                 probes/ (twenty-three longer probes, run-all.mjs runs them), lib/launch.mjs (starts the app
                  for a probe), sel-shot.mjs (pictures of the selection highlight),
                  layout-shot, menu-shot, theme-shot, settings-shot, readme-shots (pictures),
                  notices.mjs, make-icon.cjs, perf-profile.mjs (where the time goes while typing; see its first lines),
                  perf-parse.mjs and perf-parse-table.mjs (the parser timed alone)
 docs/            this file, SIGNING.md, demo/ (the document in the README pictures), screenshots/
-.github/         ci.yml (checks on every push), release.yml (installer on every v* tag)
+.github/         ci.yml (checks on every push, with the very-large-file and "never lost" probes),
+                 release.yml (installer on every v* tag), store.yml (Store package); all three install
+                 the newest stable Rust first
 ```
 
 Every action in the app is a named command in `src/app/commands.ts`. The menu bar, the command palette and the keyboard shortcuts all run commands from that one list.
@@ -129,6 +143,50 @@ The chart follows its own table and never switches to another one. If the table 
 - **Earlier chats:** the clock button beside "New chat" lists the last 50 chats, newest first. A chat is kept after its first answer, in `store/chats.json` in the data folder. What is kept is what the panel shows (questions and answers), not the document text that went along; when an earlier chat is continued, the document is sent afresh. A row can be deleted, and "Delete all" asks first.
 - AI text is marked as AI-written; "Compare" shows exactly what changed. The passage being changed is tracked while a dialog is open, so the result goes to the right words even if the document changes meanwhile.
 
+## Kinds of text file (the text formats work, 2 Dec 2026)
+
+The plan is `apps/LAMPNOTE_TEXT_FORMATS_PLAN.md` (outside this repository). Lampnote opens text files only, and shows each kind in a view made for it. The text in the editor stays the truth: every view reads it and makes each change as the smallest change to the text, so saving, versions, undo, notes and outside changes work the same for all kinds.
+
+| Kind | Endings (all in `electron/text-kinds.json`) | Views |
+|---|---|---|
+| Markdown | md, markdown… | Write, Read, Source (as before) |
+| Plain text | txt, and files with no known ending that read as text | Text (no Markdown work at all: fast on big files) |
+| Table | csv, tsv, tab, psv | Table, Source |
+| JSON / JSON lines | json / jsonl, ndjson | Tree, Source / Table, Source |
+| Settings | yaml, toml, ini, cfg, conf, properties, .env… | Sheet (switches for yes/no, secrets hidden until asked), Source |
+| XML, SVG, web page | xml…, svg, html | Tree / Picture / Page (drawn safely: nothing runs, nothing loads), Source |
+| Log | log, out, err, app.log.1… | Log (levels in colour, stack traces folded, repeats counted, quiet gaps marked), Text |
+| Changes | diff, patch | old and new side by side, Source |
+| Code | about 70 endings | coloured text with line numbers |
+
+- **Show as…** (View menu, or click the kind's name in the status bar): see a file as another kind, for example `notes.txt` as Markdown. Only the view changes; the choice is kept per file in the private store (`kinds`).
+- Format and Insert menus are Markdown only and are greyed for other kinds (`setCommandGate` in `src/main.ts`).
+- A file that is not text (it holds NUL bytes or many control characters) is not opened, and the toast says so.
+- Typing in big files just under the 24 MB line, measured 2 Dec 2026 (`scripts/perf-text.mjs`; two screen frames, about 16 to 33 ms, are part of every figure): a 22 MB text file 24 ms per letter (worst 34 ms), a 21 MB CSV in Source 24 ms (worst 34 ms), a 17 MB log in Text 23 ms (worst 27 ms; it was 390 ms before the fix under "Things that bit once"). The longest the window stood still after a pause in typing: 33 ms.
+
+### Very large files (over 24 MB): the Rust core
+
+`native/` is a Node add-on in Rust (napi-rs 3, rayon, memchr; newest stable Rust, edition 2024), loaded by the shell (`electron/main.cjs`) and reached through `largeOpen`, `largeRows`, `largeFilter`, `largeSort`, `largeStats`, `largeSave`… in `src/backend/api.ts`. The page holds only the rows on screen.
+
+- **Reading.** The file is read in 16 MB pieces on all cores. A CSV piece is read twice at once, as if it started outside a quote and as if inside one; the pieces are then joined in order, each taking the reading that fits how the piece before it ended. Positions are read with positional reads; the file is never mapped into memory (a mapped file on Windows blocks other programs from writing it).
+- **Rows whose end is not known yet are not counted.** While the file is being read, the last row found may run on past what has been read. `known_rows` leaves it out until the next row is found (see "Things that bit once").
+- **Edits** (a cell, a whole line of a log, a new row, a removed row) are kept in the page (`src/kinds/large.ts`) with their own undo, and written only on Ctrl+S: the core copies the file through to `.name.xxxxxxxx.lampnote-tmp` with only those rows changed, checks that no other program has written the file since, and puts it in place. Byte-order mark, CRLF and untouched rows stay byte for byte. There is no autosave for these files.
+- **Another program** adding rows at the end (a log being written): the new rows appear. Rewriting the file: it is read again and the unsaved edits are dropped, with a message saying how many.
+- Filter, sort and statistics run in the core with a progress bar and a Stop button. A filter's or sort's rows can be few and far apart: gaps over 256 KB between them are not read.
+- Measured on the owner's 11.2 GB CSV (10,145,044 rows, 36 columns), in the app, read only: first rows 0.65 s; every row found in 13.1 s (index 145 MB); Ctrl+End 0.25 s; a click in the middle of the map 0.14 s; a wheel step drawn in 39 ms; filter "Miller" over every row 10.8 s (262,697 rows); sort of the 51,062 rows with "Miller" in one column 6.4 s (9.5 s before the gap rule); sort of all ten million rows by a number 11.2 s; memory of the whole app about 0.55 GB.
+
+### Never lost in a file
+
+`src/kinds/places.ts` keeps the places; `src/kinds/wayfinding.ts` draws and drives them.
+
+- **The map** beside every view is also its scroll bar: the file's sections as soft bands, the window you are looking at, and marks for pins (green), the trail (dots), marker-pen words, unsaved changes, errors and warnings in a log. Click to go there, drag the window, hover to see what is there.
+- **You are here**: a small chip at the top names the headings (Markdown), the functions (code), the keys (YAML, JSON, XML), the section (settings) or the day (logs) you are in, once its own line has scrolled out of sight. Each part goes back to where it starts.
+- **The trail**: a place you stay at for two seconds is kept. Back and Forward (Alt+Left, Alt+Right) walk it; arriving where Back took you is not a new step, so Forward still works.
+- **Pins** (Ctrl+F2 on or off) and **Where was that?** (Ctrl+Alt+L): the pins and the last places you stopped at in this file, each with its section and a line of its text. Kept in the private store (`places`), never in the file, found again by their line's text if the file changed meanwhile.
+- **Marker pens** (Ctrl+Alt+H): a word in one of six colours, lit up wherever it is on screen in any view (the browser's Custom Highlight API, so nothing in the page changes) and marked on the map. The words in use sit in the status bar; a click puts one away.
+- **Side by side** (Ctrl+Alt+\\): the same file twice. A second text view types into the same document and its undo; a table, tree or log gets a second view of its own. Not for very large files.
+- **Same place next time**: text as before; a table, tree or log opens at the last place on its trail.
+
 ## What the automated run covers
 
 `npm run test:app` starts the real app (the packaged one when `LAMPNOTE_EXE` is set) and checks:
@@ -150,7 +208,7 @@ The chart follows its own table and never switches to another one. If the table 
 
 ## The probes (the bug sweep of 1 Dec 2026)
 
-`npm run test:probes` runs the files in `scripts/probes/` one after another (about 13 minutes; `npm run test:probes -- p3 p7` runs only those). They were written for a sweep of ten families of faults, five common and five rare, after three selection faults in a row reached the owner. Each probe drives the real app with a real mouse and real keys through `scripts/lib/launch.mjs`. On 1 Dec 2026 all 388 checks in the 21 probes passed, together with the 83 checks of `npm run test:app` at 100%, at 125% and (84) in a small window. The 83 and nine of the probes (zoom, keyboard, table cells, the typing race, hostile documents, tabs and chat history, the AI waiting sign, large documents) were also run against the packaged app.
+`npm run test:probes` runs the files in `scripts/probes/` one after another (about 15 minutes; `npm run test:probes -- p3 p7` runs only those). On 2 Dec 2026, after the text formats work, all 443 checks in 23 probes passed (`p13-never-lost` and `p14-very-large` are new), with the 83 checks of `npm run test:app`. They were written for a sweep of ten families of faults, five common and five rare, after three selection faults in a row reached the owner. Each probe drives the real app with a real mouse and real keys through `scripts/lib/launch.mjs`. On 1 Dec 2026 all 388 checks in the 21 probes passed, together with the 83 checks of `npm run test:app` at 100%, at 125% and (84) in a small window. The 83 and nine of the probes (zoom, keyboard, table cells, the typing race, hostile documents, tabs and chat history, the AI waiting sign, large documents) were also run against the packaged app.
 
 Keep the mouse away from the app windows while they run: a real mouse move over a test window arrives as "no button held", and the editor then ends the drag a probe is making. Drags made through `launch.mjs` notice this and repeat themselves; before that was added, about one drag in ten came out short and looked exactly like a selection fault.
 
@@ -227,4 +285,8 @@ macOS and Linux builds, mobile apps, file encryption, PlantUML, Typora's legacy 
 - **"Electron" under Open with.** `package.json` has `"signExecutable": false` (skip signing only). Do not use `signAndEditExecutable: false`: that also skips writing the name and icon into `Lampnote.exe`, and Windows then lists the app as "Electron".
 - **Renaming the app.** Change `APP_NAME` in `src/app/name.ts`; `name`, `productName`, `appId` and `shortcutName` in `package.json`; the title in `index.html`; the window title in `electron/main.cjs`. The data folder name follows the product name; `adoptOldData()` in `electron/main.cjs` shows how the last rename carried the data over. A new `appId` makes Windows treat it as a different program, so the old one has to be uninstalled by hand, before installing the new one (the two share the `.md` file link).
 - **Colours in checks.** The packaged build shortens `#ffffff` to `#fff`; compare colours after writing both the long way.
+- **A very large file's rows are not known until their end is.** The core used to count the last row found while it was still reading; that row then ran to the end of the file. The table read its column names at that moment, got one "row" of 4 MB with 440,117 cells, and a new row saved later held 440,116 commas (found by `p14-very-large.mjs`, 2 Dec 2026). Now the core counts only rows whose end is known, the table reads its column names again once the file is read, a table has at most 4,096 columns, and saving waits until the file is read.
+- **Taking an input box away makes it lose the keyboard, which runs its "done" again.** Removing the box inside its own blur handler threw "the node to be removed is no longer a child". Mark the box finished first, then remove it (`tableView.ts`, `logView.ts`).
+- **Give the keyboard to a view that is made after the document was activated.** A table, tree or log is loaded a moment after its file opens; the keyboard had already gone to the hidden text editor, so arrow keys did nothing until a click. `syncRich` in `src/kinds/host.ts` now hands it over when the view appears, unless the person has moved on to another box.
+- **Every feature that reads the whole text must ask what kind of file it is.** Once logs, CSVs and plain text opened as their own kinds, the reading record ("changed since you last read it", `src/features/unread.ts`) still read each one as Markdown once a second after a change, and kept a backup copy of it; the word count did the same. Typing in a 17 MB log stood still for 0.4 s now and then. The reading record is now for Markdown only, plain text counts its words a slice at a time (`plainWords` in `src/ui/shell.ts`), and the outline of a big file waits for a pause in typing. `scripts/perf-text.mjs` types at a person's pace and reports the longest freeze.
 - **CodeMirror's own styles win** unless the app's editor styles are nested under `.app { … }`.

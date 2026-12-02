@@ -97,6 +97,68 @@ export interface Initial {
   safeMode?: boolean;
 }
 
+/** How a very large table is written (worked out by src/kinds/csv.ts from its first part). */
+export interface LargeOpenOptions {
+  kind: 'table' | 'lines';
+  delimiter?: string;
+  escape?: '"' | '\\';
+  header?: boolean;
+}
+
+export interface LargeInfo {
+  size: number;
+  mtime: number;
+  rows: number;
+  indexed: number;
+  done: boolean;
+  error?: string | null;
+  latin1: boolean;
+  bom: boolean;
+  crlf: boolean;
+  header: boolean;
+  generation: number;
+  viewRows?: number | null;
+}
+
+export interface LargeRow {
+  row: number;
+  text?: string | null;
+  cells?: string[] | null;
+  cut?: boolean[] | null;
+  rowCut: boolean;
+  damaged: boolean;
+  bytes: number;
+}
+
+export interface LargeStats {
+  column: number;
+  rows: number;
+  empty: number;
+  numbers: number;
+  min?: number | null;
+  max?: number | null;
+  sum?: number | null;
+  shortest: number;
+  longest: number;
+}
+
+export interface LargeJob {
+  name: string;
+  running: boolean;
+  progress: number;
+  error?: string | null;
+  viewRows?: number | null;
+  stats?: LargeStats | null;
+  savedMtime?: number | null;
+  savedSize?: number | null;
+}
+
+export interface LargeEdit {
+  row: number;
+  op: 'replace' | 'delete' | 'insert';
+  text?: string;
+}
+
 export interface Backend {
   kind: 'electron' | 'web';
 
@@ -117,6 +179,26 @@ export interface Backend {
   /** True when `text`, encoded the way it would be saved, equals the bytes on disk. */
   sameBytes(path: string, text: string, opts?: WriteOptions): Promise<boolean>;
   readBinary(path: string): Promise<string>; // base64
+  /** Size and time of a file, or null when it is not there. */
+  fileStat(path: string): Promise<{ size: number; mtime: number; dir: boolean } | null>;
+
+  /** Very large files, through the large-file core. Null from largeAvailable when this build has none. */
+  largeAvailable(): Promise<string | null>;
+  largeHead(path: string, bytes: number): Promise<string>;
+  largeOpen(path: string, opts: LargeOpenOptions): Promise<number>;
+  largeInfo(id: number): Promise<LargeInfo>;
+  largeRows(id: number, from: number, count: number, maxCell: number, inView: boolean): Promise<LargeRow[]>;
+  largeRowRaw(id: number, row: number): Promise<string>;
+  largeCell(id: number, row: number, col: number): Promise<string>;
+  largeFilter(id: number, query: string, column: number, caseSensitive: boolean): Promise<void>;
+  largeSort(id: number, column: number, numeric: boolean, descending: boolean): Promise<void>;
+  largeClearView(id: number): Promise<void>;
+  largeStats(id: number, column: number): Promise<void>;
+  largeJob(id: number): Promise<LargeJob>;
+  largeCancelJob(id: number): Promise<void>;
+  largeSave(id: number, edits: LargeEdit[], ifMtime: number): Promise<void>;
+  largeRefresh(id: number): Promise<'same' | 'grown' | 'changed' | 'gone'>;
+  largeClose(id: number): Promise<void>;
   writeBinary(path: string, base64: string): Promise<void>;
   exists(path: string): Promise<boolean>;
   mkdir(path: string): Promise<void>;

@@ -7,10 +7,14 @@ import { debounce, emit, on } from '../app/bus';
 import { activeTheme, isDark, runtime, setSetting, settings } from '../app/settings';
 import { run } from '../app/commands';
 import { active, activate, closeDoc, docs, markSeen, resolveConflict, saveDoc, type Doc } from '../app/docs';
-import { basename, dirname } from '../core/path';
+import { basename, dirname, extname } from '../core/path';
+import { richShown } from '../kinds/host';
+import { editCount, largeOf } from '../kinds/large';
+import { pens, togglePen } from '../kinds/places';
 import { describeEol } from '../core/fidelity';
 import { eolField, hasFresh } from '../editor/extras';
 import { scanOf } from '../editor/context';
+import type { Text } from '@codemirror/state';
 import { append, clear, h, icon, iconButton } from './dom';
 import { openMenu } from './overlays';
 import { buildMenuBar } from './menubar';
@@ -166,7 +170,9 @@ export function buildShell(root: HTMLElement) {
   on('doc:mode', () => {
     renderModes();
     renderBanners();
+    renderStatus();
   });
+  on('pens:changed', renderStatus);
   on('settings', (key: string) => {
     if (['sidebar', 'sidebarWidth', 'rightWidth', 'sidebarTab', 'rightPanel'].includes(key)) applyLayout();
   });
@@ -419,8 +425,10 @@ function renderModes() {
   const mode = cur?.handle.reviewing ? 'review' : (cur?.handle.mode ?? 'live');
   const btn = (id: string, label: string, title: string) =>
     h('button', { class: mode === id ? 'on' : '', title, 'aria-pressed': String(mode === id), onclick: () => run('view.mode', id) }, label);
-  modes.append(btn('live', 'Write', 'Write with live preview'), btn('read', 'Read', 'Reading view (Alt+R)'), btn('source', 'Source', 'Plain Markdown source (Ctrl+/)'));
-  modes.style.visibility = cur ? 'visible' : 'hidden';
+  const views = cur?.kind.views ?? [];
+  modes.append(...views.map(([id, label, title]) => btn(id, label, title)));
+  // One view means nothing to switch: no buttons.
+  modes.style.visibility = cur && views.length > 1 ? 'visible' : 'hidden';
 }
 
 export function renderBanners() {
@@ -478,27 +486,119 @@ export function renderBanners() {
   }
 }
 
+const SYNTAX_NAMES: Record<string, string> = { yaml: 'YAML', toml: 'TOML', ini: 'INI', properties: 'properties', env: '.env' };
+
+function formatSize(bytes: number): string {
+  if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(1) + ' GB';
+  if (bytes >= 1024 ** 2) return Math.round(bytes / 1024 ** 2) + ' MB';
+  return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+}
+
+// Words in plain text (not Markdown). A big file is counted a slice at a time between frames, so
+// typing never waits for it; the figure from a moment ago shows meanwhile.
+const wordCounts = new WeakMap<Doc, { text: Text; words: number | null; stop?: () => void }>();
+
+function wordsInLine(line: string): number {
+  let n = 0;
+  let inWord = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line.charCodeAt(i);
+    const space = c === 32 || c === 9 || c === 13 || c === 160 || c === 0x3000 || (c >= 0x2000 && c <= 0x200a);
+    if (!space && !inWord) n++;
+    inWord = !space;
+  }
+  return n;
+}
+
+function plainWords(d: Doc): number | null {
+  const text = d.view.state.doc;
+  const old = wordCounts.get(d);
+  if (old?.text === text) return old.words;
+  old?.stop?.();
+  if (text.length < 1_000_000) {
+    let words = 0;
+    for (const line of text.iterLines()) words += wordsInLine(line);
+    wordCounts.set(d, { text, words });
+    return words;
+  }
+  const entry: { text: Text; words: number | null; stop?: () => void } = { text, words: old?.words ?? null };
+  const lines = text.iterLines();
+  let words = 0;
+  let timer = 0;
+  const slice = () => {
+    const end = performance.now() + 8;
+    while (performance.now() < end) {
+      for (let k = 0; k < 2000; k++) {
+        const next = lines.next();
+        if (next.done) {
+          entry.words = words;
+          entry.stop = undefined;
+          if (active() === d) renderStatus();
+          return;
+        }
+        words += wordsInLine(next.value);
+      }
+    }
+    timer = window.setTimeout(slice, 16);
+  };
+  entry.stop = () => clearTimeout(timer);
+  timer = window.setTimeout(slice, 300);
+  wordCounts.set(d, entry);
+  return entry.words;
+}
+
 function renderStatus() {
   const { status } = els;
   clear(status);
   const d = active();
   if (!d) return;
   const state = d.view.state;
-  const sc = scanOf(state);
   const sel = state.selection.main;
   const line = state.doc.lineAt(sel.head);
-  const selected = sel.empty ? '' : ` · ${state.sliceDoc(sel.from, sel.to).trim().split(/\s+/).filter(Boolean).length} selected`;
-  const minutes = Math.max(1, Math.round(sc.words / 230));
-  const goal = settings.wordGoal > 0 ? ` / ${settings.wordGoal}` : '';
   const eol = state.field(eolField);
+  const big = largeOf(d);
+  const left: (HTMLElement | null)[] = [];
+  // What kind of file this is, and a way to see it as another ("Show as…").
+  const syntax = d.kind.syntax ? ` (${SYNTAX_NAMES[d.kind.syntax]})` : d.kind.id === 'code' && d.path ? ` (${extname(d.path).slice(1) || basename(d.path)})` : '';
+  left.push(
+    h(
+      'span',
+      big
+        ? { class: 'status-kind', title: 'A very large file: Lampnote reads only the part on screen' }
+        : { role: 'button', class: 'status-kind', title: 'What kind of file this is. Click to show it as another kind.', onclick: (e: MouseEvent) => run('view.showAs', { x: e.clientX - 20, y: e.clientY }) },
+      d.kind.name + syntax,
+    ),
+  );
+  if (big) {
+    left.push(h('span', null, `${formatSize(big.info.size)} · shown in parts`));
+  } else if (d.kind.prose) {
+    const words = d.kind.id === 'markdown' ? scanOf(state).words : plainWords(d);
+    // A huge selection is counted only when it is small enough to count at once.
+    const selected = sel.empty || sel.to - sel.from > 2_000_000 ? '' : ` · ${state.sliceDoc(sel.from, sel.to).trim().split(/\s+/).filter(Boolean).length} selected`;
+    const goal = settings.wordGoal > 0 ? ` / ${settings.wordGoal}` : '';
+    if (words !== null) {
+      left.push(
+        h('span', { role: 'button', title: 'Word count. Click to set a goal.', onclick: () => run('write.goal') }, `${words.toLocaleString()}${goal} words${selected}`),
+        h('span', null, `${Math.max(1, Math.round(words / 230))} min read`),
+      );
+    } else left.push(h('span', null, 'Counting words…'));
+    left.push(h('span', null, `Line ${line.number}, column ${sel.head - line.from + 1}`));
+  } else {
+    left.push(h('span', null, `${state.doc.lines.toLocaleString()} lines`));
+    // In a table or a tree the view says where you are; in the text, the line and column do.
+    if (!richShown(d)) left.push(h('span', null, `Line ${line.number}, column ${sel.head - line.from + 1}`));
+  }
+  // Marker pens in use: each word in its colour; a click puts that pen away.
+  for (const pen of pens) {
+    left.push(h('span', { role: 'button', class: 'status-pen', style: `--pen-color: var(--pen-${pen.color})`, title: `“${pen.word}” is lit up. Click to put this pen away.`, onclick: () => togglePen(pen.word) }, pen.word.length > 18 ? pen.word.slice(0, 17) + '…' : pen.word));
+  }
+  const unsaved = big ? editCount(big) > 0 : d.dirty;
   append(status, [
-    h('span', { role: 'button', title: 'Word count. Click to set a goal.', onclick: () => run('write.goal') }, `${sc.words.toLocaleString()}${goal} words${selected}`),
-    h('span', null, `${minutes} min read`),
-    h('span', null, `Line ${line.number}, column ${sel.head - line.from + 1}`),
+    ...left,
     h('span', { class: 'grow' }),
     d.conflict !== null || d.encodingBlocked ? h('span', { style: { color: 'var(--warn)' } }, 'Needs your choice') : null,
-    h('span', null, d.dirty ? (settings.autosave && d.path && !d.encodingBlocked && d.conflict === null ? 'Saving…' : 'Not saved') : d.path ? 'Saved' : 'New'),
-    h('span', { title: 'Line endings are kept exactly as the file has them' }, describeEol(eol.dominant) + (eol.marks.size ? ' (mixed)' : '')),
+    h('span', null, unsaved ? (!big && settings.autosave && d.path && !d.encodingBlocked && d.conflict === null ? 'Saving…' : 'Not saved') : d.path ? 'Saved' : 'New'),
+    big ? null : h('span', { title: 'Line endings are kept exactly as the file has them' }, describeEol(eol.dominant) + (eol.marks.size ? ' (mixed)' : '')),
     h(
       'span',
       { role: 'button', class: 'status-zoom', title: 'Zoom. Click to change (Ctrl+Shift+= and Ctrl+Shift+-, or Ctrl + mouse wheel).', onclick: (e: MouseEvent) => run('view.zoomMenu', { x: e.clientX - 40, y: e.clientY }) },

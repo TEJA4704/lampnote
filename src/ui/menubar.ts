@@ -8,7 +8,7 @@
 
 import { backend } from '../backend/api';
 import { on } from '../app/bus';
-import { commands, register, run } from '../app/commands';
+import { available, commands, register, run } from '../app/commands';
 import { active } from '../app/docs';
 import { APP_NAME } from '../app/name';
 import { activeTheme, runtime, setSetting, settings } from '../app/settings';
@@ -144,9 +144,22 @@ const MENUS: TopMenu[] = [
     label: 'View',
     key: 'v',
     items: () => [
-      t('view.live', 'Writing view (live preview)', () => mode() === 'live'),
-      t('view.read', 'Reading view', () => mode() === 'read'),
-      t('view.source', 'Source view (plain Markdown)', () => mode() === 'source'),
+      // Markdown has three views; a table, a tree or a log has its own names for them.
+      ...(active() && active()!.kind.id !== 'markdown'
+        ? active()!.kind.views.length > 1
+          ? active()!.kind.views.map(([m, label]) => t(`view.${m === 'live' ? 'live' : m === 'read' ? 'read' : 'source'}`, `${label} view`, () => mode() === m))
+          : []
+        : [
+            t('view.live', 'Writing view (live preview)', () => mode() === 'live'),
+            t('view.read', 'Reading view', () => mode() === 'read'),
+            t('view.source', 'Source view (plain Markdown)', () => mode() === 'source'),
+          ]),
+      c('view.showAs'),
+      'sep',
+      {
+        label: 'Finding your way',
+        sub: [c('places.list'), c('places.pin'), c('places.clearPins'), 'sep', c('pens.toggle'), c('pens.clear'), 'sep', c('view.split')],
+      },
       'sep',
       t('view.sidebar', 'Sidebar', () => settings.sidebar),
       {
@@ -312,7 +325,7 @@ function choose(it: Exclude<Item, 'sep'>, depth: number, row: HTMLElement, byKey
     return;
   }
   const cmd = commands.get(it.cmd);
-  if (!cmd || (cmd.when && !cmd.when())) return;
+  if (!cmd || !available(cmd)) return;
   closeAll();
   run(it.cmd);
 }
@@ -327,7 +340,7 @@ function buildLevel(items: Item[], depth: number): Level {
     }
     const leaf = 'sub' in it ? null : it;
     const cmd = leaf ? commands.get(leaf.cmd) : undefined;
-    const off = !!cmd?.when && !cmd.when();
+    const off = !!cmd && !available(cmd);
     const label = leaf ? (leaf.label ?? cmd!.title.replace(/^_/, '')) : (it as { label: string }).label;
     const hint = leaf ? (leaf.hint ?? cmd!.keys?.split(',')[0]?.trim() ?? '') : '';
     const ticked = !!leaf?.checked?.();

@@ -150,6 +150,7 @@ export function report(title) {
       const bad = rows.filter((r) => r.ok === false);
       console.log(`\n${title}: ${rows.filter((r) => r.ok === true).length} ok, ${bad.length} bad`);
       for (const b of bad) console.log('  BAD: ' + b.name);
+      return bad.length;
     },
   };
 }

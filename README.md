@@ -27,6 +27,9 @@ Most editors that show Markdown "live" quietly rewrite your file: line endings c
 | **Look** | Fifteen themes, three text widths, zoom from 25% to 300%, a menu bar that can fold to one button. |
 | **AI helper** | A model on your own PC, or your own key for Claude, Gemini, Groq, OpenRouter, Mistral, Cerebras, OpenAI, Grok, or any OpenAI-compatible address. |
 | **Git** | Status, compare with the last commit, commit, pull and push. |
+| **Other text files** | CSV and TSV as a table, JSON and XML as a tree you can fold, YAML, TOML, INI and `.env` as a sheet of settings (secrets hidden until asked), logs with levels in colour, web pages and SVG drawn safely, diffs side by side, code coloured. "Show as…" switches the view. Every change is made to exactly the characters it touches. |
+| **Very large files** | CSV, JSON lines and logs of many gigabytes open in under a second and are read on all cores by a small Rust core: scroll, jump, filter, sort, edit a cell or a line, save byte for byte. |
+| **Never lost** | A map beside every file (sections, pins, places you stopped at, words you marked), "you are here" at the top, Back and Forward through where you read, pins (`Ctrl+F2`), "Where was that?" (`Ctrl+Alt+L`), marker pens (`Ctrl+Alt+H`), the same file side by side (`Ctrl+Alt+\`). |
 
 | Midnight | Gazette |
 |---|---|
@@ -81,6 +84,9 @@ It is off until you choose where it runs: **Settings → AI helper**.
 | `Ctrl+J` | AI chat |
 | `Ctrl+Shift+E` | Export PDF |
 | `/` at the start of a line | Insert a table, chart, diagram, picture… |
+| `Alt+Left` · `Alt+Right` | Back and forward through the places you read |
+| `Ctrl+F2` · `Ctrl+Alt+L` | Pin this place · where was that? |
+| `Ctrl+Alt+H` · `Ctrl+Alt+\` | Marker pen on a word · the same file side by side |
 
 ## Build it yourself
 
@@ -93,7 +99,7 @@ npm run test:probes    # the longer probes: odd files, hostile documents, races,
 npm run dist           # build the installer into release/
 ```
 
-Node 22 or newer. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) describes how the code is laid out, what the checks cover and what they do not.
+Node 22 or newer, and Rust (stable, from [rustup.rs](https://rustup.rs)) for the very-large-file core; `LAMPNOTE_SKIP_NATIVE=1` builds without it. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) describes how the code is laid out, what the checks cover and what they do not.
 
 ## Where it stands
 

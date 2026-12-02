@@ -8,7 +8,9 @@ import { settings } from './settings';
 import { reportError } from './commands';
 import { updateIndexed } from './index';
 import { hashText, splitEol } from '../core/fidelity';
-import { basename, dirname, isMarkdown, norm, rekeyPaths } from '../core/path';
+import { basename, dirname, extname, norm, rekeyPaths } from '../core/path';
+import { KINDS, SHOW_AS, isTextFile, kindById, kindFromName, kindOf, modeFor, type Kind, type KindId } from '../kinds/kinds';
+import { LARGE_AT, closeLarge, isLarge, largeEditsForRecovery, openLarge, refreshLarge, restoreLargeEdits, saveLarge } from '../kinds/large';
 import { createEditor, type EditorHandle } from '../editor/editor';
 import type { DocContext, PreviewMode } from '../editor/context';
 import { scanOf } from '../editor/context';
@@ -23,6 +25,8 @@ export interface Doc {
   id: number;
   path: string | null;
   title: string;
+  /** What kind of text file it is: Markdown, a table, JSON… Decides the views. */
+  kind: Kind;
   host: HTMLElement;
   handle: EditorHandle;
   view: EditorView;
@@ -81,13 +85,24 @@ function contextFor(doc: () => Doc, path: string | null): DocContext {
 interface SideData {
   positions: Record<string, { head: number; top: number; t: number }>;
   authorship: Record<string, { hash: string; ranges: OriginRange[]; t: number }>;
+  /** "Show as…": files the person chose to see as another kind (notes.txt as Markdown). */
+  kinds: Record<string, { kind: KindId; t: number }>;
 }
 
-const side: SideData = { positions: {}, authorship: {} };
+const side: SideData = { positions: {}, authorship: {}, kinds: {} };
 
 export async function loadSideData() {
   side.positions = (await backend().storeGet<SideData['positions']>('positions')) ?? {};
   side.authorship = (await backend().storeGet<SideData['authorship']>('authorship')) ?? {};
+  const kinds = (await backend().storeGet<SideData['kinds']>('kinds')) ?? {};
+  side.kinds = Object.fromEntries(Object.entries(kinds).filter(([, v]) => v && SHOW_AS.includes(v.kind)));
+}
+
+/** The kind a file opens as: the one chosen with "Show as…", else the one its name and text say. */
+function openingKind(path: string, text: string): Kind | null {
+  const natural = kindOf(path, text);
+  const chosen = side.kinds[path];
+  return natural && chosen ? kindById(chosen.kind, path) : natural;
 }
 
 function trim<T extends { t: number }>(map: Record<string, T>, max: number) {
@@ -99,8 +114,10 @@ function trim<T extends { t: number }>(map: Record<string, T>, max: number) {
 const persistSide = debounce(() => {
   trim(side.positions, 500);
   trim(side.authorship, 300);
+  trim(side.kinds, 500);
   backend().storeSet('positions', side.positions).catch(() => {});
   backend().storeSet('authorship', side.authorship).catch(() => {});
+  backend().storeSet('kinds', side.kinds).catch(() => {});
 }, 800);
 
 function rememberPosition(doc: Doc) {
@@ -120,8 +137,9 @@ function rememberAuthorship(doc: Doc) {
 
 // ---------- open / create ----------
 
-function makeDoc(path: string | null, title: string, raw: string, file: Partial<LoadedFile>, mode: PreviewMode): Doc {
+function makeDoc(path: string | null, title: string, raw: string, file: Partial<LoadedFile>, mode: PreviewMode, kind: Kind = KINDS.markdown, locked = false): Doc {
   const { text, eol } = splitEol(raw, settings.defaultEol === 'crlf' ? '\r\n' : '\n');
+  mode = modeFor(kind, mode);
   const host = document.createElement('div');
   host.className = 'editor-host';
   hostEl.appendChild(host);
@@ -131,13 +149,18 @@ function makeDoc(path: string | null, title: string, raw: string, file: Partial<
     text,
     eol,
     mode,
+    kind,
+    locked,
+    fileName: path ? basename(path) : title,
     context: contextFor(() => doc, path),
     onUpdate: (u) => onEditorUpdate(doc, u),
   });
+  host.dataset.kind = kind.id;
   doc = {
     id: ++seq,
     path,
     title,
+    kind,
     host,
     handle,
     view: handle.view,
@@ -155,7 +178,45 @@ function makeDoc(path: string | null, title: string, raw: string, file: Partial<
     review: null,
   };
   docs.push(doc);
+  // Kinds shown by a rich view (a table, a tree…) put it in place now. (A very large file does it
+  // once the large-file core has it: see openFile.)
+  if (!locked) emit('doc:mode', doc);
   return doc;
+}
+
+/** Show a document as another kind: its view buttons, colouring and rich view follow. */
+function applyKind(doc: Doc, next: Kind, mode: PreviewMode) {
+  if (next.id === doc.kind.id && next.syntax === doc.kind.syntax) return;
+  doc.kind = next;
+  doc.host.dataset.kind = next.id;
+  doc.handle.setKind(next, doc.path ? basename(doc.path) : doc.title);
+  doc.handle.setMode(modeFor(next, mode));
+  emit('doc:mode', doc);
+  emit('doc:active', doc);
+}
+
+/**
+ * "Show as…": see this file as another kind (notes.txt as Markdown, a .conf as settings).
+ * Only the way it is shown changes, never the file. The choice is remembered for this file.
+ */
+export function showAs(doc: Doc, id: KindId) {
+  if (isLarge(doc)) {
+    emit('toast', 'A very large file keeps the kind it opened as.');
+    return;
+  }
+  const next = kindById(id, doc.path);
+  if (doc.path) {
+    const natural = kindOf(doc.path, doc.view.state.doc.toString());
+    if (!natural || natural.id === id) delete side.kinds[doc.path];
+    else side.kinds[doc.path] = { kind: id, t: Date.now() };
+    persistSide();
+  }
+  applyKind(doc, next, next.defaultMode);
+}
+
+/** The kind a file would have without a "Show as…" choice. */
+export function naturalKind(doc: Doc): Kind {
+  return (doc.path ? kindOf(doc.path, doc.view.state.doc.slice(0, 8000).toString()) : null) ?? KINDS.markdown;
 }
 
 export interface OpenOptions {
@@ -170,6 +231,31 @@ export async function openFile(path: string, opts: OpenOptions = {}): Promise<Do
   const p = norm(path);
   let doc = findDoc(p);
   if (!doc) {
+    const stat = await backend().fileStat(p).catch(() => null);
+    if (stat && !stat.dir && stat.size > LARGE_AT) {
+      let kind: Kind | null = kindFromName(p) ? openingKind(p, '') : null;
+      if (!kind) kind = openingKind(p, await backend().largeHead(p, 65536).catch(() => '\u0000'));
+      if (!kind) {
+        emit('toast', `${basename(p)} is not a text file, so Lampnote does not open it.`);
+        return null;
+      }
+      let big: Doc | null;
+      try {
+        big = await openLarge(p, kind, (k, info) => {
+          const d = makeDoc(p, basename(p), '', { mtime: info.mtime, encoding: info.latin1 ? 'latin1' : 'utf8', bom: info.bom }, 'live', k, true);
+          return d;
+        });
+      } catch (err) {
+        reportError('Could not open ' + basename(p), err);
+        return null;
+      }
+      if (!big) return null;
+      // Now that it is known to be very large, its view can be put in place.
+      emit('doc:mode', big);
+      emit('docs:changed');
+      if (!opts.background) activate(big);
+      return big;
+    }
     let file: LoadedFile;
     try {
       file = await backend().readText(p);
@@ -177,7 +263,12 @@ export async function openFile(path: string, opts: OpenOptions = {}): Promise<Do
       reportError('Could not open ' + basename(p), err);
       return null;
     }
-    doc = makeDoc(p, basename(p), file.text, file, opts.mode ?? 'live');
+    const kind = openingKind(p, file.text);
+    if (!kind) {
+      emit('toast', `${basename(p)} is not a text file, so Lampnote does not open it.`);
+      return null;
+    }
+    doc = makeDoc(p, basename(p), file.text, file, opts.mode ?? kind.defaultMode, kind);
     const d = doc;
     const stored = side.authorship[p];
     if (stored && stored.hash === hashText(d.view.state.doc.toString())) d.view.dispatch({ effects: setOrigins.of(stored.ranges) });
@@ -221,12 +312,19 @@ export function newDoc(text = ''): Doc {
   return doc;
 }
 
+let focusHook: (doc: Doc) => void = (doc) => doc.view.focus();
+
+/** How a document takes the keyboard: its rich view (a table, a tree) when shown, else its text. */
+export function setFocusHook(fn: (doc: Doc) => void) {
+  focusHook = fn;
+}
+
 export function activate(doc: Doc) {
   if (activeDoc && activeDoc !== doc) rememberPosition(activeDoc);
   activeDoc = doc;
   for (const d of docs) d.host.classList.toggle('active', d === doc);
   doc.view.requestMeasure();
-  requestAnimationFrame(() => doc.view.focus());
+  requestAnimationFrame(() => focusHook(doc));
   emit('doc:active', doc);
 }
 
@@ -271,7 +369,9 @@ export function holdRecovery(list: typeof heldRecovery) {
 }
 
 const recover = debounce(() => {
-  const unsaved = docs.filter((d) => d.dirty).map((d) => ({ path: d.path, title: d.title, text: serializeDoc(d.view.state), t: Date.now() }));
+  const unsaved = docs
+    .filter((d) => d.dirty)
+    .map((d) => (isLarge(d) ? { path: d.path, title: d.title, text: '', large: largeEditsForRecovery(d), t: Date.now() } : { path: d.path, title: d.title, text: serializeDoc(d.view.state), t: Date.now() }));
   backend().storeSet('recovery', [...heldRecovery, ...unsaved]).catch(() => {});
 }, 2500);
 
@@ -303,6 +403,8 @@ function onEditorUpdate(doc: Doc, u: { docChanged: boolean; selectionSet: boolea
 }
 
 export async function saveDoc(doc: Doc, auto = false, again = false): Promise<boolean> {
+  // A very large file: its edits are written by the large-file core, and only when asked.
+  if (isLarge(doc)) return saveLarge(doc, auto);
   if (!doc.path) return auto ? false : saveDocAs(doc);
   if (doc.conflict) {
     if (!auto) emit('toast', 'This file changed on disk. Choose what to keep in the bar above the document first.');
@@ -401,8 +503,16 @@ export function setReplaceOpenPrompt(fn: typeof askReplaceOpen) {
 }
 
 export async function saveDocAs(doc: Doc): Promise<boolean> {
+  if (isLarge(doc)) {
+    emit('toast', 'A very large file is saved in its own place. To keep a copy, copy the file in Explorer first.');
+    return false;
+  }
   const start = doc.path ?? (dirnameOfActiveFolder() ? dirnameOfActiveFolder() + '/' + suggestName(doc) : suggestName(doc));
-  const target = await backend().pickSave(start, [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }]);
+  const ext = doc.path ? extname(doc.path).replace(/^\./, '') : '';
+  const filters = doc.kind.id === 'markdown'
+    ? [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }]
+    : [{ name: doc.kind.name, extensions: [ext || 'txt'] }];
+  const target = await backend().pickSave(start, [...filters, { name: 'All files', extensions: ['*'] }]);
   if (!target) return false;
   const p = norm(target);
   const same = !!doc.path && norm(doc.path).toLowerCase() === p.toLowerCase();
@@ -435,6 +545,8 @@ export async function saveDocAs(doc: Doc): Promise<boolean> {
   // change and try to merge with it.
   if (!same) doc.mtime = 0;
   doc.handle.setContext(contextFor(() => doc, p));
+  // Saved under another ending (an untitled note saved as data.json): the views follow the new kind.
+  applyKind(doc, kindOf(p, doc.view.state.doc.toString()) ?? doc.kind, doc.handle.mode);
   const ok = await saveDoc(doc);
   emit('docs:changed');
   emit('doc:active', doc);
@@ -453,6 +565,7 @@ function dirnameOfActiveFolder(): string | null {
 
 function suggestName(doc: Doc): string {
   const title = scanOf(doc.view.state).title.replace(/[\\/:*?"<>|]/g, ' ').trim();
+  if (doc.kind.id !== 'markdown' && doc.path) return basename(doc.path);
   return (title || doc.title) + '.md';
 }
 
@@ -465,7 +578,9 @@ export async function closeDoc(doc: Doc, force = false): Promise<boolean> {
       if (choice === 'save' && !(await saveDoc(doc))) return false;
     }
   }
-  if (doc.path) {
+  if (isLarge(doc)) {
+    closeLarge(doc);
+  } else if (doc.path) {
     rememberPosition(doc);
     rememberAuthorship(doc);
     // A tab closed with edits that never reached the disk still leaves a copy under Versions.
@@ -477,6 +592,7 @@ export async function closeDoc(doc: Doc, force = false): Promise<boolean> {
   if (i >= 0) docs.splice(i, 1);
   autosavers.get(doc.id)?.cancel();
   autosavers.delete(doc.id);
+  emit('doc:closed', doc);
   doc.handle.destroy();
   doc.host.remove();
   if (activeDoc === doc) {
@@ -524,7 +640,7 @@ export function retarget(from: string, to: string) {
 const pendingFs = new Map<string, number>();
 
 export function handleFsEvent(e: FsEvent) {
-  if (!isMarkdown(e.path)) return;
+  if (!findDoc(e.path)) return;
   const doc = findDoc(e.path);
   if (!doc) return;
   if (e.type === 'unlink') {
@@ -549,6 +665,7 @@ export function handleFsEvent(e: FsEvent) {
 
 async function reloadFromDisk(doc: Doc) {
   if (!doc.path || !docs.includes(doc)) return;
+  if (isLarge(doc)) return refreshLarge(doc);
   let file: LoadedFile;
   try {
     file = await backend().readText(doc.path);
@@ -644,7 +761,13 @@ export async function recoverable(): Promise<{ path: string | null; title: strin
   // Only entries of the right shape: this file is read at every start, and a wrong entry must not stop the app.
   return list
     .filter((x) => x && typeof x === 'object' && typeof x.text === 'string' && (x.path === null || x.path === undefined || typeof x.path === 'string'))
-    .map((x) => ({ path: typeof x.path === 'string' ? x.path : null, title: typeof x.title === 'string' ? x.title : 'Untitled', text: x.text, t: typeof x.t === 'number' ? x.t : 0 }));
+    .map((x) => ({
+      path: typeof x.path === 'string' ? x.path : null,
+      title: typeof x.title === 'string' ? x.title : 'Untitled',
+      text: x.text,
+      t: typeof x.t === 'number' ? x.t : 0,
+      ...(x.large && typeof x.large === 'object' && typeof x.path === 'string' ? { large: x.large } : {}),
+    }));
 }
 
 export function clearRecovery() {

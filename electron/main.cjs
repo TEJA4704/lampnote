@@ -50,6 +50,28 @@ const DEV_URL = 'http://localhost:5195';
 const DIST = path.join(__dirname, '..', 'dist');
 const fwd = (p) => String(p).replace(/\\/g, '/');
 const MD_RE = /\.(md|markdown|mdown|mkd|mdx|txt)$/i;
+// Every text file Lampnote opens: the same list the page uses (src/kinds/kinds.ts reads this file too).
+const TEXT_KINDS = require('./text-kinds.json');
+// The large-file core (Rust, native/). Without it everything works except opening very large files.
+let native = null;
+let nativeError = '';
+try {
+  native = require(path.join(__dirname, '..', 'native', 'lampnote-native.node'));
+} catch (err) {
+  nativeError = String(err && err.message ? err.message : err);
+}
+function core() {
+  if (!native) throw new Error('Very large files cannot be opened in this build of Lampnote (the large-file part is missing: ' + nativeError.split('\n')[0] + ').');
+  return native;
+}
+const TEXT_ENDINGS = Object.values(TEXT_KINDS.endings).join(' ').split(' ');
+const TEXT_NAMES = new Set(Object.keys(TEXT_KINDS.names));
+function isTextName(name) {
+  const lower = String(name).toLowerCase();
+  if (TEXT_NAMES.has(lower) || /^\.env(\.|$)/.test(lower) || /\.log(\.\d+|\.\d{4}-\d{2}-\d{2})?$/.test(lower)) return true;
+  const dot = lower.lastIndexOf('.');
+  return dot > 0 && TEXT_ENDINGS.includes(lower.slice(dot + 1));
+}
 const ASSET_RE = /\.(png|jpe?g|gif|svg|webp|avif|bmp|ico|csv|tsv|bib|mp4|webm|mp3|wav|ogg|m4a|pdf)$/i;
 // Half-written files from a save in progress (the second name is from before the app was renamed).
 const TMP_RE = /\.(lampnote|patram)-tmp$/;
@@ -203,7 +225,7 @@ async function walk(root, onFile, limit = 30000) {
       if (e.isDirectory()) {
         if (IGNORE_DIRS.has(e.name) || e.name.startsWith('.')) continue;
         await visit(path.join(dir, e.name), depth + 1);
-      } else if (e.isFile() && (MD_RE.test(e.name) || ASSET_RE.test(e.name)) && !TMP_RE.test(e.name)) {
+      } else if (e.isFile() && (isTextName(e.name) || ASSET_RE.test(e.name)) && !TMP_RE.test(e.name)) {
         count++;
         await onFile(path.join(dir, e.name), e.name);
       }
@@ -235,7 +257,7 @@ function fileEvent(full, kind) {
       const p = fwd(full);
       if (!st) send('fs-event', { type: path.extname(full) ? 'unlink' : 'unlinkDir', path: p });
       else if (st.isDirectory()) send('fs-event', { type: 'addDir', path: p });
-      else if (MD_RE.test(base) || ASSET_RE.test(base)) send('fs-event', { type: kind === 'rename' ? 'add' : 'change', path: p });
+      else if (isTextName(base) || ASSET_RE.test(base)) send('fs-event', { type: kind === 'rename' ? 'add' : 'change', path: p });
     }, 70),
   );
 }
@@ -408,7 +430,14 @@ const api = {
   async pickFiles() {
     const r = await dialog.showOpenDialog(win, {
       properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'Markdown and text', extensions: ['md', 'markdown', 'mdown', 'mkd', 'mdx', 'txt'] }, { name: 'All files', extensions: ['*'] }],
+      filters: [
+        { name: 'Text files', extensions: TEXT_ENDINGS },
+        { name: 'Markdown', extensions: ['md', 'markdown', 'mdown', 'mkd', 'mdx'] },
+        { name: 'Tables (CSV, TSV)', extensions: ['csv', 'tsv', 'tab', 'psv'] },
+        { name: 'Data and settings (JSON, YAML, TOML, INI, XML)', extensions: TEXT_KINDS.endings.json.split(' ').concat(TEXT_KINDS.endings.jsonl.split(' '), TEXT_KINDS.endings.settings.split(' '), TEXT_KINDS.endings.xml.split(' ')) },
+        { name: 'Logs', extensions: ['log', 'out', 'err'] },
+        { name: 'All files', extensions: ['*'] },
+      ],
     });
     return r.canceled ? null : r.filePaths.map(fwd);
   },
@@ -476,6 +505,67 @@ const api = {
     }
     return out;
   },
+  async fileStat(file) {
+    try {
+      const st = await fsp.stat(file);
+      return { size: st.size, mtime: st.mtimeMs, dir: st.isDirectory() };
+    } catch {
+      return null;
+    }
+  },
+
+  // ---- very large files: read through the large-file core, never loaded whole ----
+  async largeAvailable() {
+    return native ? native.largeVersion() : null;
+  },
+  async largeHead(file, bytes) {
+    allowRoot(path.dirname(file));
+    return core().largeHead(path.resolve(file), Math.min(Number(bytes) || 65536, 8 * 1024 * 1024));
+  },
+  async largeOpen(file, opts) {
+    allowRoot(path.dirname(file));
+    return core().largeOpen(path.resolve(file), opts);
+  },
+  async largeInfo(id) {
+    return core().largeInfo(id);
+  },
+  async largeRows(id, from, count, maxCell, inView) {
+    return core().largeRows(id, from, Math.min(count, 2000), maxCell, !!inView);
+  },
+  async largeRowRaw(id, row) {
+    return core().largeRowRaw(id, row);
+  },
+  async largeCell(id, row, col) {
+    return core().largeCell(id, row, col);
+  },
+  async largeFilter(id, query, column, caseSensitive) {
+    return core().largeFilter(id, String(query), column, !!caseSensitive);
+  },
+  async largeSort(id, column, numeric, descending) {
+    return core().largeSort(id, column, !!numeric, !!descending);
+  },
+  async largeClearView(id) {
+    return core().largeClearView(id);
+  },
+  async largeStats(id, column) {
+    return core().largeStats(id, column);
+  },
+  async largeJob(id) {
+    return core().largeJob(id);
+  },
+  async largeCancelJob(id) {
+    return core().largeCancelJob(id);
+  },
+  async largeSave(id, edits, ifMtime) {
+    return core().largeSave(id, edits, Number(ifMtime) || 0);
+  },
+  async largeRefresh(id) {
+    return core().largeRefresh(id);
+  },
+  async largeClose(id) {
+    return native ? native.largeClose(id) : undefined;
+  },
+
   async writeText(file, text, opts) {
     // "Only if nobody else has written it since": the page passes the file time it last saw. If the
     // file on disk is newer, another program changed it a moment ago and writing now would wipe

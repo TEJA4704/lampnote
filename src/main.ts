@@ -12,6 +12,7 @@ import './styles/themes.css';
 import './styles/app.css';
 import './styles/editor.css';
 import './styles/content.css';
+import './styles/kinds.css';
 
 import { EditorView } from '@codemirror/view';
 import { foldAll, foldCode, unfoldAll, unfoldCode } from '@codemirror/language';
@@ -21,7 +22,12 @@ import { backend, setBackend } from './backend/api';
 import { createElectronBackend, hasElectron } from './backend/electron';
 import { createWebBackend } from './backend/web';
 import { emit, on } from './app/bus';
-import { commands, handleKey, register, run, setBeforeRun, setErrorSink } from './app/commands';
+import { available, commands, handleKey, register, run, setBeforeRun, setCommandGate, setErrorSink } from './app/commands';
+import { focusDoc, initRichViews, richViewOf } from './kinds/host';
+import { pens, placesOf } from './kinds/places';
+import { initWayfinding, outlineOf, placeNow, revealPlace, setTrailHook } from './kinds/wayfinding';
+import { editCount, isLarge, largeOf, restoreLargeEdits } from './kinds/large';
+import { KINDS, SHOW_AS, isTextFile, modeFor } from './kinds/kinds';
 import { treeDone, verifyBlocks } from './editor/livePreview';
 import { commitActiveCell } from './editor/tableWidget';
 import { loadSettings, runtime, setSetting, settings } from './app/settings';
@@ -30,8 +36,8 @@ import { initEditorMenu } from './ui/editorMenu';
 import { initZoom } from './ui/zoom';
 import { THEMES, themeById, themeCommandId } from './app/themes';
 import {
-  active, activate, clearRecovery, holdRecovery, closeDoc, convertToUtf8, docs, findDoc, goTo, handleFsEvent, initDocs, loadSideData, newDoc,
-  openFile, recoverable, retarget, saveAll, saveDoc, saveDocAs, setFolderGetter, setReplaceOpenPrompt, setUnsavedPrompt, type Doc,
+  active, activate, clearRecovery, holdRecovery, closeDoc, convertToUtf8, docs, findDoc, goTo, handleFsEvent, initDocs, loadSideData, naturalKind, newDoc,
+  openFile, recoverable, retarget, saveAll, saveDoc, saveDocAs, setFocusHook, setFolderGetter, setReplaceOpenPrompt, setUnsavedPrompt, showAs, type Doc,
 } from './app/docs';
 import { addAsset, index, inRoot, removeIndexed, resolveWiki, updateIndexed } from './app/index';
 import { rewatch, saveSession, setFolder, workspace } from './app/workspace';
@@ -47,7 +53,7 @@ import {
 import { setCompletionProvider } from './editor/complete';
 import { allTags } from './app/index';
 import { applyLayout, applyTheme, buildShell, refreshPanels, shellEls } from './ui/shell';
-import { confirmDialog, initOverlays, openModal, openPalette, overlayOpen, promptDialog, toast, type PaletteItem } from './ui/overlays';
+import { confirmDialog, initOverlays, openMenu, openModal, openPalette, overlayOpen, promptDialog, toast, type PaletteItem } from './ui/overlays';
 import { registerCorePanels, revealInTree } from './ui/panels';
 import { h } from './ui/dom';
 import { initUnread } from './features/unread';
@@ -67,7 +73,7 @@ const fwdStack: typeof backStack = [];
 function pushHistory() {
   const d = active();
   if (!d) return;
-  backStack.push({ path: d.path, id: d.id, pos: d.view.state.selection.main.head });
+  backStack.push({ path: d.path, id: d.id, pos: placeNow(d) });
   if (backStack.length > 60) backStack.shift();
   fwdStack.length = 0;
 }
@@ -76,13 +82,22 @@ async function jump(from: typeof backStack, to: typeof backStack) {
   const target = from.pop();
   if (!target) return;
   const d = active();
-  if (d) to.push({ path: d.path, id: d.id, pos: d.view.state.selection.main.head });
+  if (d) to.push({ path: d.path, id: d.id, pos: placeNow(d) });
   const doc = docs.find((x) => x.id === target.id) ?? (target.path ? await openFile(target.path) : null);
   if (doc) {
     activate(doc);
-    goTo(doc, { pos: target.pos });
+    revealPlace(doc, target.pos);
   }
 }
+
+// The trail: each place you stopped to read becomes a step for Back (Alt+Left).
+setTrailHook((doc, at) => {
+  const last = backStack[backStack.length - 1];
+  if (last && last.id === doc.id && last.pos === at) return;
+  backStack.push({ path: doc.path, id: doc.id, pos: at });
+  if (backStack.length > 60) backStack.shift();
+  fwdStack.length = 0;
+});
 
 async function openLink(doc: Doc, href: string) {
   if (!href) return;
@@ -129,10 +144,25 @@ async function openLink(doc: Doc, href: string) {
     } else toast('File not found: ' + target);
     return;
   }
-  pushHistory();
-  if (isMarkdown(target)) await openFile(target, anchor ? { anchor } : {});
-  else await backend().showInFolder(target);
+  // Any text file opens in Lampnote (a CSV, a JSON file…); other files are shown in Explorer.
+  // A document is not trusted to choose what opens: files Windows would run (.cmd, .ps1…) are only
+  // shown in Explorer, never opened from a link, and a text file outside the note's own folder
+  // (and the folder open in the sidebar) is opened only when you say so.
+  if (isMarkdown(target)) {
+    pushHistory();
+    await openFile(target, anchor ? { anchor } : {});
+  } else if (isTextFile(target) && !RUNNABLE.test(target)) {
+    const inside = (dir: string | null | undefined) => !!dir && norm(target).toLowerCase().startsWith(norm(dir).toLowerCase().replace(/\/?$/, '/'));
+    if (!inside(doc.path ? dirname(doc.path) : null) && !inside(workspace.folder)) {
+      if (!(await confirmDialog('Open a file outside this folder?', `This link leads outside the note's folder:\n\n${target}\n\nOpen it in Lampnote to read? Nothing in it runs.`, 'Open'))) return;
+    }
+    pushHistory();
+    await openFile(target);
+  } else await backend().showInFolder(target);
 }
+
+/** Files Windows runs when they are opened: a link never opens them, not even as text. */
+const RUNNABLE = /\.(cmd|bat|ps1|psm1|psd1|vbs|vbe|js[e]|wsf|wsh|hta|reg|scr|com|cpl|msc|lnk|exe|msi)$/i;
 
 async function openWiki(doc: Doc, target: string) {
   const [name, anchor] = target.split('#');
@@ -166,7 +196,7 @@ async function openWiki(doc: Doc, target: string) {
 function commandPalette() {
   const items: PaletteItem[] = [];
   for (const c of commands.values()) {
-    if (c.title.startsWith('_') || (c.when && !c.when())) continue;
+    if (c.title.startsWith('_') || !available(c)) continue;
     items.push({ label: c.group ? `${c.group}: ${c.title}` : c.title, hint: c.keys?.split(',')[0], run: () => run(c.id) });
   }
   items.sort((a, b) => a.label.localeCompare(b.label));
@@ -198,6 +228,26 @@ function filePalette() {
 function headingPalette() {
   const d = active();
   if (!d) return;
+  if (d.kind.id !== 'markdown') {
+    // Other kinds: their functions, keys, sections, elements or hours.
+    const items = outlineOf(d);
+    if (!items.length) return toast('Nothing to jump to in this file. The map beside it shows where you are.');
+    openPalette({
+      placeholder: 'Jump to a part of this file',
+      keepOrder: false,
+      items: items.map((it) => ({
+        label: '  '.repeat(Math.max(0, it.level - 1)) + it.label,
+        hint: isLarge(d) ? '' : `line ${d.view.state.doc.lineAt(it.at).number}`,
+        icon: 'hash',
+        search: it.label,
+        run: () => {
+          pushHistory();
+          revealPlace(d, it.at);
+        },
+      })),
+    });
+    return;
+  }
   const heads = scanOf(d.view.state).headings;
   openPalette({
     placeholder: 'Jump to a section (type a name or a number such as 2.1)',
@@ -286,6 +336,19 @@ async function start() {
   initZoom();
   initEditorMenu();
   setBeforeRun(commitActiveCell);
+  // Bold, headings, tables and the rest of the Format and Insert menus are Markdown: greyed in other kinds of file.
+  setCommandGate((c) => {
+    const d = active();
+    if (!d) return true;
+    // Bold, headings, tables and the rest of the Format and Insert menus are Markdown.
+    if ((c.group === 'Format' || c.group === 'Insert') && d.kind.id !== 'markdown') return false;
+    // A very large file is shown, not loaded: exporting, reviewing and the text tools cannot see it whole.
+    if (isLarge(d) && (c.group === 'Share' || c.group === 'Review' || c.id === 'file.saveAs' || c.id === 'view.mode')) return false;
+    return true;
+  });
+  setFocusHook(focusDoc);
+  initRichViews();
+  initWayfinding();
   await registerFeatures();
   applyLayout();
   refreshPanels();
@@ -395,7 +458,8 @@ async function start() {
           for (const r of lost) {
             if (r.path) {
               const d = await openFile(r.path);
-              if (d) d.view.dispatch({ changes: { from: 0, to: d.view.state.doc.length, insert: r.text.replace(/\r\n?/g, '\n') } });
+              if (d && (r as any).large) restoreLargeEdits(d, (r as any).large);
+              else if (d) d.view.dispatch({ changes: { from: 0, to: d.view.state.doc.length, insert: r.text.replace(/\r\n?/g, '\n') } });
             } else newDoc(r.text.replace(/\r\n?/g, '\n'));
           }
           clearRecovery();
@@ -405,7 +469,11 @@ async function start() {
     );
   }
   // A small handle for the automated checks (scripts/app-smoke.mjs).
-  (window as any).__lampnote = { docs, active, run, commands, verifyBlocks, treeDone, settings, setSetting, index, workspace, openFile, fidelityCheck, missingMenuCommands, themes: THEMES, backend: backend() };
+  (window as any).__lampnote = {
+    docs, active, run, commands, verifyBlocks, treeDone, settings, setSetting, index, workspace, openFile, fidelityCheck, missingMenuCommands, themes: THEMES, backend: backend(),
+    // For the probes of the "never lost" tools.
+    places: { placesOf, pens, richViewOf, showAs, largeInfo: (d: Doc) => largeOf(d)?.info ?? null, largeEdits: (d: Doc) => { const s = largeOf(d); return s ? editCount(s) : -1; } },
+  };
   document.documentElement.dataset.ready = 'true';
 }
 
@@ -541,9 +609,31 @@ function registerCoreCommands() {
       run: (mode: 'live' | 'read' | 'source') => {
         const d = active();
         if (!d || d.handle.reviewing) return;
-        d.handle.setMode(mode);
+        d.handle.setMode(modeFor(d.kind, mode));
         emit('doc:mode', d);
-        d.view.focus();
+        focusDoc(d);
+      },
+    },
+    {
+      id: 'view.showAs',
+      title: 'Show this file as…',
+      group: 'View',
+      when: () => !!active() && !isLarge(active()!),
+      run: (at?: { x: number; y: number }) => {
+        const d = active();
+        if (!d) return;
+        const natural = naturalKind(d);
+        const items = SHOW_AS.map((id) => ({
+          label: KINDS[id].name + (id === natural.id ? ' (its own kind)' : ''),
+          hint: d.kind.id === id ? '✓' : '',
+          run: () => {
+            showAs(d, id);
+            focusDoc(d);
+          },
+        }));
+        const x = at?.x ?? window.innerWidth / 2 - 110;
+        const y = at ? at.y - 14 - items.length * 30 : window.innerHeight / 3;
+        openMenu(x, Math.max(8, y), items);
       },
     },
     { id: 'view.live', title: 'Writing view (live preview)', group: 'View', run: () => run('view.mode', 'live') },

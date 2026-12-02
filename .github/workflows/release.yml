@@ -22,6 +22,16 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Rust, newest stable (for the large-file core in native/)
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Keep Rust's downloads and build between runs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}
       - run: npm run typecheck
       - name: Build the installer
         run: npm run dist

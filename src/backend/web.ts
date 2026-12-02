@@ -6,6 +6,9 @@ import { sampleBinary, sampleFiles } from './sample';
 import { basename, dirname, isImage, isMarkdown, norm } from '../core/path';
 import { hashText } from '../core/fidelity';
 
+/** Very large files open in the desktop app only. */
+const noLarge = (): Promise<never> => Promise.reject(new Error('Very large files open in the desktop app.'));
+
 export function createWebBackend(): Backend {
   const files = new Map<string, { text: string; mtime: number }>();
   const binary = new Map<string, string>(Object.entries(sampleBinary));
@@ -131,6 +134,30 @@ export function createWebBackend(): Backend {
       const p = norm(path);
       return files.has(p) || binary.has(p) || dirs.has(p);
     },
+    async fileStat(path) {
+      const p = norm(path);
+      const f = files.get(p);
+      if (f) return { size: f.text.length, mtime: f.mtime, dir: false };
+      if (binary.has(p)) return { size: binary.get(p)!.length, mtime: clock, dir: false };
+      return dirs.has(p) ? { size: 0, mtime: clock, dir: true } : null;
+    },
+    // Very large files are read by the desktop app's large-file core; the in-browser folder has none.
+    largeAvailable: async () => null,
+    largeHead: noLarge,
+    largeOpen: noLarge,
+    largeInfo: noLarge,
+    largeRows: noLarge,
+    largeRowRaw: noLarge,
+    largeCell: noLarge,
+    largeFilter: noLarge,
+    largeSort: noLarge,
+    largeClearView: noLarge,
+    largeStats: noLarge,
+    largeJob: noLarge,
+    largeCancelJob: noLarge,
+    largeSave: noLarge,
+    largeRefresh: noLarge,
+    largeClose: async () => {},
     async mkdir(path) {
       dirs.add(norm(path));
       addDirs(norm(path));
