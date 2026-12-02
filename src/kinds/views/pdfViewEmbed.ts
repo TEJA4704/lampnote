@@ -11,7 +11,7 @@
 import type { Doc } from '../../app/docs';
 import { emit, on } from '../../app/bus';
 import { backend } from '../../backend/api';
-import { isDark } from '../../app/settings';
+import { isDark, settings } from '../../app/settings';
 import { h } from '../../ui/dom';
 import { confirmDialog, toast } from '../../ui/overlays';
 import type { RichView } from '../host';
@@ -98,10 +98,53 @@ export function createEmbedPdfView(doc: Doc): RichView {
     element.src = new File([(await bytesOf()) as BlobPart], doc.title, { type: 'application/pdf' });
   }
 
+  function screen(v: any, dir: 1 | -1) {
+    const s = v.get('stage');
+    const height = s.getViewportSize?.()?.height ?? host.clientHeight;
+    s.scrollBy({ top: dir * Math.max(100, height * 0.9) });
+  }
+
+  // The page's colours, from Lampnote's own choice (pdfTint). EmbedPDF has no way to draw a page
+  // in other colours (its PDFium can, but its API does not offer it), so the page pictures are
+  // coloured after they are drawn: "the theme's colours" maps the page's lightness onto the
+  // theme's text colour (dark parts) and background (light parts), a duotone; pictures in the
+  // page are coloured too, unlike PDF.js's page colours. The filter is put inside the viewer's
+  // own (open) shadow root, the only place that reaches its page pictures.
+  function applyPageColours() {
+    const sr: ShadowRoot | null = element?.shadowRoot ?? null;
+    if (!sr) return;
+    sr.querySelector('#lampnote-page-colours')?.remove();
+    const tint = settings.pdfTint;
+    if (tint === 'paper') return;
+    const probe = h('span', { style: { position: 'absolute', visibility: 'hidden', color: 'var(--text)', background: 'var(--bg)' } });
+    (document.querySelector('.app') ?? document.body).append(probe);
+    const cs = getComputedStyle(probe);
+    const rgb = (c: string) => (/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)/.exec(c)?.slice(1, 4).map((v) => Number(v) / 255) ?? [0, 0, 0]) as number[];
+    const fg = rgb(cs.color);
+    const bg = rgb(cs.backgroundColor);
+    probe.remove();
+    const css =
+      tint === 'theme'
+        ? 'filter: url(#lampnote-duotone);'
+        : tint === 'dark'
+          ? 'filter: invert(0.9) hue-rotate(180deg);'
+          : 'filter: sepia(0.35) brightness(0.97);';
+    const box = document.createElement('div');
+    box.id = 'lampnote-page-colours';
+    box.innerHTML =
+      `<style>img[src^="blob:"] { ${css} }</style>` +
+      `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="lampnote-duotone" color-interpolation-filters="sRGB">` +
+      `<feColorMatrix type="matrix" values="0.2126 0.7152 0.0722 0 0 0.2126 0.7152 0.0722 0 0 0.2126 0.7152 0.0722 0 0 0 0 0 1 0"/>` +
+      `<feComponentTransfer><feFuncR type="table" tableValues="${fg[0]} ${bg[0]}"/><feFuncG type="table" tableValues="${fg[1]} ${bg[1]}"/><feFuncB type="table" tableValues="${fg[2]} ${bg[2]}"/></feComponentTransfer>` +
+      `</filter></svg>`;
+    sr.append(box);
+  }
+
   async function start() {
     const { default: EmbedPDF } = await import('@embedpdf/viewer');
     if (destroyed) return;
-    const src = new File([(await bytesOf()) as BlobPart], doc.title, { type: 'application/pdf' });
+    // The bytes go to the engine's worker as they are (transferred, not copied).
+    const src = await bytesOf();
     (window as any).__epdfTrial.bytesRead = Math.round(performance.now() - t0);
     element = EmbedPDF.init({
       target: host,
@@ -114,10 +157,19 @@ export function createEmbedPdfView(doc: Doc): RichView {
         // A PDF's own scripts never run in Lampnote (they are off by default; said here too).
         actions: { javascript: { enabled: false } },
       },
-      commands: [{ id: 'lampnote:save', label: 'Save', icon: 'save', shortcut: 'Mod+S', run: () => void save() }],
+      commands: [
+        { id: 'lampnote:save', label: 'Save', icon: 'save', shortcut: 'Mod+S', run: () => void save() },
+        // Its own page keys are the arrows, Home and End; a screen at a time is added, as in
+        // every reader (and in Lampnote's PDF.js view).
+        { id: 'lampnote:screen-down', label: 'Next screen', shortcut: 'PageDown', run: ({ viewer: v }: any) => screen(v, 1) },
+        { id: 'lampnote:screen-up', label: 'Previous screen', shortcut: 'PageUp', run: ({ viewer: v }: any) => screen(v, -1) },
+        { id: 'lampnote:screen-space', label: 'Next screen', shortcut: 'Space', run: ({ viewer: v }: any) => screen(v, 1) },
+        { id: 'lampnote:screen-shift-space', label: 'Previous screen', shortcut: 'Shift+Space', run: ({ viewer: v }: any) => screen(v, -1) },
+      ],
       layout: (layout: any) => layout.replace('document:download', 'lampnote:save'),
       onReady: (v: any) => {
         viewer = v;
+        applyPageColours();
         stops.push(
           v.documents.onOpened(({ documentId }: any) => {
             docId = documentId;
@@ -152,7 +204,12 @@ export function createEmbedPdfView(doc: Doc): RichView {
   }
 
   const offs = [
-    on('theme', () => element && (element.theme = themeOf())),
+    on('theme', () => {
+      if (!element) return;
+      element.theme = themeOf();
+      applyPageColours();
+    }),
+    on('settings', (k: string) => k === 'pdfTint' && applyPageColours()),
     on('reader:changed', (d: Doc) => {
       if (d !== doc || changed || !element) return;
       void reopen();
