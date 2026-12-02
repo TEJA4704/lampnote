@@ -1159,6 +1159,129 @@ button.way-part:hover {
    style calculation in the page merely by being in it, so those rules are added only while a pen
    or Find is in use (src/kinds/highlightStyles.ts). */
 
+/* ---------- the value bar: all of the cell or value in hand, and where it is ---------- */
+.vb {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 3px 12px;
+  border-bottom: 1px solid var(--tv-line);
+  background: color-mix(in srgb, var(--surface) 35%, var(--bg));
+  font: 13px var(--font-ui);
+}
+.vb[hidden] {
+  display: none;
+}
+.vb-where,
+.vb-jump {
+  flex: none;
+  max-width: 42%;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--muted);
+  font: 12px var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vb-where {
+  cursor: pointer;
+}
+.vb-where:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.vb-jump {
+  width: 150px;
+  outline: none;
+  color: var(--text);
+  border-color: var(--accent);
+}
+.vb-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: 13px var(--font-mono);
+  text-overflow: ellipsis;
+}
+.vb-value:not([readonly]):hover {
+  border-color: var(--border);
+}
+.vb-value:not([readonly]):focus {
+  border-color: var(--accent);
+  background: var(--bg);
+}
+.vb-value::placeholder {
+  color: var(--quiet);
+}
+.vb-raw {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 5px;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+  font: 13px var(--font-mono);
+}
+.vb-mark {
+  color: var(--accent);
+  font-weight: 700;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-radius: 3px;
+  padding: 0 2px;
+  margin: 0 1px;
+}
+/* In a table the bar's value is in the table's own type; where it is "as written" it stays in fixed-width letters. */
+.tv:not(.tree):not(.lv):not(.sheet-view) .vb-value {
+  font-family: var(--font-ui);
+}
+.vb-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--quiet);
+  font: 11.5px var(--font-ui);
+  cursor: pointer;
+}
+.vb-toggle:hover {
+  color: var(--text);
+}
+.vb-toggle.on {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.vb-toggle[hidden],
+.vb-where[hidden],
+.vb-jump[hidden],
+.vb-value[hidden],
+.vb-raw[hidden] {
+  display: none;
+}
+.vb-facts {
+  flex: none;
+  color: var(--quiet);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 /* ---------- find in a view that draws all its text (a web page, changes) ---------- */
 .find-bar {
   position: absolute;

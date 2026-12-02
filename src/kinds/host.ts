@@ -154,7 +154,7 @@ export function focusDoc(doc: Doc) {
 export function commitRichEdits() {
   const a = document.activeElement as HTMLElement | null;
   if (!a?.matches) return;
-  if (a.matches('.tv-edit, .tree-edit, .sheet-edit, .lv-edit')) a.blur();
+  if (a.matches('.tv-edit, .tree-edit, .sheet-edit, .lv-edit, .vb-value')) a.blur();
   else if (a.matches('.tv-card-text') && !(a as HTMLTextAreaElement).readOnly) a.closest('.tv-card')?.querySelector<HTMLButtonElement>('button.primary')?.click();
 }
 

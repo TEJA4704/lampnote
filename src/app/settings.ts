@@ -42,6 +42,8 @@ export interface Settings {
   focusMode: boolean;
   typewriter: boolean;
   calmChrome: boolean;
+  /** The line above a table, a tree, a sheet of settings or a log that shows the whole value in hand. */
+  valueBar: boolean;
   showAuthorship: boolean;
   lineNumbersInSource: boolean;
   defaultEol: 'lf' | 'crlf';
@@ -115,6 +117,7 @@ export const defaults: Settings = {
   focusMode: false,
   typewriter: false,
   calmChrome: true,
+  valueBar: true,
   showAuthorship: true,
   lineNumbersInSource: true,
   defaultEol: 'lf',

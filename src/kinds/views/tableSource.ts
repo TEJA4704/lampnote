@@ -75,6 +75,8 @@ export interface RowSource {
   placeOf(at: number): number | null;
   /** The shown row holding a place, or null when it is not shown (a filter hides it). */
   rowOfPlace(place: number): number | null;
+  /** A cell exactly as the file has it written (its quotes and escapes), for the value bar. Null while it is being read. */
+  rawCell(at: number, col: number): Promise<string | null>;
   /** Whether the person can say if the first row holds the column names (not for JSON lines). */
   canSetHeader(): boolean;
   setHeader(on: boolean): Promise<void>;
@@ -262,6 +264,17 @@ function statsOf(values: string[]): Stats {
   return s;
 }
 
+/** One cell of a row exactly as it is written: with its quotes (CSV) or as its JSON text (JSON lines). */
+function rawCellOf(raw: string, col: number, kind: 'csv' | 'jsonl', cols: string[], d: Dialect | null): string {
+  if (kind === 'jsonl') {
+    const f = (jsonFields(raw) ?? []).find((x) => x.key === cols[col]);
+    return f ? raw.slice(f.from, f.to) : '';
+  }
+  if (!d) return '';
+  const spans = splitLine(raw, d);
+  return col < spans.length ? raw.slice(spans[col].from, spans[col].to) : '';
+}
+
 function emptyRowText(d: Dialect | null, ncols: number, kind: 'csv' | 'jsonl'): string {
   if (kind === 'jsonl') return '{}';
   return Array(Math.max(1, ncols)).fill('').join(d?.delimiter ?? ',');
@@ -438,6 +451,10 @@ export class TextTableSource implements RowSource {
   }
   async fullCell(at: number, col: number) {
     return this.cellsOf(this.fileRow(at))[col] ?? '';
+  }
+  async rawCell(at: number, col: number) {
+    if (at < 0 || at >= this.count()) return null;
+    return rawCellOf(this.rawRow(this.fileRow(at)), col, this.kind, this.cols, this.dialect);
   }
   async filter(query: string, column: number, cs: boolean) {
     this.viewQuery = query ? { query, column, cs } : null;
@@ -819,6 +836,17 @@ export class LargeTableSource implements RowSource {
       return;
     }
     toggleDeleteRow(this.doc, g.fileRow!);
+  }
+
+  async rawCell(at: number, col: number) {
+    const g = this.rowAt(at);
+    if (!g) return null;
+    let raw: string;
+    if (g.state === 'new') {
+      const [after, index] = g.key.slice(1).split(':').map(Number);
+      raw = this.st.inserted.get(after)?.[index] ?? '';
+    } else raw = await this.rawOf(g.fileRow!);
+    return rawCellOf(raw, col, this.kind, this.cols, this.st.dialect);
   }
 
   async fullCell(at: number, col: number) {

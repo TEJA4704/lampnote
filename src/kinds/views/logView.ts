@@ -18,6 +18,7 @@ import { LOG_LEVEL, LOG_TIME } from '../kinds';
 import { isLarge, largeOf, onLargeChange, replaceRow, runJob, undoLarge, redoLarge, editCount } from '../large';
 import type { RichView } from '../host';
 import { mapStrip, type MapBand, type MapMark } from './mapStrip';
+import { valueBar } from './valueBar';
 import { wayMarks } from '../places';
 
 const LINE_H = 24;
@@ -217,7 +218,32 @@ function makeView(doc: Doc, isLog: boolean): RichView {
   const scroller = h('div', { class: 'lv-scroller', tabindex: '0', role: 'log', 'aria-label': isLog ? 'Log' : 'Lines' }, canvas);
   const map = mapStrip({ onSeek: (f) => setTop(f * maxTop()), label: (f) => labelAt(f) });
   const body = h('div', { class: 'tv-body' }, scroller, map.el);
-  const el = h('div', { class: 'tv lv' + (isLog ? ' is-log' : '') }, bar, busyBar, body);
+  const vbar = valueBar({ back: () => scroller.focus() });
+  const el = h('div', { class: 'tv lv' + (isLog ? ' is-log' : '') }, bar, busyBar, vbar.el, body);
+
+  // ---- the value bar: the whole of the line in hand (lines are cut at the window's edge) ----
+  let barSig = '';
+  function paintBar() {
+    if (large) {
+      const r = largeLine(active);
+      const edited = r ? large.replaced.get(r.row) : undefined;
+      const line = edited ?? r?.text ?? '';
+      const sig = r ? `${r.row}:${line.length}:${line.slice(0, 120)}` : 'none';
+      if (sig === barSig) return;
+      barSig = sig;
+      if (!r) return vbar.show(null);
+      vbar.show({ where: `Line ${(r.row + 1).toLocaleString()}`, value: stripAnsi(line) + (r.rowCut && edited === undefined ? ' …' : ''), raw: line, hint: 'Double-click the line to change it.' });
+      return;
+    }
+    const e = shown[active];
+    const sig = e ? `${e.line}:${e.lines}:${lines.length}` : 'none';
+    if (sig === barSig) return;
+    barSig = sig;
+    if (!e) return vbar.show(null);
+    const all = lines.slice(e.line, e.line + e.lines).map((l) => l.replace(/\r$/, ''));
+    const where = `Line ${(e.line + 1).toLocaleString()}${e.lines > 1 ? `–${(e.line + e.lines).toLocaleString()}` : ''}${e.p.time ? ' · ' + e.p.time : ''}`;
+    vbar.show({ where, value: e.repeat > 1 ? all[0] : all.join('\n'), hint: 'A log is for reading here. The Text view (Ctrl+/) changes it.' });
+  }
   const pool: HTMLElement[] = [];
 
   const viewH = () => scroller.clientHeight;
@@ -381,6 +407,7 @@ function makeView(doc: Doc, isLog: boolean): RichView {
       rowEl.classList.toggle('here', at === active);
     }
     paintStatus();
+    paintBar();
     const total = Math.max(1, count() * LINE_H);
     const way = wayMarks(doc, wayFraction, `${count()}:${word}:${[...levels].join()}:${open.size}:${large?.info.generation ?? ''}`);
     map.update(top / total, Math.min(1, viewH() / total), way.length ? [...marks, ...way] : marks, bands);
@@ -702,6 +729,7 @@ function makeView(doc: Doc, isLog: boolean): RichView {
       offLarge();
       offGrown();
       offReloaded();
+      vbar.destroy();
       offWay.forEach((f) => f());
       cancelAnimationFrame(frame);
     },

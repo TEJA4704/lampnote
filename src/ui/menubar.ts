@@ -155,6 +155,7 @@ const MENUS: TopMenu[] = [
             t('view.source', 'Source view (plain Markdown)', () => mode() === 'source'),
           ]),
       c('view.showAs'),
+      t('view.valueBar', 'Value bar (the whole cell or value in hand)', () => settings.valueBar),
       'sep',
       {
         label: 'Finding your way',

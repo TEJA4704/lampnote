@@ -610,6 +610,7 @@ function registerCoreCommands() {
     },
 
     { id: 'view.sidebar', title: 'Show or hide the sidebar', group: 'View', keys: 'Ctrl+\\', run: () => setSetting('sidebar', !settings.sidebar) },
+    { id: 'view.valueBar', title: 'Show or hide the value bar (above tables, trees, settings and logs)', group: 'View', run: () => setSetting('valueBar', !settings.valueBar) },
     {
       id: 'view.mode',
       title: '_Set view mode',

@@ -12,6 +12,7 @@ import { clear, h, icon } from '../../ui/dom';
 import { toast } from '../../ui/overlays';
 import type { RichView } from '../host';
 import { mapStrip, type MapBand } from './mapStrip';
+import { valueBar } from './valueBar';
 import { wayMarks } from '../places';
 import { SECRET } from '../secrets';
 
@@ -272,7 +273,29 @@ export function createSettingsView(doc: Doc): RichView {
   const scroller = h('div', { class: 'sheet-scroller' }, sheet);
   const map = mapStrip({ onSeek: (f) => (scroller.scrollTop = f * (scroller.scrollHeight - scroller.clientHeight)), label: (f) => sectionAt(f) });
   const body = h('div', { class: 'tv-body' }, scroller, map.el);
-  const el = h('div', { class: 'tv sheet-view' }, bar, body);
+  const vbar = valueBar({ back: () => sheet.focus({ preventScroll: true }) });
+  const el = h('div', { class: 'tv sheet-view' }, bar, vbar.el, body);
+
+  // ---- the value bar: the whole value of the setting in hand, and where it is ----
+  function paintBar() {
+    const set = byId.get(activeKey);
+    if (!set) return vbar.show(null);
+    const id = activeKey;
+    const sec = sections.find((s) => s.settings.includes(set));
+    const where = [sec?.name, ...set.path, set.key].filter(Boolean).join(' › ');
+    const hidden = SECRET.test(set.key) && !!set.value && !revealed.has(id);
+    if (hidden) return vbar.show({ where, value: '•'.repeat(8), facts: 'a secret, hidden', hint: 'A secret, hidden until asked for. The eye beside it in the sheet shows it.' });
+    const onOff = BOOL.test(set.value) && !set.multi;
+    const canEdit = !readOnly && !set.multi && !onOff;
+    vbar.show({
+      where,
+      value: set.value,
+      raw: set.raw,
+      // Looked up again when it is stored: the place of the value moves when another one above it changes.
+      commit: canEdit ? (v) => setValue(byId.get(id) ?? set, v) : undefined,
+      hint: readOnly ? 'This is the reading view. Switch to the sheet to change it.' : onOff ? 'An on/off setting: its switch in the sheet changes it (or the space bar).' : 'This value spans several lines. Change it in the Source view.',
+    });
+  }
 
   function sectionAt(f: number): string {
     const y = f * scroller.scrollHeight;
@@ -342,6 +365,7 @@ export function createSettingsView(doc: Doc): RichView {
     statusText.textContent = `${total} setting${total === 1 ? '' : 's'} in ${named} section${named === 1 ? '' : 's'}`;
     if (hadKeyboard) sheet.focus({ preventScroll: true });
     paintMap();
+    paintBar();
   }
   // What is drawn now: the rows in order, what each was drawn from, and where each starts in the text.
   let drawnShape = '\u0000';
@@ -399,6 +423,7 @@ export function createSettingsView(doc: Doc): RichView {
       activeKey = id;
       sheet.querySelectorAll('.sheet-row.here').forEach((x) => x.classList.remove('here'));
       r.classList.add('here');
+      paintBar();
       emit('rich:where', doc);
     });
     r.addEventListener('dblclick', () => editRow(now(), r, secret));
@@ -452,6 +477,7 @@ export function createSettingsView(doc: Doc): RichView {
     activeKey = r.dataset.id ?? '';
     sheet.querySelectorAll('.sheet-row.here').forEach((x) => x.classList.remove('here'));
     r.classList.add('here');
+    paintBar();
     r.scrollIntoView({ block: 'nearest' });
     emit('rich:where', doc);
   }
@@ -520,6 +546,7 @@ export function createSettingsView(doc: Doc): RichView {
       return true;
     },
     destroy() {
+      vbar.destroy();
       offWay.forEach((f) => f());
     },
     // The section (and the nesting inside it) of the setting at the top, once its title has scrolled away.
@@ -550,6 +577,7 @@ export function createSettingsView(doc: Doc): RichView {
       sheet.querySelectorAll('.sheet-row.here').forEach((x) => x.classList.remove('here'));
       r.classList.add('here');
       activeKey = r.dataset.id ?? '';
+      paintBar();
     },
   } as RichView;
 

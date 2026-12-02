@@ -165,7 +165,8 @@ The plan is `apps/LAMPNOTE_TEXT_FORMATS_PLAN.md` (outside this repository). Lamp
 
 - **Show as…** (View menu, or click the kind's name in the status bar): see a file as another kind, for example `notes.txt` as Markdown. Only the view changes; the choice is kept per file in the private store (`kinds`).
 - Format and Insert menus are Markdown only and are greyed for other kinds (`setCommandGate` in `src/main.ts`).
-- A file that is not text (it holds NUL bytes or many control characters) is not opened, and the toast says so.
+- A file that is not text (it holds NUL bytes or many control characters) is not opened, and the toast says so. Under a name that says "table" or "JSON" it is shown as plain text, byte for byte.
+- **The value bar** (`src/kinds/views/valueBar.ts`; View → Value bar, on by default): one line above a table, a tree, a settings sheet and a log, asked for by the owner on 2 Dec 2026 ("like the formula bar in Excel"). Left: where the thing in hand is (row and column, the path in a tree, section and key, line and time); in a table a click there takes a row number to go to. Middle: the whole value, however long, to be changed there (Enter stores, Esc leaves; several lines open the view's larger box). "As written" shows the value exactly as the file has it (quotes, escapes) with a mark for each character nobody sees: a space at an edge, a tab, a no-break space. Right: what it reads as and how long it is. Each view hands the bar the way to store (`commit`), made when the value is shown, so the typing goes to the cell or key that was in hand when it began (`cellRef` in `tableView.ts` is shared with the box in the cell). A secret is not shown in the bar either. `scripts/probes/p24-value-bar.mjs`, 28 checks.
 - Typing in big files just under the 24 MB line, measured 2 Dec 2026 (`scripts/perf-text.mjs`; two screen frames, about 16 to 33 ms, are part of every figure): a 22 MB text file 24 ms per letter (worst 34 ms), a 21 MB CSV in Source 24 ms (worst 34 ms), a 17 MB log in Text 23 ms (worst 27 ms; it was 390 ms before the fix under "Things that bit once"). The longest the window stood still after a pause in typing: 33 ms.
 
 ### Very large files (over 24 MB): the Rust core
@@ -245,7 +246,7 @@ Known and left as they are:
 
 ## The second sweep: the views that are not Markdown (2 Dec 2026)
 
-At its end, on 2 Dec 2026: 83 of 83 checks of `npm run test:app` and all 797 checks in the 33 probes; the packaged 1.0.0 passed the 83 and eleven of the probes (313 checks).
+At its end, on 2 Dec 2026: 83 of 83 checks of `npm run test:app` and all 797 checks in the 33 probes; the packaged 1.0.0 passed the 83 and eleven of the probes (313 checks). The value bar added `p24` the same evening: 825 checks in 34 probes.
 
 After 1.0.0 was built the owner asked for the same sweep over the new work: ten families of faults in tables, trees, the settings sheet, logs, web pages, pictures, changes and very large files. The method was the same as the day before, with one step added in front: every view's code was read line by line first, and each suspicion written down was then confirmed (or dropped) by a probe that uses a real mouse and real keys. About a third of the faults were found by reading, the rest by the probes. `scripts/lib/rich.mjs` holds the helpers these probes share (a cell by its text, a row's number, a menu entry, a double-click at a person's speed and one made within a single screen frame).
 

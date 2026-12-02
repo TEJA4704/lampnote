@@ -16,6 +16,7 @@ import type { RichView } from '../host';
 import type { ColumnType } from '../csv';
 import { LargeTableSource, TextTableSource, type GridRow, type RowSource } from './tableSource';
 import { mapStrip, type MapMark } from './mapStrip';
+import { valueBar, type BarValue } from './valueBar';
 import { wayMarks } from '../places';
 
 const ROW_H = 30;
@@ -58,7 +59,8 @@ export function createTableView(doc: Doc): RichView {
     label: (fraction) => `Row ${(Math.floor(fraction * Math.max(0, source.count() - 1)) + 1).toLocaleString()}`,
   });
   const body = h('div', { class: 'tv-body' }, scroller, map.el);
-  const el = h('div', { class: 'tv' }, toolbar, busyBar, body);
+  const bar = valueBar({ back: () => scroller.focus(), jump: { hint: 'Row number…', go: (text) => jumpToRow(text) } });
+  const el = h('div', { class: 'tv' }, toolbar, busyBar, bar.el, body);
 
   // ---- state ----
   let top = 0; // pixels scrolled from the first data row
@@ -237,6 +239,7 @@ export function createTableView(doc: Doc): RichView {
     }, `${count}:${source.viewActive()}`);
     map.update(top / total, Math.min(1, viewH() / total), way.length ? [...(source.marks() as MapMark[]), ...way] : (source.marks() as MapMark[]));
     paintStatus();
+    paintBar();
     if (editor) placeEditor();
   }
 
@@ -393,6 +396,83 @@ export function createTableView(doc: Doc): RichView {
     schedule();
   }
 
+  /**
+   * A cell remembered by itself, for a box that stores its text later (the box in the cell, the
+   * value bar): its place, and what its row holds. Another program may add or remove rows above
+   * it while the box is open, and "row 7" is then a different row; `store` finds the row again
+   * by what it held, or leaves the cell alone and says so.
+   */
+  function cellRef(at0: number, col: number, r: GridRow) {
+    const rowWas = r.cells.join('\u0001');
+    const sameRow = (at: number) => {
+      const now = current(at);
+      return !!now && now.cells.join('\u0001') === rowWas;
+    };
+    const ref = {
+      at: at0,
+      col,
+      key: r.key,
+      /** Where the row is now: where it was, or the one row near it that holds the same cells. */
+      find(): number | null {
+        if (current(ref.at)?.key === ref.key && sameRow(ref.at)) return ref.at;
+        const hits: number[] = [];
+        for (let at = Math.max(0, ref.at - 200); at < Math.min(source.count(), ref.at + 200) && hits.length < 2; at++) if (sameRow(at)) hits.push(at);
+        return hits.length === 1 ? hits[0] : null;
+      },
+      store(v: string) {
+        const at = ref.find();
+        if (at !== null) {
+          setValue(at, ref.col, v);
+          ref.at = at;
+        } else {
+          navigator.clipboard?.writeText(v).catch(() => {});
+          toast('The rows changed while you were typing (another program rewrote the file), so that cell was left as it was. What you typed is on the clipboard.', undefined, 9000);
+        }
+      },
+    };
+    return ref;
+  }
+
+  // ---- the value bar: all of the cell in hand, and where it is ----
+  let barSig = '';
+  function paintBar() {
+    const r = current(active.at);
+    const cols = source.columns();
+    if (!r || !cols.length) {
+      if (barSig !== 'none') bar.show(null);
+      barSig = 'none';
+      return;
+    }
+    const col = Math.min(active.col, cols.length - 1);
+    const shown = r.cells[col] ?? '';
+    const sig = `${active.at}:${col}:${r.key}:${r.state}:${readOnly}:${shown.length}:${shown.slice(0, 200)}:${cols[col]}`;
+    if (sig === barSig) return;
+    barSig = sig;
+    const num = r.state === 'new' ? 'New row' : `Row ${((r.fileRow ?? 0) + (source.hasHeader() && source.kind === 'csv' ? 0 : 1)).toLocaleString()}`;
+    const ref = cellRef(active.at, col, r);
+    const canEdit = !readOnly && !r.damaged && r.state !== 'deleted';
+    const make = (value: string, raw?: string): BarValue => ({
+      where: `${num} · ${cols[col]}`,
+      value,
+      raw,
+      commit: canEdit ? (v) => ref.store(v) : undefined,
+      hint: readOnly ? 'This is the reading view. Switch to the table to change it.' : r.damaged ? 'This row holds bytes that are not text, so it is left as it is.' : r.state === 'deleted' ? 'This row is marked to be removed.' : undefined,
+      open: () => showCard(ref.at, ref.col, canEdit),
+    });
+    bar.show(make(shown));
+    // The whole value (a long cell is cut short in the table) and the cell as the file has it written.
+    Promise.all([r.cut[col] ? source.fullCell(active.at, col).catch(() => shown) : shown, source.rawCell(active.at, col).catch(() => null)]).then(([full, raw]) => {
+      if (barSig !== sig) return;
+      if (full !== shown || (raw !== null && raw !== full)) bar.show(make(full, raw ?? undefined));
+    });
+  }
+  function jumpToRow(text: string) {
+    const n = parseInt(text.replace(/[^\d]/g, ''), 10);
+    if (!Number.isFinite(n) || n < 1) return toast('Type the number of a row, as shown at the left of the table.');
+    if (source.viewActive()) return toast('Rows are filtered or sorted now. Show all rows first, then go to a row by its number.');
+    move(n - 1, active.col);
+  }
+
   // ---- editing a cell ----
   function startEdit(first?: string) {
     if (readOnly) return toast('This is the reading view. Switch to the table to edit.');
@@ -406,19 +486,7 @@ export function createTableView(doc: Doc): RichView {
     // cell before this box loses the keyboard; the typing must still go where it was typed.
     // …and by what its row holds: another program may add or remove rows above it while the box
     // is open, and "row 7" is then a different row.
-    const cell = { at: active.at, col: active.col, key: r.key };
-    const rowWas = r.cells.join('\u0001');
-    const sameRow = (at: number) => {
-      const now = current(at);
-      return !!now && now.cells.join('\u0001') === rowWas;
-    };
-    /** Where the row is now: where it was, or the one row near it that holds the same cells. */
-    const findRow = (): number | null => {
-      if (current(cell.at)?.key === cell.key && sameRow(cell.at)) return cell.at;
-      const hits: number[] = [];
-      for (let at = Math.max(0, cell.at - 200); at < Math.min(source.count(), cell.at + 200) && hits.length < 2; at++) if (sameRow(at)) hits.push(at);
-      return hits.length === 1 ? hits[0] : null;
-    };
+    const cell = cellRef(active.at, active.col, r);
     editing = cell;
     editor = input;
     canvas.append(input);
@@ -435,16 +503,7 @@ export function createTableView(doc: Doc): RichView {
       editor = null;
       editing = null;
       input.remove();
-      if (save && v !== shown && v !== value) {
-        const at = findRow();
-        if (at !== null) {
-          setValue(at, cell.col, v);
-          cell.at = at;
-        } else {
-          navigator.clipboard?.writeText(v).catch(() => {});
-          toast('The rows changed while you were typing (another program rewrote the file), so that cell was left as it was. What you typed is on the clipboard.', undefined, 9000);
-        }
-      }
+      if (save && v !== shown && v !== value) cell.store(v);
       if (then) {
         scroller.focus();
         then();
@@ -754,6 +813,7 @@ export function createTableView(doc: Doc): RichView {
     find,
     destroy() {
       off();
+      bar.destroy();
       offWay.forEach((f) => f());
       source.dispose();
       cancelAnimationFrame(frame);

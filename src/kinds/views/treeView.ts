@@ -8,6 +8,7 @@ import { clear, h, icon } from '../../ui/dom';
 import { openMenu, promptDialog, toast } from '../../ui/overlays';
 import type { RichView } from '../host';
 import { mapStrip, type MapBand, type MapMark } from './mapStrip';
+import { valueBar } from './valueBar';
 import { wayMarks } from '../places';
 import { ParseError, escapeXml, jsonText, parseJson, parseXml, type TreeNode } from './treeParse';
 
@@ -117,7 +118,8 @@ function makeTree(doc: Doc, lang: 'json' | 'xml'): RichView {
   const scroller = h('div', { class: 'tree-scroller', tabindex: '0', role: 'tree', 'aria-label': lang === 'json' ? 'JSON data' : 'XML' }, canvas);
   const map = mapStrip({ onSeek: (f) => setTop(f * maxTop()), label: (f) => labelOf(flat[Math.floor(f * Math.max(0, flat.length - 1))]) });
   const body = h('div', { class: 'tv-body' }, scroller, map.el);
-  const el = h('div', { class: 'tv tree tree-' + lang }, bar, problem, body);
+  const vbar = valueBar({ back: () => scroller.focus() });
+  const el = h('div', { class: 'tv tree tree-' + lang }, bar, problem, vbar.el, body);
   const pool: HTMLElement[] = [];
 
   const viewH = () => scroller.clientHeight;
@@ -262,6 +264,7 @@ function makeTree(doc: Doc, lang: 'json' | 'xml'): RichView {
     if (!el.isConnected) return;
     if (!root) {
       drawText();
+      paintBar();
       return;
     }
     top = Math.max(0, Math.min(top, maxTop()));
@@ -310,6 +313,51 @@ function makeTree(doc: Doc, lang: 'json' | 'xml'): RichView {
       emit('rich:where', doc);
     }
     statusText.textContent = `${nodes.toLocaleString()} ${lang === 'json' ? 'values' : 'parts'}${query ? ` · ${marks.length.toLocaleString()} found` : ''}`;
+    paintBar();
+  }
+
+  // ---- the value bar: the whole value of the part in hand, and its path ----
+  let barSig = '';
+  function paintBar() {
+    const node = flat[active];
+    if (!node) {
+      if (barSig !== 'none') vbar.show(null);
+      barSig = 'none';
+      return;
+    }
+    const sig = `${gen}:${active}:${node.from}:${node.to}:${readOnly}`;
+    if (sig === barSig) return;
+    barSig = sig;
+    const where = labelOf(node);
+    const g = gen;
+    // A change made here goes to the part that was in hand when typing began; if the file was read
+    // again meanwhile (another change), its places are not true any more and nothing is written.
+    const fresh = (write: () => void) => (g === gen ? write() : toast('The file changed while you were typing, so that value was left as it was.'));
+    const kid = textOnly(node) ? node.children![0] : null;
+    const leaf = kid ?? (node.children ? null : node);
+    if (!leaf) {
+      const k = node.children!.length;
+      const what = lang === 'json' ? (node.type === 'object' ? `{ ${k} key${k === 1 ? '' : 's'} }` : `[ ${k} item${k === 1 ? '' : 's'} ]`) : `${k} inside`;
+      vbar.show({ where, value: what, facts: node.type === 'array' ? 'a list' : lang === 'json' ? 'a group of keys' : 'an element', hint: 'This part holds others. Unfold it and take one of them in hand to change it.' });
+      return;
+    }
+    const written = text.slice(leaf.from, leaf.to);
+    const canEdit = !readOnly && (lang === 'json' || leaf.type === 'text');
+    vbar.show({
+      where,
+      value: leaf.value ?? '',
+      raw: written,
+      commit: canEdit
+        ? (v) =>
+            fresh(() => {
+              // A value written with Windows line ends keeps them.
+              if (lang === 'json') change(leaf.from, leaf.to, jsonText(v, leaf.type === 'string'));
+              else change(leaf.from, leaf.to, leaf.key === '#cdata' ? v.replace(/\]\]>/g, ']]]]><![CDATA[>') : escapeXml(v, false, written));
+            })
+        : undefined,
+      hint: readOnly ? 'This is the reading view. Switch to the tree to change it.' : 'Comments and declarations are changed in the Source view.',
+      open: () => editValue(node),
+    });
   }
 
   function drawJson(rowEl: HTMLElement, node: TreeNode, open: boolean) {
@@ -623,6 +671,7 @@ function makeTree(doc: Doc, lang: 'json' | 'xml'): RichView {
     find,
     destroy() {
       cancelAnimationFrame(frame);
+      vbar.destroy();
       offWay.forEach((f) => f());
     },
     // The parts that hold the row at the top, which have scrolled out of sight.
