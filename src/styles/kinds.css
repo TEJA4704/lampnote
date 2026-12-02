@@ -1589,7 +1589,7 @@ html.reading-full .app {
   text-decoration: line-through;
 }
 
-/* TRIAL (branch embedpdf-trial): EmbedPDF 3.5's viewer fills the PDF's tab. */
+/* The PDF viewer (EmbedPDF) fills the tab; it draws its own bars. */
 .epdf-view .epdf-host {
   flex: 1 1 auto;
   min-height: 0;

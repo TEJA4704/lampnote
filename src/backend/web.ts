@@ -167,6 +167,9 @@ export function createWebBackend(): Backend {
     pdfGoBack: async () => {
       throw new Error('PDFs are changed by the desktop app only.');
     },
+    pdfRangeUrl: async () => {
+      throw new Error('Only the desktop app has an address for a PDF.');
+    },
     pickPdf: async () => null,
     sevenOpen: async () => {
       throw new Error('7-Zip comics are opened by the desktop app only.');

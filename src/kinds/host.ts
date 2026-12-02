@@ -48,6 +48,8 @@ export interface RichView {
   save?(): Promise<boolean>;
   undo?(): void;
   redo?(): void;
+  /** Views with a full screen of their own (F11): into it, or out of it when it is on. */
+  fullScreen?(): void;
 }
 
 /** One part of "you are here": a name, and the place it starts (to go there with a click). */

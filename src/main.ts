@@ -674,7 +674,19 @@ function registerCoreCommands() {
     { id: 'view.authorship', title: 'Show or hide who wrote what', group: 'View', run: () => setSetting('showAuthorship', !settings.showAuthorship) },
     { id: 'view.narrow', title: 'Show only this section', group: 'View', keys: 'Ctrl+Shift+L', run: withView((v) => narrowToSection(v) || toast('Put the cursor under a heading first.')) },
     { id: 'view.widen', title: 'Show the whole document', group: 'View', run: withView((v) => v.dispatch({ effects: setNarrow.of(null) })) },
-    { id: 'view.fullscreen', title: 'Full screen', group: 'View', keys: 'F11', run: () => backend().setWindow({ fullscreen: true }) },
+    {
+      id: 'view.fullscreen',
+      title: 'Full screen',
+      group: 'View',
+      keys: 'F11',
+      // A view with a full screen of its own (a PDF: only the pages, Esc leaves) takes the key.
+      run: () => {
+        const d = active();
+        const own = d ? richViewOf(d)?.fullScreen : undefined;
+        if (own) own();
+        else void backend().setWindow({ fullscreen: true });
+      },
+    },
     { id: 'view.bigger', title: 'Larger text (document only)', group: 'View', run: () => setSetting('fontSize', Math.min(28, settings.fontSize + 1)) },
     { id: 'view.smaller', title: 'Smaller text (document only)', group: 'View', run: () => setSetting('fontSize', Math.max(12, settings.fontSize - 1)) },
     { id: 'view.syntaxHidden', title: 'Markdown symbols: hidden until the cursor is on them', group: 'View', run: () => setSetting('syntax', 'hidden') },

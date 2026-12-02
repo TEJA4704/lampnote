@@ -201,6 +201,11 @@ export interface Backend {
   pdfWriteNew(path: string, bytes: Uint8Array, source: string | null): Promise<{ size: number; mtime: number }>;
   /** Back to an earlier save (the file cut back to `size`); a copy of it as it was is kept in the data folder. */
   pdfGoBack(path: string, size: number, expect: { size: number; mtime: number }): Promise<{ size: number; mtime: number; kept: string }>;
+  /**
+   * An address of the app's own from which the PDF viewer fetches this PDF, streamed from the
+   * disk by the shell. Rejects where there is no shell (the browser preview): the bytes then.
+   */
+  pdfRangeUrl(path: string): Promise<string>;
   /** Windows' Open dialog for one PDF. */
   pickPdf(title?: string): Promise<string | null>;
   /** A comic packed with 7-Zip (.cb7): its pictures, decoded once by the native core. */

@@ -648,7 +648,8 @@ const api = {
       pdfRangeTokens.set(full, token);
       pdfRangeFiles.set(token, full);
     }
-    return `app://bundle/__pdfrange/${token}`;
+    // (The file's name ends the address: the viewer names the document after it.)
+    return `app://bundle/__pdfrange/${token}/${encodeURIComponent(path.basename(full))}`;
   },
   async pickPdf(title) {
     const r = await dialog.showOpenDialog(win, { title: title || 'Choose a PDF', properties: ['openFile'], filters: [{ name: 'PDF', extensions: ['pdf'] }] });
@@ -1040,7 +1041,7 @@ if (!app.requestSingleInstanceLock()) {
       // A PDF fetched by the PDF viewer: streamed from the disk, whole or a range of it. Only a
       // file handed out with pdfRangeUrl, by its random token.
       if (rel.startsWith('/__pdfrange/')) {
-        const file = pdfRangeFiles.get(rel.slice('/__pdfrange/'.length));
+        const file = pdfRangeFiles.get(rel.slice('/__pdfrange/'.length).split('/')[0]);
         if (!file) return new Response('Not found', { status: 404 });
         const st = await fsp.stat(file).catch(() => null);
         if (!st) return new Response('Not found', { status: 404 });

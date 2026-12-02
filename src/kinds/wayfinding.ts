@@ -436,7 +436,9 @@ function paintChip(doc: Doc) {
   const w = ways.get(doc);
   if (!w) return;
   const crumbs = doc.host.classList.contains('active') ? crumbsNow(doc) : [];
-  const sig = crumbs.map((c) => c.label + '@' + (c.at ?? '')).join('|');
+  // (A view that draws its own bars, as the PDF viewer does, says how tall they are.)
+  const own = richShown(doc) ? Number(richViewOf(doc)?.el.dataset.topBar) || 0 : 0;
+  const sig = crumbs.map((c) => c.label + '@' + (c.at ?? '')).join('|') + '#' + own;
   if (sig === w.chipSig) return;
   w.chipSig = sig;
   clear(w.chip);
@@ -444,7 +446,7 @@ function paintChip(doc: Doc) {
   if (!crumbs.length) return;
   // Below the bar of a table, tree or log; at the very top of the text.
   const bar = richShown(doc) ? (richViewOf(doc)?.el.querySelector<HTMLElement>('.tv-bar') ?? null) : null;
-  w.chip.style.top = (bar ? bar.offsetHeight + 8 : 8) + 'px';
+  w.chip.style.top = (own ? own + 8 : bar ? bar.offsetHeight + 8 : 8) + 'px';
   crumbs.slice(-5).forEach((c, i) => {
     if (i) w.chip.append(h('span', { class: 'way-sep', 'aria-hidden': 'true' }, '›'));
     const label = c.label.length > 48 ? c.label.slice(0, 46) + '…' : c.label;

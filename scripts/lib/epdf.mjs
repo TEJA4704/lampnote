@@ -1,0 +1,121 @@
+// Helpers for probes of the PDF view drawn by EmbedPDF's viewer. The viewer lives in a shadow
+// root (`<embedpdf-viewer>`), so its buttons and pages are found there; everything is then done
+// with the real mouse and the real keyboard.
+import { wait } from './launch.mjs';
+
+export function epdf(h) {
+  const L = (fn, a) => h.page.evaluate(fn, a);
+  /** Run `body` (a function body; `sr` is the viewer's shadow root, `a` the argument). */
+  const SR = (body, a) =>
+    L(
+      ([body, a]) => {
+        const el = document.querySelector('.editor-host.active embedpdf-viewer');
+        if (!el?.shadowRoot) return null;
+        return new Function('sr', 'a', body)(el.shadowRoot, a);
+      },
+      [body, a],
+    );
+  /** Run `body` with the viewer's own handle as `v` (reading what it knows; never to act for a person). */
+  const V = (body, a) =>
+    L(
+      ([body, a]) => {
+        const v = document.querySelector('.editor-host.active embedpdf-viewer')?.viewer;
+        if (!v) return null;
+        return new Function('v', 'a', body)(v, a);
+      },
+      [body, a],
+    );
+  const status = () => L(() => window.__lampnote.places.richViewOf(window.__lampnote.active())?.status?.() ?? '');
+  const view = (body, a) =>
+    L(
+      ([body, a]) => {
+        const v = window.__lampnote.places.richViewOf(window.__lampnote.active());
+        return v ? new Function('v', 'a', body)(v, a) : null;
+      },
+      [body, a],
+    );
+  async function until(fn, limit = 10000, step = 100) {
+    const t0 = Date.now();
+    for (;;) {
+      if (await fn()) return Date.now() - t0;
+      if (Date.now() - t0 > limit) return -1;
+      await wait(step);
+    }
+  }
+  const NAME = `(b) => (b.getAttribute('aria-label') || b.title || b.textContent.trim())`;
+  /** The middle of a button, tab or menu row of the viewer, by its name (or the start of its words). */
+  const control = (label) =>
+    SR(
+      `const name = ${NAME}; const all = [...sr.querySelectorAll('button, [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="tab"], [role="option"]')].filter((b) => b.offsetParent && !b.disabled && b.getAttribute('aria-disabled') !== 'true');
+       const b = all.find((b) => name(b) === a) ?? all.find((b) => b.textContent.trim().startsWith(a)); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 };`,
+      label,
+    );
+  const api = {
+    L,
+    SR,
+    V,
+    view,
+    status,
+    until,
+    control,
+    /** The PDF is open: the status bar says its page. */
+    ready: (limit = 20000) => until(async () => /^Page /.test(await status()), limit),
+    dirty: () => L(() => !!window.__lampnote.active()?.dirty),
+    /** Click a button, tab or menu row of the viewer with the real mouse. False when there is none. */
+    async click(label, settle = 350) {
+      let p = null;
+      await until(async () => (p = await control(label)) !== null, 2500);
+      if (!p) return false;
+      await h.page.mouse.click(p.x, p.y);
+      await wait(settle);
+      return true;
+    },
+    /** Open a menu by its button, then click one of its rows. */
+    async menu(button, row) {
+      if (!(await api.click(button))) return false;
+      const ok = await api.click(row);
+      if (!ok) await h.page.keyboard.press('Escape');
+      return ok;
+    },
+    /** The names of the viewer's buttons, tabs and menu rows on screen now. */
+    shown: () => SR(`const name = ${NAME}; return [...sr.querySelectorAll('button, [role="menuitem"], [role="tab"]')].filter((b) => b.offsetParent).map(name).filter(Boolean)`),
+    /** Where the pages' own viewport starts on the screen. */
+    origin: () =>
+      SR(`const host = sr.host.getBoundingClientRect(); let e = sr.querySelector('img[src^="blob:"]')?.parentElement;
+          while (e) { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); if (r.width > host.width * 0.4 && r.height > host.height * 0.4 && /(auto|scroll|hidden)/.test(cs.overflowY)) return { x: r.left, y: r.top, w: r.width, h: r.height }; e = e.parentElement; }
+          return null;`),
+    /** Where a page rectangle (PDF points from the page's top-left) is on the screen. */
+    async onScreen(pageIndex, rect) {
+      const o = await api.origin();
+      const q = await V(`const q = v.get('stage').pageRectToViewport(a[0], a[1]); return q && { x: q.x, y: q.y, w: q.width, h: q.height };`, [pageIndex, rect]);
+      return o && q ? { x: o.x + q.x, y: o.y + q.y, w: q.w, h: q.h } : null;
+    },
+    /** Where a word (its first match in the document) is drawn on the screen. */
+    async word(text) {
+      const hit = await V(
+        `return (async () => { const s = v.get('search'); await s.search({ text: a }); const h0 = s.listHits()[0]; s.clear(); return h0 ? { page: h0.pageIndex, rect: h0.bounds } : null; })()`,
+        text,
+      );
+      if (!hit) return null;
+      const box = await api.onScreen(hit.page, hit.rect);
+      return box && { ...box, page: hit.page };
+    },
+    /** Drag across a word with the real mouse, so that it is selected. */
+    async selectWord(text) {
+      const b = await api.word(text);
+      if (!b) return null;
+      await h.drag({ x: b.x + 1, y: b.y + b.h / 2 }, { x: b.x + b.w - 1, y: b.y + b.h / 2 }, 8);
+      return b;
+    },
+    here: () => view('return v.here()'),
+    /** The colour of a point of the window as drawn, as "r,g,b" (read by the shell from a picture of it). */
+    async pixel(x, y) {
+      const shot = await h.page.screenshot({ clip: { x: Math.round(x), y: Math.round(y), width: 2, height: 2 } });
+      return h.app.evaluate(({ nativeImage }, b64) => {
+        const bmp = nativeImage.createFromBuffer(Buffer.from(b64, 'base64')).toBitmap(); // B, G, R, A
+        return [bmp[2], bmp[1], bmp[0]].join(',');
+      }, shot.toString('base64'));
+    },
+  };
+  return api;
+}
