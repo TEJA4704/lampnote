@@ -22,6 +22,8 @@ export interface RichView {
   destroy(): void;
   /** Find inside the view (Ctrl+F). Returns false to let the plain-text search take over. */
   find?(): boolean;
+  /** Select all of the view's own text (Ctrl+A), where the view draws all of it. */
+  selectAll?(): void;
   /** Where the reader is, outermost first ("orders", "[12]", "customer"), for the "you are here" bar. */
   where?(): Crumb[];
   /** Go to a place in the file's text (a pin, a trail stop): the view shows the row, the key… that holds it. */
@@ -140,6 +142,19 @@ export function focusDoc(doc: Doc) {
   else doc.view.focus();
 }
 
+/**
+ * Store what is being typed in a table cell, a tree value, a setting or a line of a very large
+ * file. Called before every command: Save, Export and the rest must see what is on the screen,
+ * not the text from before the box was opened. (Those boxes store their text when they lose the
+ * keyboard, so taking it away is all it needs.)
+ */
+export function commitRichEdits() {
+  const a = document.activeElement as HTMLElement | null;
+  if (!a?.matches) return;
+  if (a.matches('.tv-edit, .tree-edit, .sheet-edit, .lv-edit')) a.blur();
+  else if (a.matches('.tv-card-text') && !(a as HTMLTextAreaElement).readOnly) a.closest('.tv-card')?.querySelector<HTMLButtonElement>('button.primary')?.click();
+}
+
 /** The kind changed (Save As with another ending): the old rich view goes. */
 export function dropRich(doc: Doc) {
   const slot = slots.get(doc);
@@ -149,7 +164,48 @@ export function dropRich(doc: Doc) {
   slots.delete(doc);
 }
 
+/** Find in the view shown now (Ctrl+F, Edit → Find). False when the document shows its plain text. */
+export function findInRich(doc: Doc): boolean {
+  if (!richShown(doc)) return false;
+  const v = richViewOf(doc);
+  if (!v) return true; // still loading: nothing to search yet, and the hidden text must not answer instead
+  if (!v.find?.()) emit('toast', 'This view has no search of its own. The Source view (Ctrl+/) has Ctrl+F.');
+  return true;
+}
+
 export function initRichViews() {
+  // Keys that belong to the view when one is shown. Listened for at the window, before anything
+  // else: the keyboard may be nowhere (after a click on a button that then went away), and
+  // without this Ctrl+A would select the whole window, menus and sidebar included.
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      const doc = active();
+      if (!doc || !richShown(doc)) return;
+      const a = document.activeElement as HTMLElement | null;
+      const nowhere = !a || a === document.body;
+      if (!nowhere && !doc.host.contains(a)) return; // the sidebar, a dialog, the AI helper
+      if (document.querySelector('.modal, .palette, .menu')) return;
+      const typing = !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable);
+      const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
+      const key = e.key.toLowerCase();
+      if (mod && !e.shiftKey && key === 'f') {
+        if (typing) return; // already in a box of the view: the box's own Ctrl+F
+        e.preventDefault();
+        e.stopPropagation();
+        findInRich(doc);
+      } else if (mod && !e.shiftKey && key === 'a' && !typing) {
+        e.preventDefault();
+        e.stopPropagation();
+        getSelection()?.removeAllRanges();
+        richViewOf(doc)?.selectAll?.();
+      } else if (nowhere && !['Control', 'Shift', 'Alt', 'Meta', 'Tab', 'Escape'].includes(e.key) && !e.altKey) {
+        // The keyboard was nowhere: it goes to the view, so the next key lands there.
+        richViewOf(doc)?.focus();
+      }
+    },
+    true,
+  );
   on('doc:mode', (doc: Doc) => syncRich(doc));
   on('doc:changed', (doc: Doc) => {
     const v = richShown(doc) ? richViewOf(doc) : null;

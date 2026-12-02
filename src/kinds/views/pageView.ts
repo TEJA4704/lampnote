@@ -12,6 +12,7 @@ import { docContext } from '../../editor/context';
 import { sanitizeHtml } from '../../render/blocks';
 import type { RichView } from '../host';
 import { mapStrip, type MapBand } from './mapStrip';
+import { closeFindBar, openFindBar } from '../findBar';
 import DOMPurify from 'dompurify';
 
 export function createPageView(doc: Doc): RichView {
@@ -80,7 +81,16 @@ export function createPageView(doc: Doc): RichView {
     focus() {
       requestAnimationFrame(() => scroller.focus());
     },
-    destroy() {},
+    find() {
+      openFindBar(doc, el, page, () => scroller.focus());
+      return true;
+    },
+    selectAll() {
+      getSelection()?.selectAllChildren(page);
+    },
+    destroy() {
+      closeFindBar(el);
+    },
     where() {
       return current ? [{ label: current, at: -1 - currentTop }] : [];
     },
@@ -134,6 +144,10 @@ export function createSvgView(doc: Doc): RichView {
     },
     focus() {
       requestAnimationFrame(() => scroller.focus());
+    },
+    find() {
+      emit('toast', 'A picture has no text to search here. The Source view (Ctrl+/) shows its code, and Ctrl+F searches that.');
+      return true;
     },
     destroy() {},
   } as RichView;

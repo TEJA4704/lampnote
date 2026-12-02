@@ -14,6 +14,7 @@ import { emit } from '../app/bus';
 import type { Doc } from '../app/docs';
 import { sniffDialect, type Dialect } from './csv';
 import { KINDS, type Kind } from './kinds';
+import { setTableHeaderChoice, tableHeaderChoice } from './tablePrefs';
 
 /** Files larger than this are opened through the large-file core. */
 export const LARGE_AT = 24 * 1024 * 1024;
@@ -80,6 +81,9 @@ export async function openLarge(path: string, kind: Kind, make: (kind: Kind, inf
   const table = kind.id === 'table';
   let dialect: Dialect | null = null;
   if (table) dialect = sniffDialect(await b.largeHead(path, 1024 * 1024), ext);
+  // What the person said about the first row wins over the guess.
+  const said = table ? tableHeaderChoice(path) : null;
+  if (dialect && said !== null) dialect.header = said;
   const id = await b.largeOpen(path, table ? { kind: 'table', delimiter: dialect!.delimiter, escape: dialect!.escape, header: dialect!.header } : { kind: 'lines' });
   const info = await b.largeInfo(id);
   const lk = largeKind(kind);
@@ -329,6 +333,8 @@ export async function refreshLarge(doc: Doc): Promise<void> {
   const kind = st.mode === 'table' ? KINDS.table : doc.kind;
   const ext = (path.split('.').pop() ?? '').toLowerCase();
   const dialect = st.mode === 'table' ? sniffDialect(await backend().largeHead(path, 1024 * 1024), ext) : null;
+  const said = dialect ? tableHeaderChoice(path) : null;
+  if (dialect && said !== null) dialect.header = said;
   st.id = await backend().largeOpen(path, dialect ? { kind: 'table', delimiter: dialect.delimiter, escape: dialect.escape, header: dialect.header } : { kind: 'lines' });
   st.dialect = dialect;
   st.info = await backend().largeInfo(st.id);
@@ -351,6 +357,27 @@ export function closeLarge(doc: Doc) {
   stop(st);
   backend().largeClose(st.id).catch(() => {});
   states.delete(doc);
+}
+
+/**
+ * The person says whether a very large table's first row holds the column names. The file is
+ * opened again in the core with that meaning; nothing in the file changes.
+ */
+export async function setLargeHeader(doc: Doc, on: boolean): Promise<void> {
+  const st = largeOf(doc);
+  if (!st || st.mode !== 'table' || !st.dialect || !doc.path || st.dialect.header === on) return;
+  if (editCount(st)) throw new Error('Save or undo your changes first, then say what the first row is.');
+  if (st.job?.running || !st.info.done) throw new Error('The file is still being worked on. Try again in a moment.');
+  setTableHeaderChoice(doc.path, on);
+  await backend().largeClose(st.id).catch(() => {});
+  st.dialect = { ...st.dialect, header: on };
+  st.id = await backend().largeOpen(doc.path, { kind: 'table', delimiter: st.dialect.delimiter, escape: st.dialect.escape, header: on });
+  st.info = await backend().largeInfo(st.id);
+  st.undo.length = 0;
+  st.redo.length = 0;
+  changed(doc, st);
+  watch(doc, st);
+  emit('large:reloaded', doc);
 }
 
 /** For the crash safety copy: the unsaved edits, small enough to store. */

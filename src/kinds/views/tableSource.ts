@@ -13,10 +13,12 @@ import type { Doc } from '../../app/docs';
 import { backend, type LargeRow, type LargeStats } from '../../backend/api';
 import { cellValue, columnType, encodeCell, indexRows, rowEnd, sniffDialect, splitLine, type ColumnType, type Dialect } from '../csv';
 import {
-  editCount, insertRow as largeInsertRow, largeOf, onLargeChange, redoLarge, replaceInserted, replaceRow, runJob, toggleDeleteRow, undoLarge,
+  editCount, insertRow as largeInsertRow, largeOf, onLargeChange, redoLarge, replaceInserted, replaceRow, runJob, setLargeHeader, toggleDeleteRow, undoLarge,
   type LargeState,
 } from '../large';
+import { on } from '../../app/bus';
 import { undo as cmUndo, redo as cmRedo } from '@codemirror/commands';
+import { setTableHeaderChoice, tableHeaderChoice } from '../tablePrefs';
 
 export interface GridRow {
   /** Unique while shown: the row's number in the file, or "new" rows' place. */
@@ -73,6 +75,9 @@ export interface RowSource {
   placeOf(at: number): number | null;
   /** The shown row holding a place, or null when it is not shown (a filter hides it). */
   rowOfPlace(place: number): number | null;
+  /** Whether the person can say if the first row holds the column names (not for JSON lines). */
+  canSetHeader(): boolean;
+  setHeader(on: boolean): Promise<void>;
 }
 
 const MAX_CELL = 400;
@@ -282,7 +287,23 @@ export class TextTableSource implements RowSource {
     const ext = (doc.path?.split('.').pop() ?? '').toLowerCase();
     const head = doc.view.state.doc.sliceString(0, Math.min(doc.view.state.doc.length, 256 * 1024));
     this.dialect = kind === 'jsonl' ? { delimiter: '\n', escape: '"', header: false } : sniffDialect(head, ext);
+    // What the person said about the first row wins over the guess.
+    const said = kind === 'csv' ? tableHeaderChoice(doc.path) : null;
+    if (said !== null) this.dialect.header = said;
     this.read();
+  }
+
+  canSetHeader() {
+    return this.kind === 'csv';
+  }
+  /** The person says whether the first row holds the column names. Only the view changes. */
+  async setHeader(on: boolean) {
+    if (this.kind !== 'csv' || this.dialect.header === on) return;
+    this.dialect.header = on;
+    setTableHeaderChoice(this.doc.path, on);
+    this.read();
+    if (this.viewQuery || this.viewSort) this.applyView();
+    else this.emit();
   }
 
   private read() {
@@ -292,14 +313,16 @@ export class TextTableSource implements RowSource {
       for (let i = this.text.indexOf('\n'); i !== -1 && i + 1 < this.text.length; i = this.text.indexOf('\n', i + 1)) starts.push(i + 1);
       this.starts = Float64Array.from(starts);
       this.n = starts.length;
-      this.cols = jsonColumns(Array.from({ length: Math.min(this.n, 500) }, (_, r) => this.line(r)));
+      this.cols = jsonColumns(Array.from({ length: Math.min(this.n, 500) }, (_, r) => this.line(r))).slice(0, MAX_COLUMNS);
     } else {
       const { starts, count } = indexRows(this.text, this.dialect);
       this.starts = starts;
       this.n = count;
       const header = this.dialect.header && this.n > 0 ? this.cellsOf(0) : null;
-      const width = Math.max(header?.length ?? 0, ...Array.from({ length: Math.min(this.n, 50) }, (_, r) => this.cellsOf(r).length));
-      this.cols = header ? [...header, ...letters(width).slice(header.length)] : letters(width);
+      // A file that is not really a table (one endless line full of commas) would make a column
+      // for each of them and bring the window to a stop: the table shows the first few thousand.
+      const width = Math.min(MAX_COLUMNS, Math.max(header?.length ?? 0, ...Array.from({ length: Math.min(this.n, 50) }, (_, r) => this.cellsOf(r).length)));
+      this.cols = header ? [...header.slice(0, MAX_COLUMNS), ...letters(width).slice(header.length)] : letters(width);
     }
     this.cache.clear();
     const sample = Array.from({ length: Math.min(this.dataRows(), 300) }, (_, i) => this.cellsOf(i + this.base()));
@@ -408,7 +431,9 @@ export class TextTableSource implements RowSource {
     const r = this.fileRow(at);
     const from = this.starts[r];
     const to = r + 1 < this.n ? this.starts[r + 1] : this.text.length;
-    if (to === this.text.length && from > 0 && r + 1 >= this.n) this.change(from - 1, to, '');
+    // The last row of a file that ends without a line break: the break before the row goes with
+    // it. With a line break at the end, the row's own break goes and the file still ends in one.
+    if (r + 1 >= this.n && from > 0 && !this.text.endsWith('\n')) this.change(from - 1, to, '');
     else this.change(from, to, '');
   }
   async fullCell(at: number, col: number) {
@@ -540,8 +565,30 @@ export class LargeTableSource implements RowSource {
 
   constructor(private doc: Doc, public kind: 'csv' | 'jsonl') {
     this.st = largeOf(doc)!;
-    this.off = onLargeChange(doc, () => this.changed());
+    const offChange = onLargeChange(doc, () => this.changed());
+    // The file was opened again in the core (another program rewrote it, or the first row changed
+    // its meaning): nothing read before is true any more.
+    const offReload = on('large:reloaded', (d: Doc) => {
+      if (d !== doc) return;
+      this.blocks.clear();
+      this.pending.clear();
+      this.sortedBy = null;
+      this.headerRead = false;
+      this.headerFinal = false;
+      this.readHeader();
+    });
+    this.off = () => {
+      offChange();
+      offReload();
+    };
     this.readHeader();
+  }
+
+  canSetHeader() {
+    return this.kind === 'csv';
+  }
+  async setHeader(on: boolean) {
+    await setLargeHeader(this.doc, on);
   }
 
   private async readHeader() {

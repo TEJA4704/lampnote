@@ -24,6 +24,8 @@ export interface TreeNode {
   attrs?: { name: string; value: string; from: number; to: number }[];
   parent?: TreeNode;
   depth: number;
+  /** XML elements: which one of its name this is among its sisters (1 = the first). */
+  nth?: number;
 }
 
 export class ParseError extends Error {
@@ -156,7 +158,18 @@ export function jsonText(value: string, wasString: boolean): string {
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 export const unescapeXml = (s: string) =>
   s.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (m, e: string) => (e[0] === '#' ? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : (ENTITIES[e] ?? m)));
-export const escapeXml = (s: string, attr: boolean) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(attr ? /"/g : />/g, attr ? '&quot;' : '&gt;');
+/**
+ * The text to write for a changed XML value. `was` is how the old value was written: an entity
+ * the reader does not know (&nbsp;, &copy;, one the file declares itself) is shown as it is
+ * written, so it must go back as it was written, not with its "&" escaped a second time.
+ */
+export const escapeXml = (s: string, attr: boolean, was = '') => {
+  let out = s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  out = attr ? out.replace(/"/g, '&quot;').replace(/'/g, '&apos;') : out.replace(/>/g, '&gt;');
+  const kept = new Set((was.match(/&\w+;/g) ?? []).filter((e) => !(e.slice(1, -1) in ENTITIES)));
+  for (const e of kept) out = out.split('&amp;' + e.slice(1)).join(e);
+  return out;
+};
 
 export function parseXml(text: string): TreeNode {
   const root: TreeNode = { type: 'element', key: '', from: 0, to: text.length, children: [], depth: 0, attrs: [] };
@@ -166,9 +179,13 @@ export function parseXml(text: string): TreeNode {
   const top = () => stack[stack.length - 1];
   const addText = (from: number, to: number) => {
     const raw = text.slice(from, to);
-    if (!raw.trim()) return;
+    const body = raw.trim();
+    if (!body) return;
     const t = top();
-    t.children!.push({ type: 'text', key: '#text', from, to, value: unescapeXml(raw.trim()), depth: stack.length, parent: t });
+    // The place of the words only: the line breaks and indenting around them are not part of the
+    // value, and a change to the words must leave them as they are.
+    const lead = raw.length - raw.trimStart().length;
+    t.children!.push({ type: 'text', key: '#text', from: from + lead, to: from + lead + body.length, value: unescapeXml(body), depth: stack.length, parent: t });
   };
   while (i < n) {
     const lt = text.indexOf('<', i);
@@ -185,7 +202,8 @@ export function parseXml(text: string): TreeNode {
     } else if (text.startsWith('<![CDATA[', lt)) {
       const e = text.indexOf(']]>', lt);
       const end = e < 0 ? n : e + 3;
-      top().children!.push({ type: 'text', key: '#cdata', from: lt + 9, to: end - 3, value: text.slice(lt + 9, end - 3), depth: stack.length, parent: top() });
+      const bodyEnd = e < 0 ? n : e;
+      top().children!.push({ type: 'text', key: '#cdata', from: lt + 9, to: bodyEnd, value: text.slice(lt + 9, bodyEnd), depth: stack.length, parent: top() });
       i = end;
     } else if (text.startsWith('<?', lt) || text.startsWith('<!', lt)) {
       const e = text.indexOf('>', lt);

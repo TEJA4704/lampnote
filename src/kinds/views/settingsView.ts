@@ -28,6 +28,8 @@ interface Setting {
   /** The value as meant (quotes taken off). */
   value: string;
   quote: '' | '"' | "'";
+  /** Double-quoted, with escapes that are shown and written back as they are. */
+  rawEsc?: boolean;
   note: string;
   line: number;
   /** A multi-line value (YAML block, TOML multi-line string or array): shown, edited in Source. */
@@ -43,25 +45,53 @@ interface Section {
 
 const BOOL = /^(true|false|yes|no|on|off)$/i;
 
-function unquote(raw: string): { value: string; quote: '' | '"' | "'" } {
+/**
+ * Whether a backslash inside double quotes starts an escape (\n, \", \\). True for YAML, TOML and
+ * .env files. Not for INI and .properties files: there a backslash is a backslash, and Windows
+ * paths ("C:\temp\new") are common.
+ */
+const escapes = (syntax: Syntax) => syntax === 'yaml' || syntax === 'toml' || syntax === 'env';
+
+function unquote(raw: string, syntax: Syntax): { value: string; quote: '' | '"' | "'"; rawEsc?: boolean } {
   const t = raw.trim();
   if (t.length >= 2 && (t[0] === '"' || t[0] === "'") && t.endsWith(t[0])) {
     const q = t[0] as '"' | "'";
     const body = t.slice(1, -1);
-    return { value: q === '"' ? body.replace(/\\(["\\nrt])/g, (_, c) => ({ n: '\n', r: '\r', t: '\t' })[c as 'n'] ?? c) : body.replace(/''/g, "'"), quote: q };
+    if (q === '"') {
+      if (!escapes(syntax)) return { value: body, quote: q };
+      // Escapes beyond the plain ones (\u00e9, \x41, \e…) are shown and written back exactly as
+      // they are: turning some of them and not others could not be undone when writing.
+      if (/\\[^"\\nrt]/.test(body)) return { value: body, quote: q, rawEsc: true };
+      return { value: body.replace(/\\(["\\nrt])/g, (_, c) => ({ n: '\n', r: '\r', t: '\t' })[c as 'n'] ?? c), quote: q };
+    }
+    // Only YAML writes a quote inside single quotes by doubling it.
+    return { value: syntax === 'yaml' ? body.replace(/''/g, "'") : body, quote: q };
   }
   return { value: t, quote: '' };
 }
 
-/** Where an unquoted value ends: before a comment that follows it. */
+/** Where a value ends: at its closing quote, or before a comment that follows it. */
 function valueEnd(line: string, from: number, syntax: Syntax): number {
   const rest = line.slice(from);
   const q = rest.trimStart()[0];
   if (q === '"' || q === "'") {
     const start = from + rest.indexOf(q);
     let i = start + 1;
-    while (i < line.length && line[i] !== q) i += line[i] === '\\' && q === '"' ? 2 : 1;
-    return Math.min(line.length, i + 1);
+    for (; i < line.length; i++) {
+      const c = line[i];
+      if (q === '"' && c === '\\' && escapes(syntax)) i++;
+      else if (c === q) {
+        // YAML: '' inside single quotes is one quote, not the end.
+        if (q === "'" && syntax === 'yaml' && line[i + 1] === "'") i++;
+        else break;
+      }
+    }
+    // Words after the closing quote ("C:\x.exe" --flag): the value is the whole line, quotes and
+    // all, not only its quoted start.
+    const after = line.slice(i + 1);
+    const commentOnly = !after.trim() || (syntax === 'ini' ? /^\s*[;#]/.test(after) : syntax === 'properties' ? false : /^\s+#/.test(after));
+    if (i < line.length && commentOnly) return i + 1;
+    if (i >= line.length) return line.length;
   }
   const hash = syntax === 'ini' || syntax === 'properties' ? -1 : rest.search(/\s#/);
   const end = hash >= 0 ? from + hash : line.length;
@@ -108,7 +138,7 @@ export function parseSettings(text: string, syntax: Syntax): Section[] {
       const m = /^(\s*)(-\s+)?([^:#\s][^:#]*?|"[^"]*"|'[^']*'):(\s+|$)(.*)$/.exec(line);
       const item = /^(\s*)-\s+(.*)$/.exec(line);
       if (m) {
-        const key = unquote(m[3]).value;
+        const key = unquote(m[3], syntax).value;
         const rest = m[5];
         const vFrom = line.length - rest.length;
         const parentPath = yamlStack.map((s) => s.key);
@@ -133,10 +163,10 @@ export function parseSettings(text: string, syntax: Syntax): Section[] {
           raw = lines.slice(n + 1, k).map((l) => l.slice(indent + 2)).join('\n').replace(/\s+$/, '');
           to = at + line.length;
         }
-        const { value, quote } = block ? { value: raw, quote: '' as const } : unquote(raw);
+        const { value, quote, rawEsc } = block ? { value: raw, quote: '' as const, rawEsc: false } : unquote(raw, syntax);
         const sec = sections[sections.length - 1];
         const path = sec.name && parentPath[0] === sec.name ? parentPath.slice(1) : parentPath;
-        sec.settings.push({ path, key, raw, from: at + vFrom, to, value, quote, note: pending.join(' '), line: n, multi: block });
+        sec.settings.push({ path, key, raw, from: at + vFrom, to, value, quote, rawEsc, note: pending.join(' '), line: n, multi: block });
         pending = [];
         return;
       }
@@ -148,7 +178,7 @@ export function parseSettings(text: string, syntax: Syntax): Section[] {
         const parentPath = yamlStack.map((s) => s.key);
         const path = sec.name && parentPath[0] === sec.name ? parentPath.slice(1) : parentPath;
         const index = sec.settings.filter((s) => s.path.join('.') === path.join('.') && s.key.startsWith('•')).length;
-        sec.settings.push({ path, key: '• ' + (index + 1), raw, from: at + vFrom, to, ...unquote(raw), note: pending.join(' '), line: n, multi: false });
+        sec.settings.push({ path, key: '• ' + (index + 1), raw, from: at + vFrom, to, ...unquote(raw, syntax), note: pending.join(' '), line: n, multi: false });
         pending = [];
       }
       return;
@@ -179,9 +209,9 @@ export function parseSettings(text: string, syntax: Syntax): Section[] {
       }
       void pos;
     }
-    const key = unquote(m[2]).value;
-    const { value, quote } = multi ? { value: raw, quote: '' as const } : unquote(raw);
-    sections[sections.length - 1].settings.push({ path: [], key, raw, from: at + vFrom, to, value, quote, note: pending.join(' '), line: n, multi });
+    const key = unquote(m[2], syntax).value;
+    const { value, quote, rawEsc } = multi ? { value: raw, quote: '' as const, rawEsc: false } : unquote(raw, syntax);
+    sections[sections.length - 1].settings.push({ path: [], key, raw, from: at + vFrom, to, value, quote, rawEsc, note: pending.join(' '), line: n, multi });
     pending = [];
   });
   return sections.filter((s) => s.settings.length || s.name);
@@ -189,8 +219,15 @@ export function parseSettings(text: string, syntax: Syntax): Section[] {
 
 /** The text to write for a new value, in the style the old one was written. */
 function writeValue(s: Setting, next: string, syntax: Syntax): string {
-  if (s.quote === '"') return '"' + next.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n') + '"';
-  if (s.quote === "'") return syntax === 'yaml' ? "'" + next.replace(/'/g, "''") + "'" : "'" + next + "'";
+  const escaped = () => '"' + next.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t') + '"';
+  if (s.quote === '"' && s.rawEsc) return '"' + next.replace(/\\?"/g, (m) => (m.length === 2 ? m : '\\"')) + '"';
+  if (s.quote === '"') return escapes(syntax) ? escaped() : '"' + next + '"';
+  if (s.quote === "'") {
+    if (syntax === 'yaml') return "'" + next.replace(/'/g, "''") + "'";
+    // TOML and .env: single quotes cannot hold a single quote, so such a value moves to double quotes.
+    if (next.includes("'") && escapes(syntax)) return escaped();
+    return "'" + next + "'";
+  }
   if (syntax === 'toml') {
     // TOML: numbers, true/false, dates and arrays stay bare; text gets quotes.
     if (/^[-+]?(\d[\d_]*(\.\d+)?([eE][-+]?\d+)?|0x[\da-fA-F_]+|inf|nan)$/.test(next) || /^(true|false)$/.test(next) || /^\d{4}-\d{2}-\d{2}/.test(next) || /^\[.*\]$/.test(next)) return next;
@@ -225,6 +262,7 @@ export function createSettingsView(doc: Doc): RichView {
   let query = '';
   let readOnly = false;
   const revealed = new Set<string>();
+  const byId = new Map<string, Setting>();
   let activeKey = '';
 
   const filterInput = h('input', { class: 'tv-filter', type: 'search', placeholder: 'Show only settings with…', spellcheck: 'false', 'aria-label': 'Filter settings' }) as HTMLInputElement;
@@ -246,7 +284,13 @@ export function createSettingsView(doc: Doc): RichView {
   function render() {
     text = doc.view.state.doc.toString();
     sections = parseSettings(text, syntax);
+    // A click on a switch (or on "show the value") draws the sheet again; the button that held the
+    // keyboard is gone then, and the keyboard would be nowhere.
+    const a = document.activeElement;
+    const hadKeyboard = !!a && sheet.contains(a) && a.tagName !== 'INPUT';
     clear(sheet);
+    byId.clear();
+    for (const s of sections) for (const x of s.settings) byId.set(`${x.line}:${x.key}`, x);
     const q = query.toLowerCase();
     let count = 0;
     for (const s of sections) {
@@ -267,6 +311,7 @@ export function createSettingsView(doc: Doc): RichView {
     const named = sections.filter((s) => s.name).length || 1;
     const total = sections.reduce((n, s) => n + s.settings.length, 0);
     statusText.textContent = `${total} setting${total === 1 ? '' : 's'} in ${named} section${named === 1 ? '' : 's'}`;
+    if (hadKeyboard) sheet.focus({ preventScroll: true });
     paintMap();
   }
 
@@ -329,6 +374,8 @@ export function createSettingsView(doc: Doc): RichView {
 
   function editRow(set: Setting, r: HTMLElement, secret: boolean) {
     if (readOnly || set.multi || BOOL.test(set.value)) return;
+    // A one-line box drops line breaks: such a value would change by being looked at.
+    if (/[\r\n]/.test(set.value)) return toast('This value holds a line break. Change it in the Source view.');
     if (secret) {
       revealed.add(`${set.line}:${set.key}`);
     }
@@ -337,20 +384,66 @@ export function createSettingsView(doc: Doc): RichView {
     v.replaceChildren(input);
     input.focus();
     input.select();
+    // What the box shows for the old value: leaving without typing is never a change.
+    const shown = input.value;
     let done = false;
-    const finish = (save: boolean) => {
+    const finish = (save: boolean, byKey = false) => {
       if (done) return;
       done = true;
-      if (save && input.value !== set.value) setValue(set, input.value);
+      if (save && input.value !== shown && input.value !== set.value) setValue(set, input.value);
       else render();
+      // The keyboard goes back to the sheet when the box was left with a key (not when another box was clicked).
+      if (byKey) sheet.focus({ preventScroll: true });
     };
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Enter') finish(true);
-      if (e.key === 'Escape') finish(false);
+      if (e.key === 'Enter') finish(true, true);
+      if (e.key === 'Escape') finish(false, true);
     });
     input.addEventListener('blur', () => finish(true));
   }
+
+  // ---- the keyboard: up and down the settings, Enter to change one, the space bar for a switch ----
+  function selectRow(r: HTMLElement | undefined) {
+    if (!r) return;
+    activeKey = r.dataset.id ?? '';
+    sheet.querySelectorAll('.sheet-row.here').forEach((x) => x.classList.remove('here'));
+    r.classList.add('here');
+    r.scrollIntoView({ block: 'nearest' });
+    emit('rich:where', doc);
+  }
+  sheet.addEventListener('keydown', (e) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('input, textarea')) return;
+    const rows = [...sheet.querySelectorAll<HTMLElement>('.sheet-row')];
+    const i = rows.findIndex((r) => r.dataset.id === activeKey);
+    const here = rows[i];
+    const set = here ? byId.get(here.dataset.id ?? '') : undefined;
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+    const page = Math.max(1, Math.floor(scroller.clientHeight / 44) - 1);
+    let handled = true;
+    if (e.key === 'ArrowDown') selectRow(rows[Math.min(rows.length - 1, i + 1)]);
+    else if (e.key === 'ArrowUp') selectRow(rows[Math.max(0, i - 1)]);
+    else if (e.key === 'PageDown') selectRow(rows[Math.min(rows.length - 1, Math.max(0, i) + page)]);
+    else if (e.key === 'PageUp') selectRow(rows[Math.max(0, i - page)]);
+    else if (e.key === 'Home') selectRow(rows[0]);
+    else if (e.key === 'End') selectRow(rows[rows.length - 1]);
+    else if ((e.key === 'Enter' || e.key === 'F2' || e.key === ' ') && target.closest('button')) handled = false; // the button's own press
+    else if ((e.key === 'Enter' || e.key === 'F2') && set && here) BOOL.test(set.value) && !set.multi ? setValue(set, flip(set.value)) : editRow(set, here, SECRET.test(set.key) && !revealed.has(here.dataset.id ?? ''));
+    else if (e.key === ' ' && set && BOOL.test(set.value) && !set.multi) setValue(set, flip(set.value));
+    else if (mod && key === 'f') {
+      filterInput.focus();
+      filterInput.select();
+    } else if (mod && key === 'z' && !e.shiftKey) import('@codemirror/commands').then((m) => m.undo(doc.view));
+    else if (mod && (key === 'y' || (key === 'z' && e.shiftKey))) import('@codemirror/commands').then((m) => m.redo(doc.view));
+    else if (mod && key === 'c' && set) navigator.clipboard.writeText(set.value).then(() => toast(SECRET.test(set.key) ? 'Value copied (it is a secret: mind where you paste it).' : 'Value copied.'));
+    else handled = false;
+    if (handled) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  });
 
   filterInput.addEventListener('input', () => {
     query = filterInput.value.trim();
@@ -361,7 +454,9 @@ export function createSettingsView(doc: Doc): RichView {
     if (e.key === 'Escape') {
       filterInput.value = query = '';
       render();
+      sheet.focus({ preventScroll: true });
     }
+    if (e.key === 'ArrowDown' || e.key === 'Enter') sheet.focus({ preventScroll: true });
   });
 
   render();

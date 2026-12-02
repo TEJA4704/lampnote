@@ -67,6 +67,7 @@ export function createTableView(doc: Doc): RichView {
   let numW = 56;
   let active = { at: 0, col: 0 };
   let editor: HTMLElement | null = null;
+  let editing: { at: number; col: number; key: string } | null = null;
   let frame = 0;
   let caseSensitive = false;
   let sortState: { col: number; desc: boolean } | null = null;
@@ -155,7 +156,18 @@ export function createTableView(doc: Doc): RichView {
     const head = headEl();
     clear(head);
     head.style.width = canvas.style.width;
-    head.append(h('div', { class: 'tv-num tv-corner', style: { width: numW + 'px' }, title: 'Row numbers' }, '#'));
+    head.append(
+      h(
+        'div',
+        {
+          class: 'tv-num tv-corner',
+          style: { width: numW + 'px' },
+          title: source.canSetHeader() ? 'Row numbers. Click to say whether the first row holds the column names.' : 'Row numbers',
+          onclick: (e: MouseEvent) => cornerMenu(e),
+        },
+        '#',
+      ),
+    );
     for (let c = c0; c < c1; c++) {
       const sorted = sortState?.col === c;
       const cell = h(
@@ -325,7 +337,9 @@ export function createTableView(doc: Doc): RichView {
     if (editor) return;
     const page = Math.max(1, Math.floor(viewH() / ROW_H) - 1);
     const k = e.key;
-    const mod = e.ctrlKey || e.metaKey;
+    // AltGr (the key that types @, € or { on many keyboards) reports Ctrl and Alt held; it is typing, not a shortcut.
+    const altGr = !!e.getModifierState?.('AltGraph');
+    const mod = (e.ctrlKey || e.metaKey) && !altGr;
     let handled = true;
     if (k === 'ArrowDown') move(active.at + 1, active.col);
     else if (k === 'ArrowUp') move(active.at - 1, active.col);
@@ -343,7 +357,7 @@ export function createTableView(doc: Doc): RichView {
     else if (mod && k.toLowerCase() === 'z' && !e.shiftKey) source.undo() || toast('Nothing to undo.');
     else if (mod && (k.toLowerCase() === 'y' || (k.toLowerCase() === 'z' && e.shiftKey))) source.redo();
     else if (k === 'Delete' && !readOnly) setValue(active.at, active.col, '');
-    else if (k.length === 1 && !mod && !e.altKey && !readOnly) startEdit(k);
+    else if (k.length === 1 && !mod && (!e.altKey || altGr) && !readOnly) startEdit(k);
     else handled = false;
     if (handled) {
       e.preventDefault();
@@ -388,42 +402,55 @@ export function createTableView(doc: Doc): RichView {
     const value = r.cells[active.col] ?? '';
     if (r.cut[active.col] || value.includes('\n') || value.length > 200) return showCard(active.at, active.col, true);
     const input = h('input', { class: 'tv-edit', spellcheck: 'false', value: first ?? value }) as HTMLInputElement;
+    // The cell being typed in is remembered by itself. A click on another cell moves the active
+    // cell before this box loses the keyboard; the typing must still go where it was typed.
+    const cell = { at: active.at, col: active.col, key: r.key };
+    editing = cell;
     editor = input;
     canvas.append(input);
     placeEditor();
     input.focus();
     if (first === undefined) input.select();
+    // What the box shows for the old value (a box drops characters it cannot hold): leaving
+    // without typing must never count as a change.
+    const shown = first === undefined ? input.value : null;
     const done = (save: boolean, then?: () => void) => {
       if (editor !== input) return;
       const v = input.value;
       // Cleared first: taking the box away makes it lose the keyboard, which calls this again.
       editor = null;
+      editing = null;
       input.remove();
-      scroller.focus();
-      if (save && v !== value) setValue(active.at, active.col, v);
-      then?.();
+      if (save && v !== shown && v !== value) {
+        if (current(cell.at)?.key === cell.key) setValue(cell.at, cell.col, v);
+        else toast('The rows changed while you were typing, so that cell was left as it was.');
+      }
+      if (then) {
+        scroller.focus();
+        then();
+      } else if (!document.activeElement || document.activeElement === document.body) scroller.focus();
       schedule();
     };
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'Enter') {
         e.preventDefault();
-        done(true, () => move(active.at + 1, active.col));
+        done(true, () => move(cell.at + 1, cell.col));
       } else if (e.key === 'Escape') {
         e.preventDefault();
-        done(false);
+        done(false, () => move(cell.at, cell.col));
       } else if (e.key === 'Tab') {
         e.preventDefault();
-        done(true, () => move(active.at, active.col + (e.shiftKey ? -1 : 1)));
+        done(true, () => move(cell.at, cell.col + (e.shiftKey ? -1 : 1)));
       }
     });
     input.addEventListener('blur', () => done(true));
   }
   function placeEditor() {
-    if (!editor) return;
+    if (!editor || !editing) return;
     const first = Math.floor(top / ROW_H);
-    const y = HEAD_H + (active.at - first) * ROW_H - (top - first * ROW_H);
-    Object.assign(editor.style, { left: (lefts[active.col] ?? 0) + 'px', top: y + 'px', width: (widths[active.col] ?? 120) + 'px', height: ROW_H + 'px' });
+    const y = HEAD_H + (editing.at - first) * ROW_H - (top - first * ROW_H);
+    Object.assign(editor.style, { left: (lefts[editing.col] ?? 0) + 'px', top: y + 'px', width: (widths[editing.col] ?? 120) + 'px', height: ROW_H + 'px' });
   }
 
   // ---- the card: a whole value, to read or edit ----
@@ -493,6 +520,27 @@ export function createTableView(doc: Doc): RichView {
       ...(source.kind === 'csv' && source.hasHeader() && !readOnly ? [{ label: 'Rename column…', icon: 'pencil', run: () => rename(c) }] : []),
       { label: 'Copy the name', icon: 'copy', run: () => navigator.clipboard.writeText(source.columns()[c]) },
     ]);
+  }
+
+  /** The corner: what the first row is. The guess can be wrong (a header made of years reads as data). */
+  function cornerMenu(e: MouseEvent) {
+    e.stopPropagation();
+    if (!source.canSetHeader()) return;
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const has = source.hasHeader();
+    const set = (on: boolean) =>
+      source
+        .setHeader(on)
+        .then(() => {
+          sortState = null;
+          pool.forEach((p) => (p.dataset.key = ''));
+          schedule();
+        })
+        .catch((x) => toast(String(x.message ?? x)));
+    openMenu(r.left, r.bottom + 2, [
+      { label: 'The first row holds the column names', icon: has ? 'check' : undefined, run: () => set(true) },
+      { label: 'The first row is data', icon: has ? undefined : 'check', run: () => set(false) },
+    ] as any);
   }
 
   function rowMenu(at: number, e: MouseEvent) {
@@ -630,6 +678,7 @@ export function createTableView(doc: Doc): RichView {
     });
   });
   addBtn.addEventListener('click', async () => {
+    if (!source.columns().length) return toast('This file is empty, so there are no columns yet. Type its first line in the Source view (Ctrl+/).');
     try {
       await source.insertRow(source.count() - 1, true);
       move(source.count() - 1, 0);

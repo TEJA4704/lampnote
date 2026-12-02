@@ -20,10 +20,60 @@ export function createXmlView(doc: Doc): RichView {
   return makeTree(doc, 'xml');
 }
 
+/**
+ * A name for a part that stays the same when the file is read again: the keys (or tags, with
+ * "which one of its name") from the top down. Worked out once per part: asking a part's place
+ * among its sisters each time made a file with fifty thousand entries of one tag stand still.
+ */
+const pathKeys = new WeakMap<TreeNode, string>();
 function pathKey(n: TreeNode): string {
-  const parts: string[] = [];
-  for (let x: TreeNode | undefined = n; x && x.parent; x = x.parent) parts.push(x.key + (x.type === 'element' ? '#' + (x.parent!.children!.filter((c) => c.key === x!.key).indexOf(x) + 1) : ''));
-  return parts.reverse().join('\u0001');
+  const known = pathKeys.get(n);
+  if (known !== undefined) return known;
+  // Up to the nearest part already named, then down again (no recursion: files can nest deeply).
+  const chain: TreeNode[] = [];
+  let x: TreeNode | undefined = n;
+  let base: string | null = null;
+  while (x && x.parent) {
+    const k = pathKeys.get(x);
+    if (k !== undefined) {
+      base = k;
+      break;
+    }
+    chain.push(x);
+    x = x.parent;
+  }
+  let key = base ?? '';
+  let first = base === null;
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const c = chain[i];
+    const own = c.key + (c.type === 'element' ? '#' + (c.nth ?? 1) : '');
+    key = first ? own : key + '\u0001' + own;
+    first = false;
+    pathKeys.set(c, key);
+  }
+  if (!n.parent) pathKeys.set(n, '');
+  return n.parent ? key : '';
+}
+
+/** Number the elements of each name among their sisters, and count the parts, without recursion (files can nest deeply). */
+function numberParts(root: TreeNode): number {
+  let count = 0;
+  const stack: TreeNode[] = [root];
+  while (stack.length) {
+    const n = stack.pop()!;
+    count++;
+    if (!n.children) continue;
+    const seen = new Map<string, number>();
+    for (const c of n.children) {
+      if (c.type === 'element') {
+        const k = (seen.get(c.key) ?? 0) + 1;
+        seen.set(c.key, k);
+        c.nth = k;
+      }
+      stack.push(c);
+    }
+  }
+  return count;
 }
 
 function jsonPath(n: TreeNode): string {
@@ -54,6 +104,8 @@ function makeTree(doc: Doc, lang: 'json' | 'xml'): RichView {
   let query = '';
   let readOnly = false;
   let nodes = 0;
+  /** Counts each reading of the text: a row drawn from an earlier reading is drawn again. */
+  let gen = 0;
 
   const filterInput = h('input', { class: 'tv-filter', type: 'search', placeholder: lang === 'json' ? 'Show only keys or values with…' : 'Show only tags, attributes or text with…', spellcheck: 'false', 'aria-label': 'Filter' }) as HTMLInputElement;
   const statusText = h('span', { class: 'tv-status' });
@@ -90,24 +142,31 @@ function makeTree(doc: Doc, lang: 'json' | 'xml'): RichView {
       root = null;
     }
     nodes = 0;
+    gen++;
     if (root) {
-      const count = (n: TreeNode) => {
-        nodes++;
-        n.children?.forEach(count);
-      };
-      count(root);
+      nodes = numberParts(root);
       if (!expanded.size) {
         // A first look: everything when small, two levels when not.
-        const auto = (n: TreeNode, d: number) => {
-          if (!n.children?.length) return;
-          if (nodes < 400 || d < 2) expanded.add(pathKey(n));
-          n.children.forEach((c) => auto(c, d + 1));
-        };
-        auto(root, 0);
+        const all = nodes < 400;
+        const stack: TreeNode[] = [root];
+        while (stack.length) {
+          const n = stack.pop()!;
+          if (!n.children?.length) continue;
+          expanded.add(pathKey(n));
+          if (all || n.depth < 1) for (const c of n.children) stack.push(c);
+        }
       }
     }
     showProblem();
-    flatten();
+    try {
+      flatten();
+    } catch (err) {
+      // Nested more deeply than can be walked: shown as text, like a file that cannot be read.
+      failure = new ParseError('it is nested too deeply to show as a tree', 0);
+      root = null;
+      showProblem();
+      flatten();
+    }
   }
 
   function showProblem() {
@@ -221,9 +280,14 @@ function makeTree(doc: Doc, lang: 'json' | 'xml'): RichView {
       const at = first + i;
       const node = flat[at];
       rowEl.style.transform = `translateY(${i * ROW_H - offset}px)`;
+      // A value is being typed in this row: it is left alone (drawing it again would take the
+      // box away mid-word) and drawn when the box closes.
+      if (rowEl.dataset.at === String(at) && rowEl.querySelector('.tree-edit')) return;
       rowEl.dataset.at = String(at);
       const open = expanded.has(pathKey(node)) || !!query;
-      const key = `${node.from}:${node.to}:${node.key}:${node.value ?? ''}:${open}:${at === active}`;
+      // The reading it was drawn from is part of it: a value changed to one of the same length
+      // (an attribute, the text of a short element) leaves every position as it was.
+      const key = `${gen}:${node.from}:${node.to}:${node.key}:${node.value ?? ''}:${open}:${at === active}`;
       if (rowEl.dataset.key === key) return;
       rowEl.dataset.key = key;
       rowEl.className = 'tree-row' + (at === active ? ' here' : '') + ` t-${node.type}`;
@@ -354,9 +418,12 @@ function makeTree(doc: Doc, lang: 'json' | 'xml'): RichView {
     else if (e.key === 'Enter' || e.key === 'F2') node && (node.children?.length ? toggle(node) : editValue(node));
     else if (mod && e.key.toLowerCase() === 'f') find();
     else if (mod && e.key.toLowerCase() === 'c') node && navigator.clipboard.writeText(node.children ? text.slice(node.from, node.to) : (node.value ?? '')).then(() => toast('Copied.'));
-    else if (mod && e.key.toLowerCase() === 'z') import('@codemirror/commands').then((m) => m.undo(doc.view));
-    else if (mod && e.key.toLowerCase() === 'y') import('@codemirror/commands').then((m) => m.redo(doc.view));
-    else if (e.key === 'Delete' && node && !readOnly && lang === 'json') removeNode(node);
+    else if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) import('@codemirror/commands').then((m) => m.undo(doc.view));
+    else if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) import('@codemirror/commands').then((m) => m.redo(doc.view));
+    else if (e.key === 'Delete' && node && !readOnly && lang === 'json') {
+      removeNode(node);
+      toast(`Removed ${node.parent?.type === 'array' ? 'item ' + node.key : '“' + node.key + '”'}. Ctrl+Z brings it back.`);
+    }
     else handled = false;
     if (handled) {
       e.preventDefault();
@@ -379,10 +446,16 @@ function makeTree(doc: Doc, lang: 'json' | 'xml'): RichView {
   }
 
   function inlineInput(node: TreeNode, initial: string, done: (v: string) => void, multi = false) {
-    const rowEl = pool.find((p) => !p.hidden && flat[Number(p.dataset.at)] === node);
+    // The row of the value itself, or of its element when the element shows its short text on its own row.
+    const holder = node.parent && textOnly(node.parent) ? node.parent : node;
+    const rowEl = pool.find((p) => !p.hidden && flat[Number(p.dataset.at)] === holder);
     if (!rowEl) return;
     const input = (multi ? h('textarea', { class: 'tree-edit multi', spellcheck: 'false' }) : h('input', { class: 'tree-edit', spellcheck: 'false' })) as HTMLInputElement;
     input.value = initial;
+    // What the box shows for the old value. A box cannot hold every character (a one-line box
+    // drops line breaks, a larger one turns Windows line ends into plain ones), so leaving it
+    // without typing is compared with this, never with the value itself: looking is not editing.
+    const shown = input.value;
     rowEl.append(input);
     input.focus();
     input.select();
@@ -390,10 +463,15 @@ function makeTree(doc: Doc, lang: 'json' | 'xml'): RichView {
     const finish = (save: boolean) => {
       if (finished) return;
       finished = true;
-      const v = input.value;
+      let v = input.value;
       input.remove();
-      scroller.focus();
-      if (save && v !== initial) done(v);
+      rowEl.dataset.key = '';
+      schedule();
+      if (!document.activeElement || document.activeElement === document.body) scroller.focus();
+      if (!save || v === shown) return;
+      // A value written with Windows line ends keeps them.
+      if (initial.includes('\r\n') && !/(^|[^\r])\n/.test(initial)) v = v.replace(/\r?\n/g, '\r\n');
+      if (v !== initial) done(v);
     };
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
@@ -410,10 +488,10 @@ function makeTree(doc: Doc, lang: 'json' | 'xml'): RichView {
     if (!node || readOnly) return;
     if (lang === 'json') {
       if (node.children) return;
-      const long = (node.value ?? '').length > 120 || (node.value ?? '').includes('\n');
+      const long = (node.value ?? '').length > 120 || /[\r\n]/.test(node.value ?? '');
       inlineInput(node, node.value ?? '', (v) => change(node.from, node.to, jsonText(v, node.type === 'string')), long);
     } else if (node.type === 'text') {
-      inlineInput(node, node.value ?? '', (v) => change(node.from, node.to, node.key === '#cdata' ? v : escapeXml(v, false)), (node.value ?? '').length > 120);
+      inlineInput(node, node.value ?? '', (v) => change(node.from, node.to, node.key === '#cdata' ? v.replace(/\]\]>/g, ']]]]><![CDATA[>') : escapeXml(v, false, text.slice(node.from, node.to))), (node.value ?? '').length > 120 || /[\r\n]/.test(node.value ?? ''));
     } else if (node.type === 'element') {
       const kids = node.children ?? [];
       if (kids.length === 1 && kids[0].type === 'text') editValue(kids[0]);
@@ -429,7 +507,7 @@ function makeTree(doc: Doc, lang: 'json' | 'xml'): RichView {
   async function editAttr(node: TreeNode, k: number) {
     const a = node.attrs![k];
     const v = await promptDialog(`Attribute ${a.name}`, 'Value', a.value, 'Change');
-    if (v !== null && v !== a.value) change(a.from, a.to, escapeXml(v, true));
+    if (v !== null && v !== a.value) change(a.from, a.to, escapeXml(v, true, text.slice(a.from, a.to)));
   }
 
   function removeNode(node: TreeNode) {

@@ -91,6 +91,7 @@ interface Entry {
   p: Parsed;
   repeat: number; // the same message this many times in a row
   gapBefore: number; // ms since the previous entry (when times are known)
+  folded?: number; // a line shown under the entry that starts at this line (the reader opened it)
 }
 
 function buildEntries(text: string): { entries: Entry[]; lines: string[] } {
@@ -218,6 +219,17 @@ function makeView(doc: Doc, isLog: boolean): RichView {
   function applyFilter(reset = true) {
     const w = word.toLowerCase();
     shown = entries.filter((e) => levels.has(e.p.level) && (!w || lines.slice(e.line, e.line + e.lines).some((l) => l.toLowerCase().includes(w))));
+    // Entries the reader opened stay open: their lines are put back below them. (Without this an
+    // entry still said "hide" after a filter, and pressing it took other entries off the screen.)
+    if (open.size) {
+      const out: Entry[] = [];
+      for (const e of shown) {
+        out.push(e);
+        if (open.has(e.line) && e.lines > 1 && e.repeat === 1) out.push(...foldedLines(e));
+      }
+      shown = out;
+      for (const line of [...open]) if (!entries.some((e) => e.line === line && e.lines > 1 && e.repeat === 1)) open.delete(line);
+    }
     if (reset) top = follow ? maxTop() : 0;
     pool.forEach((p) => (p.dataset.key = ''));
     paintMap();
@@ -376,12 +388,21 @@ function makeView(doc: Doc, isLog: boolean): RichView {
     else open.add(e.line);
     // An opened entry shows its folded lines as entries of their own, right below it.
     const i = shown.indexOf(e);
-    if (open.has(e.line)) {
-      const extra: Entry[] = lines.slice(e.line + 1, e.line + e.lines).map((l, k) => ({ line: e.line + 1 + k, lines: 1, p: { time: '', ms: null, level: '' as Level, levelWord: '', message: l }, repeat: 1, gapBefore: 0 }));
-      shown.splice(i + 1, 0, ...extra);
-    } else shown.splice(i + 1, e.lines - 1);
+    if (i < 0) return;
+    if (open.has(e.line)) shown.splice(i + 1, 0, ...foldedLines(e));
+    else {
+      // Only the lines that are really below it now.
+      let k = 0;
+      while (k < e.lines - 1 && shown[i + 1 + k]?.folded === e.line) k++;
+      shown.splice(i + 1, k);
+    }
     pool.forEach((p) => (p.dataset.key = ''));
+    paintMap();
     schedule();
+  }
+  /** The lines folded under an entry, as rows of their own. */
+  function foldedLines(e: Entry): Entry[] {
+    return lines.slice(e.line + 1, e.line + e.lines).map((l, k) => ({ line: e.line + 1 + k, lines: 1, p: { time: '', ms: null, level: '' as Level, levelWord: '', message: l.replace(/\r$/, '') }, repeat: 1, gapBefore: 0, folded: e.line }));
   }
 
   // ---- the map: errors and warnings, hours as sections ----
@@ -474,8 +495,8 @@ function makeView(doc: Doc, isLog: boolean): RichView {
     else if (e.key === 'End' && mod) go(count() - 1);
     else if (mod && e.key.toLowerCase() === 'f') find();
     else if (mod && e.key.toLowerCase() === 'c') copyLine();
-    else if (large && mod && e.key.toLowerCase() === 'z') undoLarge(doc);
-    else if (large && mod && e.key.toLowerCase() === 'y') redoLarge(doc);
+    else if (large && mod && e.key.toLowerCase() === 'z' && !e.shiftKey) undoLarge(doc);
+    else if (large && mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) redoLarge(doc);
     else if (e.key === 'Enter' && !large && shown[active]?.lines > 1) toggleOpen(shown[active]);
     else handled = false;
     if (handled) {
@@ -511,9 +532,13 @@ function makeView(doc: Doc, isLog: boolean): RichView {
     } catch (err) {
       return toast(String((err as Error).message ?? err));
     }
+    // A one-line box drops carriage returns (progress lines are full of them): such a line would
+    // change by being looked at, so it is left as it is.
+    if (/[\r\n]/.test(raw)) return toast('This line holds control characters (a progress line, perhaps), so it is left as it is.');
     const input = h('input', { class: 'lv-edit', spellcheck: 'false', value: raw }) as HTMLInputElement;
     rowEl.append(input);
     input.focus();
+    const shown = input.value;
     let finished = false;
     const done = (save: boolean) => {
       // Once only: taking the box away makes it lose the keyboard, which calls this again.
@@ -522,8 +547,8 @@ function makeView(doc: Doc, isLog: boolean): RichView {
       const v = input.value;
       input.remove();
       rowEl.dataset.key = '';
-      if (save && v !== raw) replaceRow(doc, row, v);
-      scroller.focus();
+      if (save && v !== shown && v !== raw) replaceRow(doc, row, v);
+      if (!document.activeElement || document.activeElement === document.body) scroller.focus();
       schedule();
     };
     input.addEventListener('keydown', (e) => {

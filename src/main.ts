@@ -23,10 +23,10 @@ import { createElectronBackend, hasElectron } from './backend/electron';
 import { createWebBackend } from './backend/web';
 import { emit, on } from './app/bus';
 import { available, commands, handleKey, register, run, setBeforeRun, setCommandGate, setErrorSink } from './app/commands';
-import { focusDoc, initRichViews, richViewOf } from './kinds/host';
+import { commitRichEdits, findInRich, focusDoc, initRichViews, richViewOf } from './kinds/host';
 import { pens, placesOf } from './kinds/places';
 import { initWayfinding, outlineOf, placeNow, revealPlace, setTrailHook } from './kinds/wayfinding';
-import { editCount, isLarge, largeOf, restoreLargeEdits } from './kinds/large';
+import { editCount, isLarge, largeOf, redoLarge, restoreLargeEdits, undoLarge } from './kinds/large';
 import { KINDS, SHOW_AS, isTextFile, modeFor } from './kinds/kinds';
 import { treeDone, verifyBlocks } from './editor/livePreview';
 import { commitActiveCell } from './editor/tableWidget';
@@ -335,7 +335,10 @@ async function start() {
   registerCoreCommands();
   initZoom();
   initEditorMenu();
-  setBeforeRun(commitActiveCell);
+  setBeforeRun(() => {
+    commitActiveCell();
+    commitRichEdits();
+  });
   // Bold, headings, tables and the rest of the Format and Insert menus are Markdown: greyed in other kinds of file.
   setCommandGate((c) => {
     const d = active();
@@ -673,9 +676,10 @@ function registerCoreCommands() {
     ...THEMES.map((th) => ({ id: themeCommandId(th.id), title: `${th.name} (${th.dark ? 'dark' : 'light'}: ${th.blurb})`, group: 'Theme', run: () => pickTheme(th.id) })),
     { id: 'theme.auto', title: 'Follow Windows light and dark', group: 'Theme', run: () => setSetting('appearance', 'auto') },
 
-    { id: 'edit.undo', title: 'Undo', group: 'Edit', run: withView((v) => undo(v)) },
-    { id: 'edit.redo', title: 'Redo', group: 'Edit', run: withView((v) => redo(v)) },
-    { id: 'edit.find', title: 'Find and replace in this document', group: 'Edit', run: withView((v) => openSearchPanel(v)) },
+    // A very large file keeps its own list of changes; a table, tree or log has its own search.
+    { id: 'edit.undo', title: 'Undo', group: 'Edit', run: () => (active() && isLarge(active()!) ? undoLarge(active()!) : withView((v) => undo(v))()) },
+    { id: 'edit.redo', title: 'Redo', group: 'Edit', run: () => (active() && isLarge(active()!) ? redoLarge(active()!) : withView((v) => redo(v))()) },
+    { id: 'edit.find', title: 'Find and replace in this document', group: 'Edit', run: () => (active() && findInRich(active()!)) || withView((v) => openSearchPanel(v))() },
     { id: 'edit.bold', title: 'Bold', group: 'Format', keys: '', run: withView(toggleWrap('**')) },
     { id: 'edit.italic', title: 'Italic', group: 'Format', run: withView(toggleWrap('*')) },
     { id: 'edit.strike', title: 'Strikethrough', group: 'Format', run: withView(toggleWrap('~~')) },

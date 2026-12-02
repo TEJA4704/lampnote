@@ -5,6 +5,7 @@ import { emit } from '../../app/bus';
 import { clear, h, icon } from '../../ui/dom';
 import type { RichView } from '../host';
 import { mapStrip, type MapBand, type MapMark } from './mapStrip';
+import { closeFindBar, openFindBar } from '../findBar';
 
 interface Pair {
   oldNo: number | null;
@@ -168,7 +169,16 @@ export function createDiffView(doc: Doc): RichView {
     focus() {
       requestAnimationFrame(() => scroller.focus());
     },
-    destroy() {},
+    find() {
+      openFindBar(doc, el, list, () => scroller.focus());
+      return true;
+    },
+    selectAll() {
+      getSelection()?.selectAllChildren(list);
+    },
+    destroy() {
+      closeFindBar(el);
+    },
     where() {
       return current ? [{ label: current, at: -1 - currentTop }] : [];
     },

@@ -11,6 +11,7 @@ import { hashText, splitEol } from '../core/fidelity';
 import { basename, dirname, extname, norm, rekeyPaths } from '../core/path';
 import { KINDS, SHOW_AS, isTextFile, kindById, kindFromName, kindOf, modeFor, type Kind, type KindId } from '../kinds/kinds';
 import { LARGE_AT, closeLarge, isLarge, largeEditsForRecovery, openLarge, refreshLarge, restoreLargeEdits, saveLarge } from '../kinds/large';
+import { loadTablePrefs, retargetTablePrefs } from '../kinds/tablePrefs';
 import { createEditor, type EditorHandle } from '../editor/editor';
 import type { DocContext, PreviewMode } from '../editor/context';
 import { scanOf } from '../editor/context';
@@ -96,8 +97,10 @@ const side: SideData = { positions: {}, authorship: {}, kinds: {} };
 export async function loadSideData() {
   side.positions = (await backend().storeGet<SideData['positions']>('positions')) ?? {};
   side.authorship = (await backend().storeGet<SideData['authorship']>('authorship')) ?? {};
-  const kinds = (await backend().storeGet<SideData['kinds']>('kinds')) ?? {};
-  side.kinds = Object.fromEntries(Object.entries(kinds).filter(([, v]) => v && SHOW_AS.includes(v.kind)));
+  // Read at every start: anything that is not a plain record of entries counts as empty.
+  const kinds = await backend().storeGet<unknown>('kinds');
+  side.kinds = kinds && typeof kinds === 'object' && !Array.isArray(kinds) ? (Object.fromEntries(Object.entries(kinds as Record<string, any>).filter(([, v]) => v && typeof v === 'object' && SHOW_AS.includes(v.kind))) as SideData['kinds']) : {};
+  await loadTablePrefs();
 }
 
 /** The kind a file opens as: the one chosen with "Show as…", else the one its name and text say. */
@@ -633,7 +636,10 @@ export function retarget(from: string, to: string) {
   // Cursor places and who-wrote-what marks follow the file to its new name.
   const movedPlaces = rekeyPaths(side.positions, from, to);
   const movedMarks = rekeyPaths(side.authorship, from, to);
-  if (movedPlaces || movedMarks) persistSide();
+  // So do "Show as…" and what was said about a table's first row.
+  const movedKinds = rekeyPaths(side.kinds, from, to);
+  retargetTablePrefs(from, to);
+  if (movedPlaces || movedMarks || movedKinds) persistSide();
   const a = norm(from).toLowerCase();
   for (const d of docs) {
     if (!d.path) continue;

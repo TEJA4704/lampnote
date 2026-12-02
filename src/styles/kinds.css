@@ -3,6 +3,10 @@
    work: data colours are derived from the code colours each theme already has. */
 
 .app {
+  /* Quiet text that still has to be read (row numbers, the time of a log line, "DEBUG"): between
+     the theme's muted and faint colours, so it stands out at least 3 to 1 in every theme. The
+     theme's own "faint" is for decoration and fell to about 2.3 to 1 here. */
+  --quiet: color-mix(in srgb, var(--muted) 70%, var(--faint));
   --tv-row: 30px;
   --tv-line: rgba(127, 127, 127, 0.14);
   --tv-zebra: color-mix(in srgb, var(--surface) 55%, transparent);
@@ -18,8 +22,14 @@
 }
 
 /* ---------- the document's place: a rich view or the text ---------- */
+/* The text editor under a rich view is switched off, not only covered: it cannot take the
+   keyboard (Shift+Tab from a filter box used to land in it, and typing then changed the file
+   unseen) and cannot be clicked. It keeps its size, so it is ready the moment Source is asked for.
+   (The editor's own style says "display: flex !important", which is why "display: none" never
+   took effect here.) */
 .editor-host.show-rich > .cm-editor {
-  display: none;
+  visibility: hidden !important;
+  pointer-events: none !important;
 }
 .rich-host {
   position: absolute;
@@ -106,7 +116,7 @@
 .tv-case {
   border: 1px solid transparent;
   background: transparent;
-  color: var(--faint);
+  color: var(--quiet);
   border-radius: 5px;
   font: 600 12px var(--font-ui);
   padding: 1px 5px;
@@ -270,7 +280,7 @@
   align-items: center;
   justify-content: flex-end;
   padding-right: 10px;
-  color: var(--faint);
+  color: var(--quiet);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   background: var(--bg);
@@ -284,7 +294,7 @@
   background: var(--tv-head);
   justify-content: center;
   padding: 0;
-  color: var(--faint);
+  color: var(--quiet);
 }
 .tv-row {
   position: absolute;
@@ -361,10 +371,10 @@
 }
 .tv-row.deleted .tv-c {
   text-decoration: line-through;
-  color: var(--faint);
+  color: var(--quiet);
 }
 .tv-row.waiting .tv-c {
-  color: var(--faint);
+  color: var(--quiet);
 }
 .tv-edit {
   position: absolute;
@@ -472,14 +482,14 @@
   flex: none;
   min-width: 52px;
   text-align: right;
-  color: var(--faint);
+  color: var(--quiet);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
 .lv-time {
   flex: none;
   min-width: 96px;
-  color: var(--faint);
+  color: var(--quiet);
   font-variant-numeric: tabular-nums;
 }
 .lv-level {
@@ -495,7 +505,8 @@
   background: color-mix(in srgb, var(--danger) 13%, transparent);
 }
 .lv-level.lv-warn {
-  color: var(--warn);
+  /* The theme's warning colour is made for filled badges; as small text on a pale tint it is too light. */
+  color: color-mix(in srgb, var(--warn) 68%, var(--text));
   background: color-mix(in srgb, var(--warn) 14%, transparent);
 }
 .lv-level.lv-info {
@@ -503,7 +514,7 @@
   background: color-mix(in srgb, var(--code-function) 11%, transparent);
 }
 .lv-level.lv-debug {
-  color: var(--faint);
+  color: var(--quiet);
   background: color-mix(in srgb, var(--faint) 12%, transparent);
 }
 .lv-msg {
@@ -540,7 +551,7 @@
   right: 18px;
   top: -9px;
   font: 10.5px var(--font-ui);
-  color: var(--faint);
+  color: var(--quiet);
   background: var(--bg);
   padding: 0 6px;
 }
@@ -551,7 +562,7 @@
 .lv-btn {
   border: 1px solid var(--border);
   background: var(--bg);
-  color: var(--faint);
+  color: var(--quiet);
   border-radius: 7px;
   padding: 2px 9px;
   font: 12px var(--font-ui);
@@ -623,7 +634,7 @@
   width: 16px;
   display: inline-flex;
   justify-content: center;
-  color: var(--faint);
+  color: var(--quiet);
   cursor: pointer;
   transition: transform 0.12s;
 }
@@ -638,12 +649,12 @@
   font-weight: 500;
 }
 .tree-index {
-  color: var(--faint);
+  color: var(--quiet);
   font-size: 11.5px;
   min-width: 18px;
 }
 .tree-colon {
-  color: var(--faint);
+  color: var(--quiet);
   margin-left: -4px;
 }
 .tree-summary {
@@ -652,10 +663,10 @@
   font-family: var(--font-ui);
 }
 .tree-summary.faint {
-  color: var(--faint);
+  color: var(--quiet);
 }
 .tree-peek {
-  color: var(--faint);
+  color: var(--quiet);
   font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -705,7 +716,7 @@
   font-style: italic;
 }
 .tree-other {
-  color: var(--faint);
+  color: var(--quiet);
 }
 .tree-edit {
   flex: 1 1 auto;
@@ -814,7 +825,7 @@
 }
 .sheet-keynote {
   font: 12px/1.4 var(--font-ui);
-  color: var(--faint);
+  color: var(--quiet);
   margin-top: 2px;
 }
 .sheet-val {
@@ -829,7 +840,7 @@
   color: var(--code-number);
 }
 .sheet-val.empty {
-  color: var(--faint);
+  color: var(--quiet);
   font-style: italic;
 }
 .sheet-val.multi {
@@ -936,7 +947,7 @@
 .diff-hunk {
   padding: 3px 14px;
   font: 12px var(--font-mono);
-  color: var(--faint);
+  color: var(--quiet);
   background: color-mix(in srgb, var(--surface) 60%, transparent);
 }
 .diff-row {
@@ -947,7 +958,7 @@
 .diff-no {
   text-align: right;
   padding-right: 8px;
-  color: var(--faint);
+  color: var(--quiet);
   font-size: 11.5px;
   user-select: none;
 }
@@ -987,7 +998,7 @@
 .app .cm-col-6 { color: var(--code-keyword); }
 .app .cm-col-7 { color: var(--muted); }
 .app .cm-log-time {
-  color: var(--faint);
+  color: var(--quiet);
 }
 .app .cm-log-level {
   font-weight: 600;
@@ -1002,7 +1013,7 @@
   color: var(--code-function);
 }
 .app .cm-log-debug {
-  color: var(--faint);
+  color: var(--quiet);
 }
 
 /* ---------- never lost: the map beside the text, "you are here", side by side, marker pens ---------- */
@@ -1077,7 +1088,7 @@ button.way-part:hover {
   color: var(--text);
 }
 .way-sep {
-  color: var(--faint);
+  color: var(--quiet);
   flex: none;
 }
 
@@ -1153,6 +1164,48 @@ button.way-part:hover {
 }
 ::highlight(pen-5) {
   background-color: color-mix(in srgb, var(--pen-5) 36%, transparent);
+}
+
+/* ---------- find in a view that draws all its text (a web page, changes) ---------- */
+.find-bar {
+  position: absolute;
+  top: 44px;
+  right: 30px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--muted);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.16);
+}
+.find-bar[hidden] {
+  display: none;
+}
+.find-input {
+  width: 210px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: 13px var(--font-ui);
+}
+.find-count {
+  min-width: 64px;
+  text-align: right;
+  color: var(--muted);
+  font: 12px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+::highlight(find-all) {
+  background-color: color-mix(in srgb, var(--highlight, #f6e3a1) 70%, transparent);
+}
+::highlight(find-now) {
+  background-color: var(--accent);
+  color: var(--bg);
 }
 .status-pen {
   display: inline-flex;

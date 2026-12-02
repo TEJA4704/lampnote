@@ -183,7 +183,10 @@ function looksLikeHeader(text: string, d: Dialect): boolean {
   if (count < 2) return true;
   const cells = (r: number) => splitLine(text.slice(starts[r], rowEnd(text, starts, count, r)), d).map((c) => cellValue(text.slice(starts[r] + c.from, starts[r] + c.to), c.quoted, d).trim());
   const first = cells(0);
-  if (first.some((v) => v === '')) return false;
+  // A name or two left empty is common (the row-number column written by pandas, R and many
+  // exports starts the header with nothing). Mostly empty cells are a row of data with gaps.
+  const empty = first.filter((v) => v === '').length;
+  if (empty === first.length || empty * 2 > first.length) return false;
   const num = (v: string) => v !== '' && !isNaN(Number(v.replace(/,/g, '')));
   if (first.some(num)) return false;
   return true;
