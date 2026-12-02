@@ -5,7 +5,8 @@
 import { backend } from '../backend/api';
 import { debounce, on } from '../app/bus';
 import { register } from '../app/commands';
-import { active, docText, saveDoc, type Doc } from '../app/docs';
+import { active, docText as rawText, saveDoc, type Doc } from '../app/docs';
+import { asMarkdown } from '../kinds/exportText';
 import { brokenLinks, resolveWiki } from '../app/index';
 import { isDark, settings } from '../app/settings';
 import { basename, decodeTarget, dirname, extname, isAbsolute, isRemote, join, relative, stem } from '../core/path';
@@ -23,6 +24,13 @@ export interface Built {
   warnings: string[];
   title: string;
 }
+
+/**
+ * The document as Markdown, which is what everything here works on. A file of another kind is
+ * turned into Markdown first: a table as a table, anything else as a listing of its text
+ * (src/kinds/exportText.ts), so that a CSV or a log is exported as what it is.
+ */
+const docText = (doc: Doc) => asMarkdown(doc, rawText(doc));
 
 /** Render a document to finished HTML: sanitised, with diagrams and charts drawn. */
 export async function buildContent(text: string, docPath: string | null, opts: RenderOptions & { images?: 'asset' | 'embed' | 'keep' } = {}): Promise<Built> {

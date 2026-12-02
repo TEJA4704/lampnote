@@ -1155,24 +1155,9 @@ button.way-part:hover {
   --pen-4: #9a62e0;
   --pen-5: #e57a26;
 }
-::highlight(pen-0) {
-  background-color: color-mix(in srgb, var(--pen-0) 40%, transparent);
-}
-::highlight(pen-1) {
-  background-color: color-mix(in srgb, var(--pen-1) 34%, transparent);
-}
-::highlight(pen-2) {
-  background-color: color-mix(in srgb, var(--pen-2) 32%, transparent);
-}
-::highlight(pen-3) {
-  background-color: color-mix(in srgb, var(--pen-3) 32%, transparent);
-}
-::highlight(pen-4) {
-  background-color: color-mix(in srgb, var(--pen-4) 32%, transparent);
-}
-::highlight(pen-5) {
-  background-color: color-mix(in srgb, var(--pen-5) 36%, transparent);
-}
+/* The colours of the lit-up words themselves are not here: a "::highlight(…)" rule slows every
+   style calculation in the page merely by being in it, so those rules are added only while a pen
+   or Find is in use (src/kinds/highlightStyles.ts). */
 
 /* ---------- find in a view that draws all its text (a web page, changes) ---------- */
 .find-bar {
@@ -1207,13 +1192,6 @@ button.way-part:hover {
   color: var(--muted);
   font: 12px var(--font-ui);
   font-variant-numeric: tabular-nums;
-}
-::highlight(find-all) {
-  background-color: color-mix(in srgb, var(--highlight, #f6e3a1) 70%, transparent);
-}
-::highlight(find-now) {
-  background-color: var(--accent);
-  color: var(--bg);
 }
 .status-pen {
   display: inline-flex;

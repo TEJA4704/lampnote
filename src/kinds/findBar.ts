@@ -8,6 +8,7 @@
 import { on } from '../app/bus';
 import type { Doc } from '../app/docs';
 import { h, icon } from '../ui/dom';
+import { FIND_STYLES, highlightStyles } from './highlightStyles';
 
 const MAX = 5000;
 
@@ -18,9 +19,14 @@ interface Bar {
 }
 const bars = new WeakMap<HTMLElement, Bar>();
 
-function clearLit() {
+function unlight() {
   (CSS as any).highlights?.delete('find-all');
   (CSS as any).highlights?.delete('find-now');
+}
+function clearLit() {
+  unlight();
+  // The colours leave the page with the lights (see highlightStyles.ts for why).
+  highlightStyles('find', null);
 }
 
 /** Open (or return to) the find bar of a view. `root` is the view; `content` holds the text to search. */
@@ -40,8 +46,9 @@ export function openFindBar(doc: Doc, root: HTMLElement, content: HTMLElement, b
   const paint = (scroll: boolean) => {
     const HL = (window as any).Highlight;
     if (!HL || !(CSS as any).highlights) return;
-    clearLit();
-    if (!ranges.length) return;
+    if (!ranges.length) return clearLit();
+    unlight();
+    highlightStyles('find', FIND_STYLES);
     (CSS as any).highlights.set('find-all', new HL(...ranges));
     if (now >= 0) {
       (CSS as any).highlights.set('find-now', new HL(ranges[now]));

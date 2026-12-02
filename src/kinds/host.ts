@@ -202,9 +202,15 @@ export function initRichViews() {
         e.stopPropagation();
         getSelection()?.removeAllRanges();
         richViewOf(doc)?.selectAll?.();
-      } else if (nowhere && !['Control', 'Shift', 'Alt', 'Meta', 'Tab', 'Escape'].includes(e.key) && !e.altKey) {
-        // The keyboard was nowhere: it goes to the view, so the next key lands there.
-        richViewOf(doc)?.focus();
+      } else if (nowhere && !e.ctrlKey && !e.metaKey && !e.altKey && !['Shift', 'Tab', 'Escape'].includes(e.key) && !/^F\d+$/.test(e.key)) {
+        // The keyboard was nowhere and a plain key was pressed (an arrow, a letter): it goes to the
+        // view, so the next key lands there. Never for a shortcut: the command it runs may open a
+        // box of its own, and the view must not take the keyboard back from that box.
+        const v = richViewOf(doc);
+        requestAnimationFrame(() => {
+          const now = document.activeElement;
+          if (v && (!now || now === document.body) && active() === doc) v.focus();
+        });
       }
     },
     true,

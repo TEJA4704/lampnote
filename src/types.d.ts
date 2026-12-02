@@ -1,3 +1,5 @@
+/** When this build was made ("2026-12-02 11:40 UTC"); set by vite.config.ts. */
+declare const __LAMPNOTE_BUILT__: string;
 declare module 'markdown-it-footnote';
 declare module 'markdown-it-task-lists';
 declare module 'markdown-it-mark';

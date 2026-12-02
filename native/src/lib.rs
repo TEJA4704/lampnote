@@ -968,6 +968,23 @@ pub fn large_save(id: u32, edits: Vec<Edit>, if_mtime: f64) -> Result<()> {
             shift_rows(&mut new_starts, next_row, old_starts.len(), delta);
             copy_to(&mut out, size, &mut cursor, &mut written)?;
             let file = out.into_inner().map_err(|e| io_err(e.into_error()))?;
+            // A file that ended without a line break still ends without one. A row added after
+            // its last row, or its last row removed, leaves a line break at the very end
+            // otherwise: one byte nobody asked for, and adding a row and removing it again would
+            // not give the file back as it was. (Not when the last row is an empty one: its line
+            // break is all there is of it.)
+            let had_final_break = size == 0 || read_range(&src, size - 1, size).map(|b| b == b"\n").unwrap_or(true);
+            if !had_final_break && written >= 2 {
+                let back = File::open(&tmp).map_err(io_err)?;
+                let end = read_range(&back, written.saturating_sub(4), written).map_err(io_err)?;
+                drop(back);
+                let cut: u64 = if end.ends_with(b"\r\n") { 2 } else if end.ends_with(b"\n") { 1 } else { 0 };
+                let before = &end[..end.len() - cut as usize];
+                if cut > 0 && !before.is_empty() && !before.ends_with(b"\n") {
+                    file.set_len(written - cut).map_err(io_err)?;
+                    written -= cut;
+                }
+            }
             file.sync_all().map_err(io_err)?;
             drop(file);
             drop(src);

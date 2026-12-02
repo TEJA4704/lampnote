@@ -27,7 +27,7 @@ Most editors that show Markdown "live" quietly rewrite your file: line endings c
 | **Look** | Fifteen themes, three text widths, zoom from 25% to 300%, a menu bar that can fold to one button. |
 | **AI helper** | A model on your own PC, or your own key for Claude, Gemini, Groq, OpenRouter, Mistral, Cerebras, OpenAI, Grok, or any OpenAI-compatible address. |
 | **Git** | Status, compare with the last commit, commit, pull and push. |
-| **Other text files** | CSV and TSV as a table, JSON and XML as a tree you can fold, YAML, TOML, INI and `.env` as a sheet of settings (secrets hidden until asked), logs with levels in colour, web pages and SVG drawn safely, diffs side by side, code coloured. "Show as…" switches the view. Every change is made to exactly the characters it touches. |
+| **Other text files** | CSV and TSV as a table, JSON and XML as a tree you can fold, YAML, TOML, INI and `.env` as a sheet of settings (secrets hidden until asked), logs with levels in colour, web pages and SVG drawn safely, diffs side by side, code coloured. "Show as…" switches the view, and a table's corner lets you say whether its first row holds the column names. Every change is made to exactly the characters it touches. |
 | **Very large files** | CSV, JSON lines and logs of many gigabytes open in under a second and are read on all cores by a small Rust core: scroll, jump, filter, sort, edit a cell or a line, save byte for byte. |
 | **Never lost** | A map beside every file (sections, pins, places you stopped at, words you marked), "you are here" at the top, Back and Forward through where you read, pins (`Ctrl+F2`), "Where was that?" (`Ctrl+Alt+L`), marker pens (`Ctrl+Alt+H`), the same file side by side (`Ctrl+Alt+\`). |
 

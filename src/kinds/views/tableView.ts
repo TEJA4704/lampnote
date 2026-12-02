@@ -490,7 +490,10 @@ export function createTableView(doc: Doc): RichView {
     const save = h('button', { class: 'btn primary small', hidden: !editing || readOnly }, 'Save cell');
     const edit = h('button', { class: 'btn small', hidden: editing || readOnly }, icon('pencil', 13), 'Edit');
     save.onclick = () => {
-      setValue(at, col, area.value);
+      // The box turns Windows line ends into plain ones; a value that was written with them keeps them.
+      let v = area.value;
+      if (value.includes('\r\n') && !/(^|[^\r])\n/.test(value)) v = v.replace(/\r?\n/g, '\r\n');
+      if (v !== value) setValue(at, col, v);
       close();
     };
     edit.onclick = () => {

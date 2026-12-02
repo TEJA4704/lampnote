@@ -106,6 +106,11 @@ export function syntaxOf(path: string): Kind['syntax'] {
 export function kindOf(path: string | null, text: string): Kind | null {
   const byName = path ? kindFromName(path) : 'markdown';
   if (byName) {
+    // A name can lie: a picture renamed "data.json", a program's own format called ".csv". Text
+    // has no NUL characters; a file that has them is not shown as a table or a tree of rubbish
+    // but as plain text, byte for byte (so a damaged file can still be looked at and mended).
+    // Markdown stays Markdown: a note with a stray byte in it is still a note.
+    if (byName !== 'markdown' && byName !== 'text' && notText(text)) return KINDS.text;
     const k = KINDS[byName];
     return byName === 'settings' ? { ...k, syntax: syntaxOf(path!) } : k;
   }
@@ -125,6 +130,11 @@ export const SHOW_AS: KindId[] = ['markdown', 'text', 'code', 'table', 'jsonl', 
 export function kindById(id: KindId, path: string | null): Kind {
   const k = KINDS[id];
   return id === 'settings' ? { ...k, syntax: path ? syntaxOf(path) : 'ini' } : k;
+}
+
+/** True for text that holds NUL characters near its start: no kind of text file has them. */
+export function notText(text: string): boolean {
+  return text.slice(0, 8000).includes('\u0000');
 }
 
 /** Text has no NUL characters and few control characters. */

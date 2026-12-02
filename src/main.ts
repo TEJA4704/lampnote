@@ -345,6 +345,9 @@ async function start() {
     if (!d) return true;
     // Bold, headings, tables and the rest of the Format and Insert menus are Markdown.
     if ((c.group === 'Format' || c.group === 'Insert') && d.kind.id !== 'markdown') return false;
+    // Slides, the package with its pictures, and the formats made by Pandoc read the file itself as
+    // Markdown. A web page, a PDF and "copy as formatted text" work for every kind (a table as a table).
+    if (d.kind.id !== 'markdown' && ['share.present', 'share.bundle', 'share.docx', 'share.epub', 'share.latex', 'share.odt'].includes(c.id)) return false;
     // A very large file is shown, not loaded: exporting, reviewing and the text tools cannot see it whole.
     if (isLarge(d) && (c.group === 'Share' || c.group === 'Review' || c.id === 'file.saveAs' || c.id === 'view.mode')) return false;
     return true;

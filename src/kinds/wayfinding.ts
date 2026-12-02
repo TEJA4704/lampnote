@@ -19,6 +19,7 @@ import { syntaxHighlighting } from '@codemirror/language';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { emit, on } from '../app/bus';
 import { register } from '../app/commands';
+import { PEN_STYLES, highlightStyles } from './highlightStyles';
 import { active, type Doc } from '../app/docs';
 import { scanOf } from '../editor/context';
 import { codeHighlight, languageFor, sourceHighlight } from '../editor/editor';
@@ -617,6 +618,8 @@ function schedulePens() {
 function paintPens() {
   penFrame = 0;
   for (const hl of highlights) hl.clear();
+  // The colours are in the page only while a pen is in use (see highlightStyles.ts for why).
+  highlightStyles('pens', pens.length ? PEN_STYLES : null);
   const doc = active();
   if (!doc || !pens.length || !highlights.length) return;
   const skip = '.way-here, .map-strip, .tv-bar, .split-close, .cm-gutters, .tv-head, .tv-num, .lv-n, input, textarea';

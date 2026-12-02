@@ -614,7 +614,7 @@ function registerMenuCommands() {
 function about() {
   const m = openModal(`About ${APP_NAME}`);
   m.body.append(
-    h('p', { style: { margin: '0 0 8px', fontWeight: '600' } }, `${APP_NAME} ${runtime.version}`),
+    h('p', { style: { margin: '0 0 8px', fontWeight: '600' } }, `${APP_NAME} ${runtime.version}`, h('span', { class: 'about-built', style: { fontWeight: '400', color: 'var(--muted)', marginLeft: '8px' } }, `built ${typeof __LAMPNOTE_BUILT__ === 'string' ? __LAMPNOTE_BUILT__ : ''}`)),
     h('p', { style: { margin: '0 0 8px' } }, 'A calm home for your text files: notes, tables, data, settings, logs and code. Your files stay exactly as they are unless you change them.'),
     h('p', { style: { margin: '0', color: 'var(--muted)' } }, 'Settings, earlier versions, private notes and the reading record are kept in the data folder on this computer, never inside your own folders.'),
   );

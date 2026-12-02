@@ -38,6 +38,12 @@ jobs:
           node scripts/probes/p14-very-large.mjs
           node scripts/probes/p14b-large-restore.mjs
           node scripts/probes/p13-never-lost.mjs
+      - name: Tables, trees, settings, hostile files, the ends of very large files
+        run: |
+          node scripts/probes/p15-table-edits.mjs
+          node scripts/probes/p16-tree-settings.mjs
+          node scripts/probes/p18-hostile-files.mjs
+          node scripts/probes/p22-large-edges.mjs
       - name: Keep the pictures when a check fails
         if: failure()
         uses: actions/upload-artifact@v4

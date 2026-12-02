@@ -9,7 +9,7 @@ import { reportError } from './commands';
 import { updateIndexed } from './index';
 import { hashText, splitEol } from '../core/fidelity';
 import { basename, dirname, extname, norm, rekeyPaths } from '../core/path';
-import { KINDS, SHOW_AS, isTextFile, kindById, kindFromName, kindOf, modeFor, type Kind, type KindId } from '../kinds/kinds';
+import { KINDS, SHOW_AS, isTextFile, kindById, kindFromName, kindOf, modeFor, notText, type Kind, type KindId } from '../kinds/kinds';
 import { LARGE_AT, closeLarge, isLarge, largeEditsForRecovery, openLarge, refreshLarge, restoreLargeEdits, saveLarge } from '../kinds/large';
 import { loadTablePrefs, retargetTablePrefs } from '../kinds/tablePrefs';
 import { createEditor, type EditorHandle } from '../editor/editor';
@@ -240,8 +240,17 @@ export async function openFile(path: string, opts: OpenOptions = {}): Promise<Do
   if (!doc) {
     const stat = await backend().fileStat(p).catch(() => null);
     if (stat && !stat.dir && stat.size > LARGE_AT) {
+      // A file whose name says what it is opens as that (rows that hold bytes that are not text
+      // are shown and marked, not edited). One thing is looked for first: every other character
+      // a NUL means text written two bytes a letter (UTF-16), which the reader of very large
+      // files does not take, and which would show as rubbish.
+      const head = await backend().largeHead(p, 65536).catch(() => '');
+      if ((head.slice(0, 4000).match(/\u0000/g) ?? []).length > 1200) {
+        emit('toast', `${basename(p)} is written two bytes a letter (UTF-16). Files this large are read only as UTF-8 or one-byte text.`);
+        return null;
+      }
       let kind: Kind | null = kindFromName(p) ? openingKind(p, '') : null;
-      if (!kind) kind = openingKind(p, await backend().largeHead(p, 65536).catch(() => '\u0000'));
+      if (!kind) kind = openingKind(p, head || '\u0000');
       if (!kind) {
         emit('toast', `${basename(p)} is not a text file, so Lampnote does not open it.`);
         return null;
@@ -274,6 +283,11 @@ export async function openFile(path: string, opts: OpenOptions = {}): Promise<Do
     if (!kind) {
       emit('toast', `${basename(p)} is not a text file, so Lampnote does not open it.`);
       return null;
+    }
+    // A name that says "table" or "JSON" over bytes that are not text: shown as plain text, and said so.
+    const named = kindFromName(p);
+    if (named && named !== 'markdown' && named !== 'text' && kind.id === 'text' && notText(file.text)) {
+      emit('toast', `${basename(p)} holds bytes that are not text, so it is shown as plain text, byte for byte, and not as ${KINDS[named].name.toLowerCase()}.`);
     }
     doc = makeDoc(p, basename(p), file.text, file, opts.mode ?? kind.defaultMode, kind);
     const d = doc;
