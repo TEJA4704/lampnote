@@ -245,6 +245,8 @@ Known and left as they are:
 
 ## The second sweep: the views that are not Markdown (2 Dec 2026)
 
+At its end, on 2 Dec 2026: 83 of 83 checks of `npm run test:app` and all 797 checks in the 33 probes; the packaged 1.0.0 passed the 83 and eleven of the probes (313 checks).
+
 After 1.0.0 was built the owner asked for the same sweep over the new work: ten families of faults in tables, trees, the settings sheet, logs, web pages, pictures, changes and very large files. The method was the same as the day before, with one step added in front: every view's code was read line by line first, and each suspicion written down was then confirmed (or dropped) by a probe that uses a real mouse and real keys. About a third of the faults were found by reading, the rest by the probes. `scripts/lib/rich.mjs` holds the helpers these probes share (a cell by its text, a row's number, a menu entry, a double-click at a person's speed and one made within a single screen frame).
 
 | Family | Probe | What the sweep found and fixed |
