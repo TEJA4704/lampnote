@@ -52,7 +52,10 @@ export interface Settings {
   pdfSpread: 'none' | 'odd' | 'even';
   pdfScroll: 'vertical' | 'page' | 'wrapped';
   pdfTint: 'paper' | 'sepia' | 'dark' | 'theme';
-  /** TRIAL (branch embedpdf-trial): which engine shows and changes PDFs. */
+  /**
+   * Which engine shows and changes PDFs: EmbedPDF's viewer (Lampnote's fork, from 1.1.1), or
+   * the PDF.js view of 1.1.0, kept for going back to (set "pdfEngine": "pdfjs" in settings.json).
+   */
   pdfEngine: 'pdfjs' | 'embedpdf';
   showAuthorship: boolean;
   lineNumbersInSource: boolean;
@@ -134,7 +137,7 @@ export const defaults: Settings = {
   pdfSpread: 'none',
   pdfScroll: 'vertical',
   pdfTint: 'paper',
-  pdfEngine: 'pdfjs',
+  pdfEngine: 'embedpdf',
   showAuthorship: true,
   lineNumbersInSource: true,
   defaultEol: 'lf',

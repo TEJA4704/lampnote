@@ -231,7 +231,12 @@ function renderSide(again = false) {
   sideCleanup = undefined;
   clear(els.sideContent);
   shownSide = settings.sidebarTab;
-  if (!settings.sidebar) return;
+  if (!settings.sidebar) {
+    // Hidden, so nothing is drawn; shown again, its panel is drawn then. (It stayed empty: a
+    // sidebar hidden and shown again, or one hidden at start-up, kept "already drawn".)
+    shownSide = '';
+    return;
+  }
   const p = sidePanels.find((x) => x.id === settings.sidebarTab) ?? sidePanels[0];
   if (p) sideCleanup = p.render(els.sideContent, again);
 }

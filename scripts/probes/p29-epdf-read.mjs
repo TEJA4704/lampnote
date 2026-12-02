@@ -63,7 +63,7 @@ const files = {
   'noise.pdf': Buffer.concat([Buffer.from('%PDF-1.7\n'), noise(20000)]),
   ...(locked ? { 'locked.pdf': locked } : {}),
 };
-const h = await launch({ files, open: 'note.md', scale: 1.25, settings: { autosave: false, sidebar: false, pdfEngine: 'embedpdf', appearance: 'light', lightTheme: 'paper' } });
+const h = await launch({ files, open: 'note.md', scale: 1.25, settings: { autosave: false, sidebar: false, appearance: 'light', lightTheme: 'paper' } });
 const E = epdf(h);
 const { L, SR, V, view, status, until } = E;
 await h.app.evaluate(({ shell }) => {
@@ -149,6 +149,16 @@ try {
   r.note('a place (a pin, a stop of the trail) lands on its page and its spot on the page', Math.abs(at - 5400) <= 3 && /^Page 6 of 12/.test(await status()), `${at}, ${await status()}`);
   r.note('…and "you are here" follows', JSON.stringify(await view('return v.where()')) === JSON.stringify([{ label: 'Two', at: 4000 }]));
   r.note('a place is named by its page and chapter', (await view('return v.placeLabel(5400)')) === 'Page 6 · Two', await view('return v.placeLabel(5400)'));
+  // Lampnote's own Outline panel, beside the viewer.
+  await L(() => { window.__lampnote.setSetting('sidebarTab', 'outline'); window.__lampnote.setSetting('sidebar', true); });
+  await until(() => L(() => document.querySelectorAll('.outline-row').length === 3), 4000);
+  const panel = await L(() => [...document.querySelectorAll('.outline-row')].map((e) => e.textContent.trim() + (e.classList.contains('active') ? '*' : '')));
+  r.note('the Outline panel lists the contents, with the chapter being read marked', JSON.stringify(panel) === '["One","Two*","Three"]', panel);
+  await h.page.click('.outline-row:has-text("Three")');
+  await until(async () => /^Page 10 of 12/.test(await status()), 4000);
+  r.note('…and a click on an entry goes to its page', /^Page 10 of 12/.test(await status()), await status());
+  await L(() => window.__lampnote.setSetting('sidebar', false));
+  await wait(500);
 
   // ================= the keys people read with
   await view('v.focus()');

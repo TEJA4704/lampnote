@@ -26,7 +26,7 @@ const files = {
 };
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'lampnote-epdfedit-data-'));
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'lampnote-epdfedit-work-'));
-const h = await launch({ files, open: 'mark.pdf', scale: 1.25, userData, work, settings: { autosave: false, sidebar: false, pdfEngine: 'embedpdf' }, keep: true });
+const h = await launch({ files, open: 'mark.pdf', scale: 1.25, userData, work, settings: { autosave: false, sidebar: false }, keep: true });
 const E = epdf(h);
 const { L, SR, V, view, status, until } = E;
 const F = (name) => path.join(work, name);
