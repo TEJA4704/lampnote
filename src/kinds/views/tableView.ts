@@ -404,7 +404,21 @@ export function createTableView(doc: Doc): RichView {
     const input = h('input', { class: 'tv-edit', spellcheck: 'false', value: first ?? value }) as HTMLInputElement;
     // The cell being typed in is remembered by itself. A click on another cell moves the active
     // cell before this box loses the keyboard; the typing must still go where it was typed.
+    // …and by what its row holds: another program may add or remove rows above it while the box
+    // is open, and "row 7" is then a different row.
     const cell = { at: active.at, col: active.col, key: r.key };
+    const rowWas = r.cells.join('\u0001');
+    const sameRow = (at: number) => {
+      const now = current(at);
+      return !!now && now.cells.join('\u0001') === rowWas;
+    };
+    /** Where the row is now: where it was, or the one row near it that holds the same cells. */
+    const findRow = (): number | null => {
+      if (current(cell.at)?.key === cell.key && sameRow(cell.at)) return cell.at;
+      const hits: number[] = [];
+      for (let at = Math.max(0, cell.at - 200); at < Math.min(source.count(), cell.at + 200) && hits.length < 2; at++) if (sameRow(at)) hits.push(at);
+      return hits.length === 1 ? hits[0] : null;
+    };
     editing = cell;
     editor = input;
     canvas.append(input);
@@ -422,8 +436,14 @@ export function createTableView(doc: Doc): RichView {
       editing = null;
       input.remove();
       if (save && v !== shown && v !== value) {
-        if (current(cell.at)?.key === cell.key) setValue(cell.at, cell.col, v);
-        else toast('The rows changed while you were typing, so that cell was left as it was.');
+        const at = findRow();
+        if (at !== null) {
+          setValue(at, cell.col, v);
+          cell.at = at;
+        } else {
+          navigator.clipboard?.writeText(v).catch(() => {});
+          toast('The rows changed while you were typing (another program rewrote the file), so that cell was left as it was. What you typed is on the clipboard.', undefined, 9000);
+        }
       }
       if (then) {
         scroller.focus();

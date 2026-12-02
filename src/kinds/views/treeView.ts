@@ -196,6 +196,8 @@ function makeTree(doc: Doc, lang: 'json' | 'xml'): RichView {
 
   function matches(n: TreeNode, q: string): boolean {
     if (n.key.toLowerCase().includes(q) || (n.value ?? '').toLowerCase().includes(q)) return true;
+    // A short element shows its text on its own row: the text counts as the row's.
+    if (textOnly(n) && (n.children![0].value ?? '').toLowerCase().includes(q)) return true;
     return !!n.attrs?.some((a) => a.name.toLowerCase().includes(q) || a.value.toLowerCase().includes(q));
   }
 

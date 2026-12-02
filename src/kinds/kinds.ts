@@ -141,7 +141,8 @@ export function looksLikeText(text: string): boolean {
 
 /** Most lines start with a date or a time, or carry a level such as INFO or ERROR. */
 export function looksLikeLog(head: string): boolean {
-  const lines = head.split('\n').filter((l) => l.trim()).slice(0, 30);
+  // Colour codes from a terminal are looked past (see stripAnsi in views/logView.ts).
+  const lines = head.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').split('\n').filter((l) => l.trim()).slice(0, 30);
   if (lines.length < 3) return false;
   const stamped = lines.filter((l) => LOG_TIME.test(l) || LOG_LEVEL.test(l)).length;
   return stamped / lines.length >= 0.6;

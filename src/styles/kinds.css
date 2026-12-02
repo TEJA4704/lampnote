@@ -916,9 +916,14 @@
   max-width: 90%;
   contain: layout paint;
 }
-.svg-frame svg {
+.svg-frame svg,
+.svg-img {
+  display: block;
   max-width: 100%;
   height: auto;
+}
+.svg-img[hidden] {
+  display: none;
 }
 .diff-list {
   padding: 16px 18px 80px;
@@ -952,7 +957,10 @@
 }
 .diff-row {
   display: grid;
-  grid-template-columns: 52px 1fr 52px 1fr;
+  /* minmax(0, …), not plain 1fr: with "1fr" the browser first works out the narrowest each line
+     could be made, breaking it at every letter, for every row. A set of changes of 17,000 lines
+     took five seconds to appear. */
+  grid-template-columns: 52px minmax(0, 1fr) 52px minmax(0, 1fr);
   font: 12.5px/22px var(--font-mono);
 }
 .diff-no {

@@ -47,6 +47,8 @@ export interface Doc {
   saveFailed?: boolean;
   outsideChanges: number;
   lastSnapshot: number;
+  /** When a version was last kept because another program changed the file (big files: not at every change). */
+  lastOutsideCopy?: number;
   review: { label: string } | null;
 }
 
@@ -706,11 +708,21 @@ async function reloadFromDisk(doc: Doc) {
     return;
   }
 
-  backend().historyAdd(doc.path, serializeDoc(doc.view.state), 'Before outside change').catch(() => {});
+  // The text as it was is kept as a version, unless nothing of it is lost: a file that only grew
+  // at its end (a log being written, rows added to a table) still holds all of the old text.
+  // Without this, a 17 MB log written to five times a second had a 17 MB copy made each time.
+  // A big file that another program rewrites again and again gets a copy every two minutes at most.
+  const grew = theirs.length > mine.length && theirs.startsWith(mine);
+  const big = mine.length > 2_000_000;
+  if (!grew && (!big || Date.now() - (doc.lastOutsideCopy ?? 0) > 120_000)) {
+    doc.lastOutsideCopy = Date.now();
+    backend().historyAdd(doc.path, serializeDoc(doc.view.state), 'Before outside change').catch(() => {});
+  }
 
   if (mine === base) {
     doc.saved = theirs;
-    applyOutside(doc, theirs);
+    // A log that grows is doing what logs do: the new lines are shown without a notice each time.
+    applyOutside(doc, theirs, grew && doc.kind.id === 'log');
     doc.view.dispatch({ effects: setEol.of(eolStateFor(doc.view.state.doc, eol)) });
     doc.dirty = false;
   } else {
@@ -733,10 +745,16 @@ async function reloadFromDisk(doc: Doc) {
   emit('docs:changed');
 }
 
-function applyOutside(doc: Doc, next: string) {
+function applyOutside(doc: Doc, next: string, quiet = false) {
   const top = doc.view.scrollDOM.scrollTop;
   applyTextUpdate(doc.view, next, 'outside', 'external');
   requestAnimationFrame(() => (doc.view.scrollDOM.scrollTop = top));
+  if (quiet) {
+    // Taken as seen at once: no notice, no bars beside the new lines.
+    doc.seen = next;
+    doc.view.dispatch({ effects: clearFresh.of(null) });
+    return;
+  }
   doc.outsideChanges++;
   emit('doc:outside', doc);
 }

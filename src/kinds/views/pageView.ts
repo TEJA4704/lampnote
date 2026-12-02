@@ -125,15 +125,54 @@ export function createSvgView(doc: Doc): RichView {
     frame.style.transform = `scale(${zoom})`;
   }
 
+  // The picture is drawn as an image, never as part of this page. An image is a sealed box: the
+  // browser runs none of its scripts, loads nothing it points to (pictures, fonts, style sheets),
+  // and its own style rules stay inside it. (Until 2 Dec 2026 the picture's elements were put
+  // into the page after cleaning; a <style> in the file then applied to all of Lampnote, and
+  // ".app { display: none }" in a picture blanked the window.)
+  const img = h('img', { class: 'svg-img', alt: '', draggable: 'false' }) as HTMLImageElement;
+  frame.append(img);
+  let url = '';
+  let triedClean = false;
+
+  function show(source: string) {
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(new Blob([source], { type: 'image/svg+xml' }));
+    img.src = url;
+  }
+  img.addEventListener('load', () => {
+    img.hidden = false;
+    // A picture without a size of its own is given room to be seen.
+    const sized = img.naturalWidth > 0 && img.naturalHeight > 0;
+    img.style.width = sized ? '' : 'min(80vw, 800px)';
+    info.textContent = `SVG picture${sized ? ` · ${img.naturalWidth} × ${img.naturalHeight}` : ''} · drawn safely: nothing in it runs or loads`;
+  });
+  img.addEventListener('error', () => {
+    // Not well-formed enough for an image (a tag left open…): one more try with what a forgiving
+    // reader makes of it, cleaned of anything that is not a drawing.
+    if (!triedClean) {
+      triedClean = true;
+      try {
+        const node = DOMPurify.sanitize(text, { USE_PROFILES: { svg: true, svgFilters: true }, FORBID_TAGS: ['script', 'foreignObject', 'style'], RETURN_DOM: true }) as unknown as HTMLElement;
+        const svg = node.querySelector?.('svg');
+        if (svg) {
+          if (!svg.getAttribute('xmlns')) svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+          return show(new XMLSerializer().serializeToString(svg));
+        }
+      } catch {
+        /* nothing to draw */
+      }
+    }
+    img.hidden = true;
+    info.textContent = 'This file does not hold an SVG picture that can be drawn. The Source view shows it as it is.';
+  });
+
   function render() {
     text = doc.view.state.doc.toString();
-    // Drawn as a picture: scripts, event handlers and outside links are taken out first.
-    const clean = DOMPurify.sanitize(text, { USE_PROFILES: { svg: true, svgFilters: true }, FORBID_TAGS: ['script', 'foreignObject', 'use'], FORBID_ATTR: ['href', 'xlink:href'] });
-    frame.innerHTML = clean;
-    const svg = frame.querySelector('svg');
-    const w = svg?.getAttribute('width') ?? svg?.viewBox.baseVal?.width;
-    const hh = svg?.getAttribute('height') ?? svg?.viewBox.baseVal?.height;
-    info.textContent = svg ? `SVG picture${w && hh ? ` · ${w} × ${hh}` : ''} · drawn safely` : 'This file does not hold an SVG picture that can be drawn. The Source view shows it as it is.';
+    triedClean = false;
+    // An image needs the SVG namespace on its first element; many hand-written pictures leave it out.
+    const withNs = /<svg\b(?![^>]*\bxmlns\s*=)/i.test(text) ? text.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"') : text;
+    show(withNs);
   }
 
   render();
@@ -149,6 +188,8 @@ export function createSvgView(doc: Doc): RichView {
       emit('toast', 'A picture has no text to search here. The Source view (Ctrl+/) shows its code, and Ctrl+F searches that.');
       return true;
     },
-    destroy() {},
+    destroy() {
+      if (url) URL.revokeObjectURL(url);
+    },
   } as RichView;
 }

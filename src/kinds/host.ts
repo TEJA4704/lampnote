@@ -64,6 +64,9 @@ const slots = new WeakMap<Doc, Slot>();
 /** The document shows its rich view now, or its text. */
 export function richShown(doc: Doc): boolean {
   if (isLarge(doc)) return true;
+  // Comparing two versions ("Review changes") is done in the text: the table or tree steps aside
+  // until it is over. (It used to stay in front, and the review went on unseen behind it.)
+  if (doc.handle.reviewing) return false;
   return richIn(doc.kind, doc.handle.mode) && !!loaders[doc.kind.id];
 }
 

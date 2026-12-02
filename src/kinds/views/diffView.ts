@@ -137,15 +137,30 @@ export function createDiffView(doc: Doc): RichView {
     }
     if (!files.length) list.append(h('p', { class: 'side-empty' }, 'No changes were found in this file. The Source view shows it as it is.'));
     status.textContent = `${files.length} file${files.length === 1 ? '' : 's'} · ${added} lines added · ${removed} removed`;
+    measured = false;
     paintMap();
+  }
+
+  // Where the files and the changed lines are, for the map: measured once after each drawing and
+  // each change of width, not at every scroll step (thousands of rows were asked for their place
+  // each time the wheel turned).
+  let measured = false;
+  let cards: HTMLElement[] = [];
+  let bands: MapBand[] = [];
+  let marks: MapMark[] = [];
+  function measure(total: number) {
+    cards = [...list.querySelectorAll<HTMLElement>('.diff-file')];
+    bands = cards.map((c, i) => ({ from: c.offsetTop / total, to: (c.offsetTop + c.offsetHeight) / total, tone: i, label: c.dataset.name }));
+    const changed = [...list.querySelectorAll<HTMLElement>('.diff-row.add, .diff-row.del, .diff-row.mod')];
+    const step = Math.max(3, Math.ceil(changed.length / 1500));
+    marks = changed.filter((_, i) => i % step === 0).map((r) => ({ at: (r.offsetTop + (r.closest('.diff-file') as HTMLElement).offsetTop) / total, kind: r.classList.contains('del') ? 'deleted' : 'edit' }));
+    measured = true;
   }
 
   function paintMap() {
     requestAnimationFrame(() => {
       const total = Math.max(1, scroller.scrollHeight);
-      const cards = [...list.querySelectorAll<HTMLElement>('.diff-file')];
-      const bands: MapBand[] = cards.map((c, i) => ({ from: c.offsetTop / total, to: (c.offsetTop + c.offsetHeight) / total, tone: i, label: c.dataset.name }));
-      const marks: MapMark[] = [...list.querySelectorAll<HTMLElement>('.diff-row.add, .diff-row.del, .diff-row.mod')].filter((_, i) => i % 3 === 0).map((r) => ({ at: (r.offsetTop + (r.closest('.diff-file') as HTMLElement).offsetTop) / total, kind: r.classList.contains('del') ? 'deleted' : 'edit' }));
+      if (!measured) measure(total);
       map.update(scroller.scrollTop / total, scroller.clientHeight / total, marks, bands);
       const card = cards.filter((c) => c.offsetTop <= scroller.scrollTop + 40).pop();
       // Shown only once the file's own title has scrolled away.
@@ -158,7 +173,10 @@ export function createDiffView(doc: Doc): RichView {
     });
   }
   scroller.addEventListener('scroll', paintMap);
-  new ResizeObserver(paintMap).observe(scroller);
+  new ResizeObserver(() => {
+    measured = false;
+    paintMap();
+  }).observe(scroller);
 
   render();
   return {

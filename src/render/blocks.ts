@@ -121,6 +121,18 @@ export function sanitizeHtml(html: string, resolve?: AssetResolver): string {
   tpl.content.querySelectorAll('[background], [poster], [lowsrc], [dynsrc]').forEach((el) => {
     for (const a of ['background', 'poster', 'lowsrc', 'dynsrc']) el.removeAttribute(a);
   });
+  // A drawing written into the HTML (<svg>): its parts can fetch too, through href (a picture, a
+  // shape borrowed from another file) and through url(…) in a fill or a filter. Only what points
+  // inside the document itself (#name), or carries its picture with it (data:), stays. Found on
+  // 2 Dec 2026: <svg><image href="http://…"> called out although remote pictures were off.
+  tpl.content.querySelectorAll('svg *').forEach((el) => {
+    for (const name of ['href', 'xlink:href']) {
+      const v = el.getAttribute(name);
+      if (v === null || el.tagName.toLowerCase() === 'a') continue;
+      if (!v.trim().startsWith('#') && !/^data:image\/(png|jpe?g|gif|webp|avif);/i.test(v.trim())) el.removeAttribute(name);
+    }
+    for (const a of [...el.attributes]) if (/url\(\s*['"]?\s*(?!#)/i.test(a.value)) el.removeAttribute(a.name);
+  });
   if (!resolve) return tpl.innerHTML;
   tpl.content.querySelectorAll('img, video, audio, source').forEach((el) => {
     const src = el.getAttribute('src');

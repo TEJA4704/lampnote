@@ -288,38 +288,73 @@ export function createSettingsView(doc: Doc): RichView {
     // keyboard is gone then, and the keyboard would be nowhere.
     const a = document.activeElement;
     const hadKeyboard = !!a && sheet.contains(a) && a.tagName !== 'INPUT';
-    clear(sheet);
     byId.clear();
     for (const s of sections) for (const x of s.settings) byId.set(`${x.line}:${x.key}`, x);
     const q = query.toLowerCase();
-    let count = 0;
-    for (const s of sections) {
-      const rows = s.settings.filter((x) => !q || x.key.toLowerCase().includes(q) || x.value.toLowerCase().includes(q) || x.path.join('.').toLowerCase().includes(q) || x.note.toLowerCase().includes(q));
-      if (q && !rows.length) continue;
-      count += rows.length;
-      const card = h('section', { class: 'sheet-card', 'data-name': s.name || 'Top' }, s.name ? h('h3', { class: 'sheet-title' }, s.name) : null, s.note ? h('p', { class: 'sheet-note' }, s.note) : null);
-      let lastPath = '';
-      for (const set of rows) {
-        const p = set.path.join(' › ');
-        if (p && p !== lastPath) card.append(h('div', { class: 'sheet-sub' }, p));
-        lastPath = p;
-        card.append(row(set));
+    const groups = sections
+      .map((s) => ({ s, rows: s.settings.filter((x) => !q || x.key.toLowerCase().includes(q) || x.value.toLowerCase().includes(q) || x.path.join('.').toLowerCase().includes(q) || x.note.toLowerCase().includes(q)) }))
+      .filter((g) => !q || g.rows.length);
+    const shownNow = groups.flatMap((g) => g.rows);
+    const sigOf = (x: Setting) => `${x.raw}\u0001${x.multi}\u0001${x.note}\u0001${x.path.join('\u0002')}\u0001${revealed.has(`${x.line}:${x.key}`)}`;
+    // The shape of the sheet: its sections and which settings each shows. When a change leaves
+    // the shape as it was (one value typed over), only the rows that differ are drawn again.
+    // Drawing the whole sheet again for every change stopped a file of 40,000 settings for three seconds.
+    const shape = q + '\u0003' + groups.map((g) => `${g.s.name}\u0001${g.s.note}\u0001${g.rows.map((x) => `${x.line}:${x.key}`).join('\u0002')}`).join('\u0003');
+    if (shape === drawnShape && rowEls.length === shownNow.length) {
+      for (let i = 0; i < shownNow.length; i++) {
+        const set = shownNow[i];
+        const sig = sigOf(set);
+        if (sig !== rowSigs[i]) {
+          const fresh = row(set);
+          rowEls[i].replaceWith(fresh);
+          rowEls[i] = fresh;
+          rowSigs[i] = sig;
+        } else if (rowFrom[i] !== set.from) rowEls[i].dataset.from = String(set.from);
+        rowFrom[i] = set.from;
       }
-      sheet.append(card);
+    } else {
+      clear(sheet);
+      rowEls = [];
+      rowSigs = [];
+      rowFrom = [];
+      cardEls = [];
+      for (const { s, rows } of groups) {
+        const card = h('section', { class: 'sheet-card', 'data-name': s.name || 'Top' }, s.name ? h('h3', { class: 'sheet-title' }, s.name) : null, s.note ? h('p', { class: 'sheet-note' }, s.note) : null);
+        let lastPath = '';
+        for (const set of rows) {
+          const p = set.path.join(' › ');
+          if (p && p !== lastPath) card.append(h('div', { class: 'sheet-sub' }, p));
+          lastPath = p;
+          const el = row(set);
+          card.append(el);
+          rowEls.push(el);
+          rowSigs.push(sigOf(set));
+          rowFrom.push(set.from);
+        }
+        sheet.append(card);
+        cardEls.push(card);
+      }
+      if (!shownNow.length) sheet.append(h('p', { class: 'side-empty' }, q ? 'No setting matches.' : 'No settings were found in this file. The Source view shows it as it is.'));
+      drawnShape = shape;
     }
-    if (!count) sheet.append(h('p', { class: 'side-empty' }, q ? 'No setting matches.' : 'No settings were found in this file. The Source view shows it as it is.'));
     const named = sections.filter((s) => s.name).length || 1;
     const total = sections.reduce((n, s) => n + s.settings.length, 0);
     statusText.textContent = `${total} setting${total === 1 ? '' : 's'} in ${named} section${named === 1 ? '' : 's'}`;
     if (hadKeyboard) sheet.focus({ preventScroll: true });
     paintMap();
   }
+  // What is drawn now: the rows in order, what each was drawn from, and where each starts in the text.
+  let drawnShape = '\u0000';
+  let rowEls: HTMLElement[] = [];
+  let rowSigs: string[] = [];
+  let rowFrom: number[] = [];
+  let cardEls: HTMLElement[] = [];
 
   let lastWhere = '';
   function paintMap() {
     requestAnimationFrame(() => {
       const total = Math.max(1, scroller.scrollHeight);
-      const bands: MapBand[] = [...sheet.querySelectorAll<HTMLElement>('.sheet-card')].map((c, i) => ({ from: c.offsetTop / total, to: (c.offsetTop + c.offsetHeight) / total, tone: i, label: c.dataset.name }));
+      const bands: MapBand[] = cardEls.map((c, i) => ({ from: c.offsetTop / total, to: (c.offsetTop + c.offsetHeight) / total, tone: i, label: c.dataset.name }));
       map.update(scroller.scrollTop / total, scroller.clientHeight / total, wayMarks(doc, wayFraction, `${total}:${query}:${text.length}`), bands);
       const w = topRow()?.dataset.id ?? '';
       if (w !== lastWhere) {
@@ -335,11 +370,15 @@ export function createSettingsView(doc: Doc): RichView {
 
   function row(set: Setting): HTMLElement {
     const id = `${set.line}:${set.key}`;
+    // A row outlives the reading of the text it was drawn from (rows that did not change are
+    // kept), so what it acts on is looked up when it is used: the place of its value moves when
+    // another value above it grows or shrinks.
+    const now = () => byId.get(id) ?? set;
     const secret = SECRET.test(set.key) && !!set.value && !revealed.has(id);
     const valueEl = h('span', { class: 'sheet-val' + (BOOL.test(set.value) ? ' bool' : /^-?\d/.test(set.value) ? ' num' : '') + (set.multi ? ' multi' : '') + (!set.value ? ' empty' : '') });
     if (BOOL.test(set.value) && !set.multi) {
       const on = /^(true|yes|on)$/i.test(set.value);
-      const sw = h('button', { class: 'sheet-switch' + (on ? ' on' : ''), role: 'switch', 'aria-checked': String(on), title: `${set.value}: click to change`, onclick: () => setValue(set, flip(set.value)) }, h('span', null));
+      const sw = h('button', { class: 'sheet-switch' + (on ? ' on' : ''), role: 'switch', 'aria-checked': String(on), title: `${set.value}: click to change`, onclick: () => setValue(now(), flip(now().value)) }, h('span', null));
       valueEl.append(sw, h('span', { class: 'muted' }, set.value));
     } else if (secret) {
       valueEl.append(h('span', { class: 'sheet-secret' }, '•'.repeat(Math.min(12, Math.max(6, set.value.length)))), h('button', { class: 'icon-btn', title: 'Show the value', onclick: () => { revealed.add(id); render(); } }, icon('eye', 14)));
@@ -362,7 +401,7 @@ export function createSettingsView(doc: Doc): RichView {
       r.classList.add('here');
       emit('rich:where', doc);
     });
-    r.addEventListener('dblclick', () => editRow(set, r, secret));
+    r.addEventListener('dblclick', () => editRow(now(), r, secret));
     return r;
   }
 
@@ -390,8 +429,12 @@ export function createSettingsView(doc: Doc): RichView {
     const finish = (save: boolean, byKey = false) => {
       if (done) return;
       done = true;
+      // The row is marked as needing to be drawn again (it holds the box now).
+      const i = rowEls.indexOf(r);
+      if (i >= 0) rowSigs[i] = '';
       if (save && input.value !== shown && input.value !== set.value) setValue(set, input.value);
-      else render();
+      // Nothing drew it again (nothing was changed, or the text came out the same): draw it now.
+      if (i < 0 || rowEls[i] === r) render();
       // The keyboard goes back to the sheet when the box was left with a key (not when another box was clicked).
       if (byKey) sheet.focus({ preventScroll: true });
     };
@@ -415,7 +458,7 @@ export function createSettingsView(doc: Doc): RichView {
   sheet.addEventListener('keydown', (e) => {
     const target = e.target as HTMLElement;
     if (target.closest('input, textarea')) return;
-    const rows = [...sheet.querySelectorAll<HTMLElement>('.sheet-row')];
+    const rows = rowEls;
     const i = rows.findIndex((r) => r.dataset.id === activeKey);
     const here = rows[i];
     const set = here ? byId.get(here.dataset.id ?? '') : undefined;
@@ -512,18 +555,33 @@ export function createSettingsView(doc: Doc): RichView {
 
   /** The first setting at least partly in sight. */
   function topRow(): HTMLElement | null {
+    // The rows are in order down the sheet: found by halving, not by asking each of thousands.
     const y = scroller.getBoundingClientRect().top + 2;
-    for (const r of sheet.querySelectorAll<HTMLElement>('.sheet-row')) if (r.getBoundingClientRect().bottom > y) return r;
-    return null;
+    let lo = 0;
+    let hi = rowEls.length - 1;
+    let found = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (rowEls[mid].getBoundingClientRect().bottom > y) {
+        found = mid;
+        hi = mid - 1;
+      } else lo = mid + 1;
+    }
+    return found < 0 ? null : rowEls[found];
   }
   /** The setting holding a place in the text: the last one starting at or before it. */
   function rowFor(pos: number): HTMLElement | null {
-    let found: HTMLElement | null = null;
-    for (const r of sheet.querySelectorAll<HTMLElement>('.sheet-row')) {
-      if (Number(r.dataset.from) <= pos) found = r;
-      else break;
+    let lo = 0;
+    let hi = rowFrom.length - 1;
+    let found = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (rowFrom[mid] <= pos) {
+        found = mid;
+        lo = mid + 1;
+      } else hi = mid - 1;
     }
-    return found ?? sheet.querySelector<HTMLElement>('.sheet-row');
+    return rowEls[found < 0 ? 0 : found] ?? null;
   }
   function wayFraction(pos: number): number | null {
     const r = rowFor(pos);

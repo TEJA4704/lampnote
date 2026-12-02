@@ -94,30 +94,55 @@ interface Entry {
   folded?: number; // a line shown under the entry that starts at this line (the reader opened it)
 }
 
-function buildEntries(text: string): { entries: Entry[]; lines: string[] } {
-  const lines = text.split('\n');
-  if (lines.length && lines[lines.length - 1] === '') lines.pop();
-  const entries: Entry[] = [];
-  let prevMs: number | null = null;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].replace(/\r$/, '');
-    const p = parseLine(line);
-    const starts = !!p.time || !!p.levelWord || !entries.length;
+/**
+ * Colour codes a terminal understands (ESC [ 31 m and their relatives). Logs copied from a
+ * terminal, or written by a program that thought it was talking to one, are full of them; shown
+ * as they are they read as "[1;31mERROR[0m". They are left out of what is shown, never out of the file.
+ */
+const ANSI = /\u001b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
+export const stripAnsi = (s: string) => (s.includes('\u001b') ? s.replace(ANSI, '') : s);
+
+/** A log as read so far. More lines can be added at its end without reading the rest again. */
+interface Built {
+  entries: Entry[];
+  lines: string[];
+  prevMs: number | null;
+}
+
+/** Read more lines into a log. Returns the first entry that is new or was changed (a line can join the entry before it). */
+function addLines(b: Built, more: string[]): number {
+  let first = b.entries.length;
+  for (const raw of more) {
+    const i = b.lines.length;
+    const shown = stripAnsi(raw);
+    b.lines.push(shown);
+    const p = parseLine(shown.replace(/\r$/, ''));
+    const starts = !!p.time || !!p.levelWord || !b.entries.length;
     // A line without a time or a level, after an entry, belongs to it (a stack trace, a wrapped message).
     if (!starts) {
-      entries[entries.length - 1].lines++;
+      b.entries[b.entries.length - 1].lines++;
+      first = Math.min(first, b.entries.length - 1);
       continue;
     }
-    const last = entries[entries.length - 1];
+    const last = b.entries[b.entries.length - 1];
     if (last && last.lines === last.repeat && last.p.message === p.message && last.p.level === p.level && p.message) {
       last.repeat++;
       last.lines++;
+      first = Math.min(first, b.entries.length - 1);
       continue;
     }
-    entries.push({ line: i, lines: 1, p, repeat: 1, gapBefore: p.ms !== null && prevMs !== null ? p.ms - prevMs : 0 });
-    if (p.ms !== null) prevMs = p.ms;
+    b.entries.push({ line: i, lines: 1, p, repeat: 1, gapBefore: p.ms !== null && b.prevMs !== null ? p.ms - b.prevMs : 0 });
+    if (p.ms !== null) b.prevMs = p.ms;
   }
-  return { entries, lines };
+  return first;
+}
+
+function buildEntries(text: string): Built {
+  const lines = text.split('\n');
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  const b: Built = { entries: [], lines: [], prevMs: null };
+  addLines(b, lines);
+  return b;
 }
 
 function fmtGap(ms: number): string {
@@ -207,18 +232,61 @@ function makeView(doc: Doc, isLog: boolean): RichView {
   }
 
   // ---- ordinary: build and filter ----
+  let built: Built | null = null;
+  let builtText = '';
   function rebuild() {
     if (large) return;
     const text = doc.view.state.doc.toString();
-    ({ entries, lines } = isLog ? buildEntries(text) : { entries: [], lines: text.split('\n') });
+    // A log that only grew at its end (it is being written): the new lines alone are read. Reading
+    // a 17 MB log again for every few lines added stopped the window for most of a second each time.
+    if (isLog && built && builtText.endsWith('\n') && text.length > builtText.length && text.startsWith(builtText)) {
+      const more = text.slice(builtText.length).split('\n');
+      if (more[more.length - 1] === '') more.pop();
+      const first = addLines(built, more);
+      builtText = text;
+      return grown(first);
+    }
+    built = isLog ? buildEntries(text) : null;
+    builtText = text;
+    ({ entries, lines } = built ?? { entries: [], lines: text.split('\n') });
     if (!isLog) entries = lines.map((l, i) => ({ line: i, lines: 1, p: { time: '', ms: null, level: '' as Level, levelWord: '', message: l }, repeat: 1, gapBefore: 0 }));
     const gaps = entries.map((e) => e.gapBefore).filter((g) => g > 0).sort((a, b) => a - b);
     medianGap = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 0;
     applyFilter(false);
   }
+  const passes = (e: Entry, w: string) => levels.has(e.p.level) && (!w || lines.slice(e.line, e.line + e.lines).some((l) => l.toLowerCase().includes(w)));
+  /** Entries from `first` on are new or changed: what is shown is brought up to date from there. */
+  function grown(first: number) {
+    const from = entries[first]?.line ?? Infinity;
+    while (shown.length && shown[shown.length - 1].line >= from) {
+      const gone = shown.pop()!;
+      if (gone.p.level === 'error') errors--;
+      else if (gone.p.level === 'warn') warns--;
+    }
+    const w = word.toLowerCase();
+    for (let k = first; k < entries.length; k++) {
+      const e = entries[k];
+      if (!passes(e, w)) continue;
+      shown.push(e);
+      if (e.p.level === 'error') errors++;
+      else if (e.p.level === 'warn') warns++;
+      if (open.has(e.line) && e.lines > 1 && e.repeat === 1) shown.push(...foldedLines(e));
+    }
+    pool.forEach((p) => (p.dataset.key = ''));
+    paintMap();
+    schedule();
+  }
+  let errors = 0;
+  let warns = 0;
   function applyFilter(reset = true) {
     const w = word.toLowerCase();
-    shown = entries.filter((e) => levels.has(e.p.level) && (!w || lines.slice(e.line, e.line + e.lines).some((l) => l.toLowerCase().includes(w))));
+    shown = entries.filter((e) => passes(e, w));
+    errors = 0;
+    warns = 0;
+    for (const e of shown) {
+      if (e.p.level === 'error') errors++;
+      else if (e.p.level === 'warn') warns++;
+    }
     // Entries the reader opened stay open: their lines are put back below them. (Without this an
     // entry still said "hide" after a filter, and pressing it took other entries off the screen.)
     if (open.size) {
@@ -356,7 +424,7 @@ function makeView(doc: Doc, isLog: boolean): RichView {
   function drawLarge(rowEl: HTMLElement, at: number) {
     const r = largeLine(at);
     const edited = r ? large!.replaced.get(r.row) : undefined;
-    const text = edited ?? r?.text ?? '';
+    const text = stripAnsi(edited ?? r?.text ?? '');
     const key = r ? `${r.row}:${text.length}:${text.slice(0, 80)}:${edited !== undefined}` : `w${at}`;
     if (rowEl.dataset.key === key) return;
     rowEl.dataset.key = key;
@@ -442,8 +510,6 @@ function makeView(doc: Doc, isLog: boolean): RichView {
       busyLabel.textContent = busy?.label ?? '';
       return;
     }
-    const errors = shown.filter((e) => e.p.level === 'error').length;
-    const warns = shown.filter((e) => e.p.level === 'warn').length;
     statusText.textContent = isLog ? `${shown.length.toLocaleString()} entries · ${lines.length.toLocaleString()} lines${errors ? ` · ${errors} errors` : ''}${warns ? ` · ${warns} warnings` : ''}` : `${lines.length.toLocaleString()} lines`;
   }
 

@@ -478,7 +478,8 @@ export function renderBanners() {
         'div',
         { class: 'banner' },
         icon('refresh'),
-        h('span', { class: 'grow' }, 'Another program changed this file. The changed lines have a bar beside them.'),
+        // A table, a tree or a log has no bars beside lines: there, "Review changes" shows the text with them.
+        h('span', { class: 'grow' }, richShown(d) ? 'Another program changed this file. “Review changes” shows what changed, in the text.' : 'Another program changed this file. The changed lines have a bar beside them.'),
         h('button', { class: 'btn small', onclick: () => run('review.outside') }, 'Review changes'),
         h('button', { class: 'btn small', onclick: () => markSeen(d) }, 'Mark as seen'),
       ),
