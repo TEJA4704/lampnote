@@ -83,6 +83,9 @@ Read plainly: the fork halves the memory of EmbedPDF as published and comes leve
 - `scripts/probes/p29-epdf-read.mjs`, 69 checks with a real mouse and keys: opening, every tool on, the document menu, contents and the Outline panel, places, Page Down, Page Up, Space, Home, End, Space on a button, Ctrl + wheel, find, selecting and copying, the theme on bars and pages, full screen, two PDFs in two tabs, printing, a file changed on disk, a PDF with scripts and a "launch" action (nothing runs, nothing reaches the network), broken files said in plain words, a PDF locked with a password.
 - `scripts/probes/p30-epdf-edit.mjs`, 47 checks: a highlight, a drawing, Undo and Redo, saving, a second save on top of the first, earlier saves and going back byte for byte, a form, blacking out into a new PDF (the word nowhere in its bytes), a clean copy, a copy with a password and one without, a protected PDF saved without a second question, the file changed on disk while changes are unsaved, closing with unsaved changes. Every saved file is read again by PDFium in Node, apart from the app.
 - The four older PDF probes (`p25` to `p28`) are pinned to the PDF.js view, so the way back stays checked.
+- The whole set on 3 Dec 2026, with EmbedPDF as the default: 83 of 83 checks of `npm run test:app` and 1,162 of 1,162 probe checks in 40 probes.
+- The packaged 1.1.1 (`release/Lampnote-Setup-1.1.1.exe`, SHA-256 beginning B98DBDCC, 144 MB; 1.1.0 was 139 MB): the 83, `p26` (36), `p29` (69) and `p30` (47) against `release/win-unpacked/Lampnote.exe`. The installers of 0.1.1, 1.0.0 and 1.1.0 are untouched.
+- Not checked by a probe, for the owner to try: paper coming out of a real printer (the probe stops at the print dialog), "Open with" from Explorer, and how the viewer's own toolbar feels.
 
 ## What is still open
 
