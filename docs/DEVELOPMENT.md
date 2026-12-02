@@ -292,6 +292,15 @@ With all of this in, the whole set passed on 2 Dec 2026: 83 of 83 checks of `npm
 
 Not done: title and author (PDFium's `setMetadata` is not kept by its save in this build), comments in a side panel, digital (certificate) signatures, editing the PDF's own text.
 
+### From 1.1.1: one engine, EmbedPDF (3 Dec 2026)
+
+Everything above about PDFs describes the PDF.js view of 1.1.0 (`pdfView.ts`, `pdfEdit.ts`), which is still in the app for going back (`"pdfEngine": "pdfjs"` in `settings.json`; probes `p25` to `p28` are pinned to it). **From 1.1.1 a PDF opens in EmbedPDF's whole viewer** (`src/kinds/views/pdfViewEmbed.ts`), built from Lampnote's own fork of EmbedPDF 3.5.0, with four faults fixed in its source (memory of pages read, the engine's memory budget, Page Down and Space, a late cursor update). The fork, how it is built and packed (`scripts/embedpdf-fork.mjs`, `vendor/embedpdf/`), what the view keeps of Lampnote's own (saving by adding to the end, a new PDF for blacking out, earlier saves, passwords, the Outline panel, places, find, full screen, links, printing), the figures on the 2,288-page book and what is still open are in **[EMBEDPDF_FORK.md](EMBEDPDF_FORK.md)**. Its probes are `p29-epdf-read.mjs` (69 checks) and `p30-epdf-edit.mjs` (47), with helpers in `scripts/lib/epdf.mjs` (the viewer lives in a shadow root).
+
+Two things to know before touching it:
+
+- After changing the fork: `node scripts/embedpdf-fork.mjs build`, then `npm install`. The packed files are named after their contents because npm kept the old copy of a rebuilt package that had the same file name.
+- The viewer says a document is saved the moment it hands its bytes over. The tab is saved only when the shell has written them (`handingOver` and `saving` in the view).
+
 ## What the automated run covers
 
 `npm run test:app` starts the real app (the packaged one when `LAMPNOTE_EXE` is set) and checks:

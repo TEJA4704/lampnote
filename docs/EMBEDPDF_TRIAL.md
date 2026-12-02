@@ -82,3 +82,7 @@ The owner decided: EmbedPDF becomes Lampnote's only PDF engine (for 1.2; 1.1 shi
 It corrects the third round above. The engine does **not** prepare every page when it opens (listing all 2,288 pages takes 0.07 s). What grows while reading is the viewer's own script memory: `@embedpdf/core`'s page mirrors keep the text layout of every page visited and never drop one (about 1 MB a page; 319 MB after 315 pages, shown by Chrome's sampling heap profiler). A 20-line cap in that code (now in `scripts/patch-embedpdf.mjs`) brings the page's script memory after the same use from 389 MB to 33–76 MB. So changing EmbedPDF's code did pay, in a different place from the one first tried. The engine's WebAssembly memory (95 MB after opening, 411 MB after long use) is the part that stays.
 
 Also found: a quarter of the opening time and 220 MB of short-lived memory were Lampnote's own way of handing the file over; letting the viewer fetch the file from Lampnote's address opens the book in 1.3 to 1.4 s instead of 1.5 to 2.0 s.
+
+## Fifth round: the fork and the switch (3 Dec 2026)
+
+The owner asked for EmbedPDF's faults to be fixed in its own code and for the switch to be made once the figures were better. Both are done, as version 1.1.1: see [EMBEDPDF_FORK.md](EMBEDPDF_FORK.md). The recommendation of the third round above ("do not fork") was overtaken by the fourth round's finding that the large fault was in a few lines of the viewer's own code, not deep in the engine.
