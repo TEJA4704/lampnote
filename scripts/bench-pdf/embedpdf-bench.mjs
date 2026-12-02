@@ -1,8 +1,10 @@
-// TRIAL (branch embedpdf-trial): EmbedPDF 3.5's whole viewer as Lampnote's one PDF engine,
-// measured in the real app on the owner's 2,288-page book (a copy; the original is only read).
-// The same things p26-readers-big measures for PDF.js: opening, a far page, find, paging,
-// memory, a mark saved, and what reaches the network. Pictures in two themes go to scripts/out.
-//   node scripts/bench-pdf/embedpdf-trial.mjs ["C:\path\big.pdf"]
+// The PDF view on EmbedPDF (Lampnote's fork), measured in the real app on the owner's
+// 2,288-page book (a copy; the original is only read). The same things p26-readers-big measures
+// for PDF.js: opening, a far page, find, paging, memory, a mark saved, and what reaches the
+// network. Pictures in two themes go to scripts/out.
+//   node scripts/bench-pdf/embedpdf-bench.mjs ["C:\path\big.pdf"]
+//   MODE=bytes   the file handed over in memory instead of fetched from the shell
+//   FORMAT=bmp   page pictures without encoding;  QUICK=1  stop after opening
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -36,16 +38,13 @@ const pictures = () => L(() => [...(document.querySelector('.editor-host.active 
 const stage = (method, arg) => L(([method, arg]) => document.querySelector('.editor-host.active embedpdf-viewer').viewer.get('stage')[method](arg), [method, arg]);
 const pageNow = () => L(() => document.querySelector('.editor-host.active embedpdf-viewer')?.viewer?.get('stage').getCurrentPageIndex() ?? -1);
 
-// Which way to open (MODE=bytes: the whole file, as EmbedPDF does on its own; otherwise a piece at
-// a time, Lampnote's change) and how pages are pictured (FORMAT=bmp: no encoding).
-await L(([bytes, format, features, url]) => {
-  if (!bytes && !url) window.__lampnoteEmbedLazy = true;
-  if (url) window.__lampnoteEmbedUrl = true;
+await L(([bytes, format, features]) => {
+  if (bytes) window.__lampnotePdfSource = 'bytes';
   if (format) window.__lampnoteRenderFormat = format;
   if (features) window.__lampnoteFeatures = features;
-}, [process.env.MODE !== 'lazy', process.env.FORMAT || null, process.env.FEATURES ? JSON.parse(process.env.FEATURES) : null, process.env.MODE === 'url']);
+}, [process.env.MODE === 'bytes', process.env.FORMAT || null, process.env.FEATURES ? JSON.parse(process.env.FEATURES) : null]);
 out.features = process.env.FEATURES || 'all';
-out.mode = process.env.MODE === 'lazy' ? 'a piece at a time' : process.env.MODE === 'url' ? 'whole file, fetched by the viewer' : 'whole file';
+out.mode = process.env.MODE === 'bytes' ? 'whole file, handed over in memory' : 'whole file, fetched by the viewer from the shell';
 out.format = process.env.FORMAT || 'png';
 // Everything that leaves the computer, as the shell sees it.
 await h.app.evaluate(({ session }) => {
@@ -61,7 +60,7 @@ try {
   await L((f) => window.__lampnote.openFile(f), h.file('big.pdf'));
   const first = await until(async () => (await pictures()) > 0, 60000);
   out.firstPageMs = first >= 0 ? Date.now() - t0 : -1;
-  out.trialTimes = await L(() => window.__epdfTrial);
+  out.timing = await L(() => window.__lampnotePdfTiming);
   await until(async () => /of 2,288/.test(await L(() => window.__lampnote.places.richViewOf(window.__lampnote.active())?.status?.() ?? '')), 15000);
   out.status = await L(() => window.__lampnote.places.richViewOf(window.__lampnote.active())?.status?.());
   await wait(1500);
@@ -69,7 +68,7 @@ try {
   out.memoryOpenByType = await memoryByType();
   out.pageJsHeapMB = await jsHeap();
   if (process.env.QUICK) throw new Error('QUICK: stopped after opening');
-  await h.shot('epdf-trial-dsa-paper');
+  await h.shot('epdf-dsa-paper');
 
   // A far page.
   let t = Date.now();
@@ -159,7 +158,7 @@ try {
   await L(() => window.__lampnote.setSetting('darkTheme', 'midnight'));
   await L(() => window.__lampnote.setSetting('appearance', 'dark'));
   await wait(1500);
-  await h.shot('epdf-trial-dsa-midnight');
+  await h.shot('epdf-dsa-midnight');
 
   // A hostile PDF: a script set to run on opening, links of every kind. Nothing may run or leave.
   const { pdf } = await import('../lib/readerFixtures.mjs');

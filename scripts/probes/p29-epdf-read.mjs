@@ -124,6 +124,7 @@ try {
   const rows = ['Save', 'Save a clean copy…', 'Earlier saves…', 'Protect a copy with a password…', 'Print', 'Full screen'];
   r.note('its document menu has Save, a clean copy, earlier saves, a password, Print and Full screen', rows.every((w) => menu.some((m) => m.startsWith(w))), rows.filter((w) => !menu.some((m) => m.startsWith(w))));
   r.note('…and no "A copy without the password" for a PDF that has none', !menu.some((m) => m.startsWith('A copy without')));
+  r.note('…Save shows Ctrl+S; Print shows no Ctrl+P (that key is "Find a document" in Lampnote)', menu.some((m) => /^Save\s*Ctrl\+S$/.test(m)) && menu.includes('Print'), menu.filter((m) => /^(Save|Print)/.test(m)));
   await h.page.keyboard.press('Escape');
   await wait(250);
 
@@ -182,6 +183,22 @@ try {
   r.note('Space on a focused button presses the button (Zoom In), and the pages stay where they are', !!zoomIn && zoomed !== before.status && Math.floor((await E.here()) / 1000) === Math.floor(before.here / 1000), `${before.status} → ${zoomed}`);
   r.note('the status bar follows the zoom', /· 1[1-9]\d%|· [2-9]\d\d%/.test(zoomed), zoomed);
   await E.click('Zoom Out');
+  await wait(300);
+  // Ctrl + wheel is the pages' own zoom here, not the size of Lampnote's own text.
+  const o = await E.origin();
+  const appZoom = await L(() => window.__lampnote.settings?.zoom ?? getComputedStyle(document.documentElement).fontSize);
+  const z0 = await status();
+  await h.page.mouse.move(o.x + o.w / 2, o.y + o.h / 2);
+  await h.page.keyboard.down('Control');
+  await h.page.mouse.wheel(0, -240);
+  await h.page.keyboard.up('Control');
+  await wait(600);
+  const z1 = await status();
+  r.note('Ctrl + wheel over the pages makes them larger, and leaves the app\'s own size alone', z1 !== z0 && (await L(() => window.__lampnote.settings?.zoom ?? getComputedStyle(document.documentElement).fontSize)) === appZoom, `${z0} → ${z1}`);
+  await h.page.keyboard.down('Control');
+  await h.page.mouse.wheel(0, 240);
+  await h.page.keyboard.up('Control');
+  await wait(500);
 
   // ================= find
   await view('v.focus()');
@@ -263,6 +280,47 @@ try {
   await h.page.keyboard.press('Escape');
   await wait(700);
   r.note('Esc leaves full screen', (await L(() => document.documentElement.classList.contains('reading-full'))) === false);
+
+  // ================= two PDFs open, each in its tab
+  await view('v.reveal(3250)');
+  await wait(500);
+  await h.open('small.pdf');
+  await E.ready();
+  r.note('a second PDF opens in a tab of its own', /^Page 1 of 3/.test(await status()), await status());
+  await h.open('book.pdf');
+  await wait(700);
+  r.note('…and back in the first, it is where it was left', Math.abs((await E.here()) - 3250) <= 5 && /^Page 4 of 12/.test(await status()), `${await E.here()}, ${await status()}`);
+  await view('v.focus()');
+  await wait(300);
+  const again = await step('PageDown');
+  r.note('…and its keys still work', again > 250, again);
+
+  // ================= print
+  // Windows' print dialog cannot be answered from here: the hidden frame the viewer prints
+  // from is watched, and its "print" is noted instead of opening the dialog.
+  await L(() => {
+    window.__printed = null;
+    new MutationObserver((records) => {
+      for (const rec of records)
+        for (const node of rec.addedNodes) {
+          if (node.tagName !== 'IFRAME') continue;
+          node.addEventListener('load', () => {
+            const w = node.contentWindow;
+            w.print = () => {
+              window.__printed = { sheets: w.document.querySelectorAll('.epdf-print-sheet img').length, title: w.document.title };
+              w.dispatchEvent(new Event('afterprint'));
+            };
+          });
+        }
+    }).observe(document.body, { childList: true });
+  });
+  await E.menu('Menu', 'Print');
+  await wait(600);
+  // (Its own Print box, when it shows one: every page, as offered.)
+  if (!(await L(() => window.__printed))) await E.click('Print');
+  await until(() => L(() => !!window.__printed), 20000);
+  const printed = await L(() => window.__printed);
+  r.note('Print: every page is made ready as a sheet and handed to the print dialog', printed?.sheets === 12, printed ?? (await E.shown()).slice(-8));
 
   // ================= changed on disk
   await clearToasts();

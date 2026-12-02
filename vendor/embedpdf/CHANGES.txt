@@ -4,3 +4,5 @@ The whole difference is in lampnote.patch, beside this file.
 13ace35 Page mirrors can bound what stays loaded: the selection's text geometry keeps 16 pages nothing holds
 afb1dba Engine: a memory option for what the worker keeps between jobs
 0c09643 Page Down, Page Up, Space and Shift+Space scroll by a screen
+15259d6 Interaction: a tool's cursor given back after the document closed reports nothing
+e1d7f88 Core: ctx.isLive(); the interaction hub asks it before a late cursor update

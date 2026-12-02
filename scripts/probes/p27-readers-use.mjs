@@ -48,7 +48,7 @@ const files = {
 };
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'lampnote-use-data-'));
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'lampnote-use-work-'));
-const settings = { autosave: false, sidebar: true, sidebarTab: 'outline', aiProvider: 'custom', aiCustomUrl: AI, aiModel: 'test-model', aiContext: 'document' };
+const settings = { autosave: false, sidebar: true, sidebarTab: 'outline', aiProvider: 'custom', aiCustomUrl: AI, aiModel: 'test-model', aiContext: 'document', pdfEngine: 'pdfjs' };
 let h = await launch({ files, open: 'note.md', scale: 1.25, userData, work, settings, keep: true });
 const L = (fn, a) => h.page.evaluate(fn, a);
 const alive = async (ms = 15000) => Promise.race([h.page.evaluate(() => 1 + 1).then(() => true), wait(ms).then(() => false)]);

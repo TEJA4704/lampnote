@@ -29,7 +29,15 @@ for (const [kind, deps] of [['in the app', pkg.dependencies], ['in the app or us
 // Code kept in the repository, not from npm. Each folder has a NOTICE.md and its LICENSE.
 const vendored = [
   { name: 'Foliate.js', version: 'commit 78914ae', licence: 'MIT', home: 'https://github.com/johnfactotum/foliate-js', where: 'in the app: books and comics (`src/vendor/foliate-js`)' },
-  { name: 'PDFium (in @embedpdf/pdfium)', version: 'EmbedPDF build 2.15.1', licence: 'BSD-3-Clause AND Apache-2.0', home: 'https://pdfium.googlesource.com/pdfium/', where: 'in the app: the PDF page tools, blacking out, passwords (WebAssembly, in a worker)' },
+  {
+    name: "EmbedPDF, as changed by Lampnote (the packages named `…-lampnote.tgz` in `vendor/embedpdf`)",
+    version: '3.5.0 with the changes listed in vendor/embedpdf/CHANGES.txt',
+    licence: 'Apache-2.0 (Copyright 2026 CloudPDF LTD); the changed files are those in vendor/embedpdf/lampnote.patch',
+    home: 'https://github.com/embedpdf/embed-pdf-viewer',
+    where: 'in the app: the PDF view (reading, marking, forms, signing, blacking out, pages)',
+  },
+  { name: 'PDFium (in @embedpdf/engine-runtime-wasm32)', version: 'EmbedPDF runtime 3.5.0', licence: 'BSD-3-Clause AND Apache-2.0', home: 'https://github.com/embedpdf/runtime', where: "in the app: the PDF view's engine (WebAssembly, in a worker)" },
+  { name: 'PDFium (in @embedpdf/pdfium)', version: 'EmbedPDF build 2.15.1', licence: 'BSD-3-Clause AND Apache-2.0', home: 'https://pdfium.googlesource.com/pdfium/', where: 'in the app: a copy of a PDF with or without a password (WebAssembly, in a worker)' },
 ];
 
 // The Rust crates built into the native core (very large files, .cb7 comics).

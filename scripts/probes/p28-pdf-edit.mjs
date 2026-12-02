@@ -26,7 +26,7 @@ const files = {
 };
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'lampnote-pdfedit-data-'));
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'lampnote-pdfedit-work-'));
-const h = await launch({ files, open: 'mark.pdf', scale: 1.25, userData, work, settings: { autosave: false, sidebar: false }, keep: true });
+const h = await launch({ files, open: 'mark.pdf', scale: 1.25, userData, work, settings: { autosave: false, sidebar: false, pdfEngine: 'pdfjs' }, keep: true });
 const R = rich(h);
 const L = (fn, a) => h.page.evaluate(fn, a);
 const F = (name) => path.join(work, name);

@@ -89,6 +89,10 @@ export function createEmbedPdfView(doc: Doc): RichView {
   let pendingPlace: number | null = null;
   let pendingView: any = null;
   let stops: (() => void)[] = [];
+  let reads = 0;
+  // While the viewer hands over the file for a save it calls the document saved; it is saved
+  // only once the shell has written it. Its "no unsaved changes" is not taken then.
+  let handingOver = false;
   const t0 = performance.now();
   const timing = ((window as any).__lampnotePdfTiming = { engine: 'embedpdf', source: '', opened: 0 });
 
@@ -157,8 +161,9 @@ export function createEmbedPdfView(doc: Doc): RichView {
       try {
         const url = await backend().pdfRangeUrl(path);
         timing.source = 'url';
-        // A new address for each read, so that a file changed on disk is never taken from a cache.
-        return `${url}?v=${Math.round(st.mtime)}-${st.size}`;
+        // A new address for each read: the viewer opens it again even when the file is the same
+        // (after "save as a new PDF", this tab goes back to the file as it is on disk).
+        return `${url}?v=${Math.round(st.mtime)}-${st.size}-${++reads}`;
       } catch {
         /* no such address here: the bytes */
       }
@@ -270,7 +275,7 @@ export function createEmbedPdfView(doc: Doc): RichView {
     } catch {
       pendingView = null;
     }
-    pendingPlace = pendingView ? null : hereNow();
+    pendingPlace = hereNow();
     blackedOut = false;
     try {
       // The viewer closes the document it has and opens this one, in the same engine.
@@ -335,11 +340,15 @@ export function createEmbedPdfView(doc: Doc): RichView {
   }
 
   async function download(mode: 'incremental' | 'rewrite'): Promise<Uint8Array | null> {
+    handingOver = true;
     try {
       return new Uint8Array(await viewer.documents.download(docId, { mode }));
     } catch (err) {
       toast('The PDF could not be made: ' + plainError(err));
       return null;
+    } finally {
+      // (Its "saved" arrives with the bytes; a moment later it is listened to again.)
+      setTimeout(() => (handingOver = false), 0);
     }
   }
 
@@ -496,6 +505,9 @@ export function createEmbedPdfView(doc: Doc): RichView {
       commands: [
         // Its Download becomes Lampnote's Save: the changes added to the end of the file.
         { id: 'document:download', label: 'Save', shortcut: 'Mod+S', run: () => void save(), enabled: () => changed },
+        // Ctrl+P is Lampnote's "Find a document" everywhere: Print keeps its place in the menu,
+        // without a key that would not reach it.
+        { id: 'document:print', shortcut: [] },
         { id: 'lampnote:clean-copy', label: 'Save a clean copy…', run: () => void cleanCopy() },
         { id: 'lampnote:earlier', label: 'Earlier saves…', run: () => void earlierSaves() },
         { id: 'lampnote:protect', label: 'Protect a copy with a password…', run: () => void protect() },
@@ -531,15 +543,20 @@ export function createEmbedPdfView(doc: Doc): RichView {
         timing.opened = Math.round(performance.now() - t0);
         const s = v.forDocument(documentId).tryGet('stage');
         pageCount = v.documents.listPages(documentId).length;
+        // The view as it was (zoom, layout, turning), then the place: once the pages are laid
+        // out, and once more if the first landing was moved by a late layout.
         if (s && pendingView) {
           try {
             s.applyViewState(pendingView);
           } catch {
             /* a view from before the pages changed: the first page */
           }
-        } else if (pendingPlace !== null) {
+        }
+        if (pendingPlace !== null) {
           const at = pendingPlace;
-          setTimeout(() => revealAt(at), 30);
+          const land = () => !destroyed && docId === documentId && Math.abs(hereNow() - at) > 3 && revealAt(at);
+          setTimeout(land, 30);
+          setTimeout(land, 350);
         }
         pendingView = null;
         pendingPlace = null;
@@ -591,14 +608,20 @@ export function createEmbedPdfView(doc: Doc): RichView {
     // once the PDF is open.
     keep(
       v.documents.onLocked?.(async ({ documentId, passwordProvided }: any) => {
-        // Read again after a save: the password typed before still opens it.
+        // Read again after a save: the password typed before still opens it. (Not from inside
+        // the viewer's own announcement: a moment after it, and once more if it was too soon.)
         if (password) {
-          try {
-            await v.documents.unlock(documentId, { password });
-            return;
-          } catch {
-            password = undefined;
+          for (const pause of [0, 150, 600]) {
+            await new Promise((ok) => setTimeout(ok, pause));
+            if (destroyed) return;
+            try {
+              await v.documents.unlock(documentId, { password });
+              return;
+            } catch {
+              /* asked below, if every try fails */
+            }
           }
+          password = undefined;
         }
         if (asking) return;
         asking = true;
@@ -624,7 +647,12 @@ export function createEmbedPdfView(doc: Doc): RichView {
         }
       }),
     );
-    keep(v.documents.onUnsavedChangesChanged?.(({ hasUnsavedChanges }: any) => setChanged(!!hasUnsavedChanges)));
+    keep(
+      v.documents.onUnsavedChangesChanged?.(({ hasUnsavedChanges }: any) => {
+        if (!hasUnsavedChanges && (handingOver || saving)) return;
+        setChanged(!!hasUnsavedChanges);
+      }),
+    );
     keep(v.documents.onPagesChanged?.(() => (pageCount = v.documents.listPages(docId ?? undefined).length)));
     keep(
       v.watch(
@@ -655,6 +683,15 @@ export function createEmbedPdfView(doc: Doc): RichView {
       src = await sourceOf();
     } catch (err) {
       return showProblem(plainError(err));
+    }
+    // Printing: the viewer hands a PDF to the browser's own PDF viewer where the browser says it
+    // has one, and prints pictures of the pages elsewhere. Lampnote's window has no PDF viewer
+    // of the browser's (its plug-ins are off), though it says it has: so it is told the truth
+    // here, and pages print as pictures, at print quality.
+    try {
+      Object.defineProperty(navigator, 'pdfViewerEnabled', { value: false, configurable: true });
+    } catch {
+      /* it stays as it is */
     }
     const { default: EmbedPDF } = await import('@embedpdf/viewer');
     if (destroyed) return;

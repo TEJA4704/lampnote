@@ -64,7 +64,7 @@ const selectOn51 = async (label) => {
   console.log(label + ': text layout there before the mouse came: ' + before + ', after: ' + after + '; the whole page selected: ' + n);
 };
 try {
-  await L(() => (window.__lampnoteEmbedUrl = true));
+  // (The viewer fetches the file from the shell: the view's own way.)
   // ENGINE_MEMORY="64,32": the engine's budgets for parsed pages and decoded images, in MB.
   if (process.env.ENGINE_MEMORY) {
     const [pages, images] = process.env.ENGINE_MEMORY.split(',').map(Number);

@@ -119,7 +119,7 @@ const files = {
   ...(madeCb7 ? { 'fine.cb7': madeCb7 } : {}),
   ...(locked ? { 'locked.pdf': locked } : {}),
 };
-const h = await launch({ files, open: 'note.md', scale: 1.25, settings: { autosave: false } });
+const h = await launch({ files, open: 'note.md', scale: 1.25, settings: { autosave: false, pdfEngine: 'pdfjs' } });
 const L = (fn, a) => h.page.evaluate(fn, a);
 const alive = async (ms = 15000) => Promise.race([h.page.evaluate(() => 1 + 1).then(() => true), wait(ms).then(() => false)]);
 await h.app.evaluate(({ shell }) => {

@@ -50,8 +50,7 @@ const show = async (label) => {
 };
 try {
   await L((how) => {
-    if (how === 'url') window.__lampnoteEmbedUrl = true;
-    if (how === 'lazy') window.__lampnoteEmbedLazy = true;
+    if (how === 'bytes') window.__lampnotePdfSource = 'bytes';
     if (how === 'notext') window.__lampnoteFeatures = { text: false };
     if (how === 'bare') window.__lampnoteFeatures = { text: false, annotations: false, shapes: false, comments: false, stamps: false, signatures: false, forms: false, redaction: false, measurement: false, search: false };
   }, how);

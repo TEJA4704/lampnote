@@ -1,3 +1,15 @@
+diff --git a/packages/core/main/src/context.ts b/packages/core/main/src/context.ts
+index ddd3aeb..513a3b1 100644
+--- a/packages/core/main/src/context.ts
++++ b/packages/core/main/src/context.ts
+@@ -388,6 +388,7 @@ export function createPluginContext(
+       return (changeQueue ??= session.changes.forPlugin(plugin.id));
+     },
+     cleanup: (teardown) => scope.defer(teardown),
++    isLive: () => lease.live,
+     clock: instanceClock(services.clock, lifetime),
+     measurer: services.measurer && instanceMeasurer(services.measurer, lifetime),
+     onSettle(flush) {
 diff --git a/packages/core/main/src/page-mirror.ts b/packages/core/main/src/page-mirror.ts
 index 7bd51a8..5eb898d 100644
 --- a/packages/core/main/src/page-mirror.ts
@@ -130,6 +142,36 @@ index 7bd51a8..5eb898d 100644
 +    },
    };
  }
+diff --git a/packages/core/main/src/testing.ts b/packages/core/main/src/testing.ts
+index 2a3da36..8872783 100644
+--- a/packages/core/main/src/testing.ts
++++ b/packages/core/main/src/testing.ts
+@@ -445,6 +445,7 @@ export function createTestContext<S = void, T extends object = NoSettings>(
+     cleanup: (fn) => {
+       cleanups.push(fn);
+     },
++    isLive: () => lease.live,
+     clock: instanceClock(options.clock ?? timerClock, lifetime.signal),
+     measurer: options.measurer ? instanceMeasurer(options.measurer, lifetime.signal) : null,
+     onSettle: (flush) => {
+diff --git a/packages/core/main/src/types.ts b/packages/core/main/src/types.ts
+index ef5da0e..a0ba688 100644
+--- a/packages/core/main/src/types.ts
++++ b/packages/core/main/src/types.ts
+@@ -518,6 +518,13 @@ export interface PluginContext<State = unknown, PluginSettings extends object =
+    * immediately instead of dropping it, so a late registration cannot leak.
+    */
+   cleanup(fn: () => void | Promise<void>): void;
++  /**
++   * Whether this instance is still open: false once its document closed, or the kernel was
++   * destroyed. For what something outside the kernel calls late, such as a layer that gives a
++   * cursor back as it unmounts: a state update after the instance closed is reported as a bug,
++   * and such a call has nothing left to update.
++   */
++  isLive(): boolean;
+   /**
+    * Time, from the host: `after(ms, run)` and `nextFrame(run)`, each returning
+    * its cancel, and `hasFrames`. What the instance schedules is cancelled when
 diff --git a/packages/core/main/test/page-mirror.test.ts b/packages/core/main/test/page-mirror.test.ts
 index d53852a..06bd25a 100644
 --- a/packages/core/main/test/page-mirror.test.ts
@@ -669,6 +711,50 @@ index 644af53..1c1baf6 100644
      view: { rotateClockwise: '顺时针旋转', rotateCounterclockwise: '逆时针旋转' },
      selection: { copy: '复制' },
      annotation: { delete: '删除', disarmStamp: '取消图章' },
+diff --git a/packages/plugin/interaction/src/controller.ts b/packages/plugin/interaction/src/controller.ts
+index 80e7009..7ce1a2f 100644
+--- a/packages/plugin/interaction/src/controller.ts
++++ b/packages/plugin/interaction/src/controller.ts
+@@ -232,7 +232,9 @@ export function createInteractionController(
+     setToolCursor: (id, cursors) => {
+       if (cursors === null) toolCursors.delete(id);
+       else toolCursors.set(id, cursors);
+-      syncCursor();
++      // A layer gives its tool's cursor back as it unmounts, which for the layers of a document
++      // that closed is after the instance has: there is no cursor left to resolve then.
++      if (ctx.isLive()) syncCursor();
+     },
+     registerTool: (tool, options) => {
+       const stored = addTool(tool, options?.replace ?? false);
+diff --git a/packages/plugin/interaction/test/interaction.test.ts b/packages/plugin/interaction/test/interaction.test.ts
+index 6f1255c..a0af1ee 100644
+--- a/packages/plugin/interaction/test/interaction.test.ts
++++ b/packages/plugin/interaction/test/interaction.test.ts
+@@ -256,6 +256,24 @@ describe('interaction hub', () => {
+     await kernel.destroy();
+   });
+ 
++  it("a tool's cursor given back after the document closed reports nothing", async () => {
++    const reports: unknown[] = [];
++    const kernel = createKernel({
++      engine: engine(),
++      plugins: [interactionPlugin()],
++      report: (error) => reports.push(error),
++    });
++    await kernel.start();
++    await kernel.documents.open({ kind: 'bytes', id: 'd', bytes: new Uint8Array() });
++    const hub = kernel.capability(InteractionToken, 'd');
++    hub.setToolCursor('pointer', { text: 'url(ibeam.svg), text' });
++    await kernel.documents.close('d');
++    // What a layer's unmount does, a moment after its document closed.
++    hub.setToolCursor('pointer', null);
++    expect(reports).toEqual([]);
++    await kernel.destroy();
++  });
++
+   it('lens scoping: a source-bound handler only sees its own lens; unstamped samples route everywhere', async () => {
+     const { kernel, hub } = await boot();
+     const log: string[] = [];
 diff --git a/packages/plugin/selection/src/controller.ts b/packages/plugin/selection/src/controller.ts
 index 0248a5c..6811bbc 100644
 --- a/packages/plugin/selection/src/controller.ts

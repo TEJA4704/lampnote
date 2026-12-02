@@ -23,7 +23,7 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'lampnote-big-work-'));
 const NAME = 'big.pdf';
 fs.copyFileSync(SOURCE, path.join(work, NAME));
 const before = fs.statSync(path.join(work, NAME));
-const settings = { autosave: false, sidebar: true, sidebarTab: 'outline' };
+const settings = { autosave: false, sidebar: true, sidebarTab: 'outline', pdfEngine: 'pdfjs' };
 
 let h = await launch({ files: { 'note.md': '# Notes\n' }, open: 'note.md', scale: 1.25, userData, work, settings, keep: true });
 const L = (fn, a) => h.page.evaluate(fn, a);

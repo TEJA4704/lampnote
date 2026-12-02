@@ -77,12 +77,25 @@ try {
       }
     };
     walk(path.join(stage, 'package'));
-    const file = `${name.slice(1).replace('/', '-')}-3.5.0-lampnote.tgz`;
+    // The file is named after what is in it (every file's path and bytes), so that a changed
+    // package is a new name in package.json, which `npm install` then installs afresh; a
+    // package built again with nothing changed keeps its name.
+    const sum = crypto.createHash('sha256');
+    const hashDir = (d) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((x, y) => (x.name < y.name ? -1 : 1))) {
+        const p = path.join(d, e.name);
+        if (e.isDirectory()) hashDir(p);
+        else sum.update(path.relative(stage, p).split(path.sep).join('/') + '|').update(fs.readFileSync(p));
+      }
+    };
+    hashDir(path.join(stage, 'package'));
+    const id = sum.digest('hex').slice(0, 10);
+    const file = `${name.slice(1).replace('/', '-')}-3.5.0-lampnote.${id}.tgz`;
     run('tar', ['-czf', file, 'package'], stage);
     fs.copyFileSync(path.join(stage, file), path.join(out, file));
     const size = fs.statSync(path.join(out, file)).size;
     made[name] = `file:vendor/embedpdf/${file}`;
-    console.log(`${name.padEnd(30)} ${(size / 1048576).toFixed(1).padStart(5)} MB  (${dropped} source maps left out)  sha256 ${crypto.createHash('sha256').update(fs.readFileSync(path.join(out, file))).digest('hex').slice(0, 12)}`);
+    console.log(`${name.padEnd(30)} ${(size / 1048576).toFixed(1).padStart(5)} MB  (${dropped} source maps left out)  ${file}`);
   }
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
@@ -100,7 +113,7 @@ console.log(`\nThe fork's changes since ${BASE} (${(patch.length / 1024).toFixed
 const pkgFile = path.join(root, 'package.json');
 const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
 pkg.overrides = Object.fromEntries(Object.entries(pkg.overrides ?? {}).filter(([name]) => !name.startsWith('@embedpdf/')));
-for (const name of Object.keys(pkg.devDependencies)) if (name.startsWith('@embedpdf/') && /lampnote\.tgz$/.test(pkg.devDependencies[name]) && !made[name]) delete pkg.devDependencies[name];
+for (const name of Object.keys(pkg.devDependencies)) if (name.startsWith('@embedpdf/') && /lampnote[.0-9a-f]*\.tgz$/.test(pkg.devDependencies[name]) && !made[name]) delete pkg.devDependencies[name];
 for (const [name, spec] of Object.entries(made)) {
   // Named among the app's own dependencies (a file's path is read from here), and the same
   // choice forced on every package that depends on it ("$name": as the app has it).
