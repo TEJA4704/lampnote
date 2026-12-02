@@ -76,6 +76,12 @@ const files = {
   'min.js': 'var a=1;' + 'function f(x){return x+1}var b=f(a);'.repeat(110000) + '\n',
   'weird.yaml': 'key: value\n\tbad: tab\n? complex\n: thing\n: orphan\nanchor: &a 1\nref: *a\n"q": [1, 2\nlong' + 'x'.repeat(50000) + ': 1\n- - - nested\n',
   'control.txt': 'line one\u0007\u0008\u001b[2J‎‮ reversed ⁦ text\n',
+  // Pictures that are only unusual, not hostile: they must be seen.
+  'sized.svg': '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="320" height="180"><defs><linearGradient id="g"><stop offset="0" stop-color="#38e"/><stop offset="1" stop-color="#96e"/></linearGradient><circle id="d" r="14"/></defs><style>use { fill: #fc4 }</style><rect width="320" height="180" fill="url(#g)"/><use href="#d" x="60" y="60"/><use xlink:href="#d" x="110" y="60"/></svg>\n',
+  'nosize.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 3h18v18H3z" fill="#2f8f6f"/></svg>\n',
+  'nonamespace.svg': '<svg viewBox="0 0 100 60"><rect width="100" height="60" fill="#2f8f6f"/><circle cx="50" cy="30" r="18" fill="#fff"/></svg>\n',
+  'percent.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 200 100"><rect width="200" height="100" fill="#e0507f"/></svg>\n',
+  'broken.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#48a"><circle r="5"></svg>\n',
 };
 const h = await launch({ files, open: 'links.csv', scale: 1.25, settings: { autosave: false } });
 const t = rich(h);
@@ -171,6 +177,30 @@ try {
     if (!ok) throw new Error(`the window stopped answering while scrolling ${name}`);
     r.note('…and the file is not changed by being opened', Buffer.compare(before, fs.readFileSync(h.work + '/' + name)) === 0);
   }
+  // ---------------- pictures: what the eye sees (the picture's own pixels, read from the window)
+  for (const [name, want] of [['sized.svg', 'a gradient, shapes reused by name and its own style rule'], ['nosize.svg', 'no size of its own, only a viewBox'], ['nonamespace.svg', 'no namespace written'], ['percent.svg', 'a size in percent'], ['broken.svg', 'a tag left open']]) {
+    await t.open(name, '.svg-scroller');
+    await wait(900);
+    const box = await t.L(() => { const i = document.querySelector('.editor-host.active .svg-img'); const b = i?.getBoundingClientRect(); return b ? { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height), hidden: i.hidden } : null; });
+    // Colours inside the picture's box, from a capture of the window: a drawn picture is not the checkerboard behind it.
+    const colours = box && box.w > 8 && !box.hidden ? await h.app.evaluate(async ({ BrowserWindow }, b) => {
+      const img = await BrowserWindow.getAllWindows()[0].webContents.capturePage();
+      const size = img.getSize();
+      const scale = size.width / BrowserWindow.getAllWindows()[0].getContentBounds().width;
+      const bmp = img.toBitmap();
+      const seen = new Set();
+      for (let k = 1; k < 8; k++) {
+        const px = Math.round((b.x + (b.w * k) / 8) * scale);
+        const py = Math.round((b.y + b.h / 2) * scale);
+        const o = (py * size.width + px) * 4;
+        seen.add(`${bmp[o + 2] >> 4},${bmp[o + 1] >> 4},${bmp[o] >> 4}`);
+      }
+      return [...seen];
+    }, box) : [];
+    const strong = colours.filter((c) => { const [r0, g0, b0] = c.split(',').map(Number); return Math.max(r0, g0, b0) - Math.min(r0, g0, b0) >= 3; });
+    r.note(`${name} (${want}) is drawn, and can be seen`, !!box && !box.hidden && box.w >= 60 && box.h >= 30 && strong.length > 0, { box, colours });
+  }
+
   // Typing in the endless line and in the minified code: slow is a fault too.
   for (const name of ['longline.txt', 'min.js']) {
     await t.open(name, '.cm-content');

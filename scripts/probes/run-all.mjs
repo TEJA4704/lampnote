@@ -1,5 +1,5 @@
 // Runs every probe, one after another, and prints one line for each.
-//   npm run test:probes            all of them (about 15 minutes)
+//   npm run test:probes            all of them (about 30 minutes)
 //   npm run test:probes -- p3 p7   only the probes whose file name starts with p3 or p7
 //
 // The probes drive the real app with a real mouse and real keys, and several of them use the

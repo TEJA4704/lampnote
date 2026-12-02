@@ -15,7 +15,7 @@ The app was called "Patram" until 28 Nov 2026. Everything the user sees says Lam
 | Start without plugins, theme files or your own CSS | `Lampnote.exe --safe` |
 | Build the installer | `npm run dist` (writes `release/Lampnote-Setup-x.y.z.exe` and `release/win-unpacked/Lampnote.exe`) |
 | Run the checks | `npm run build`, then `npm run test:app`. Set `LAMPNOTE_EXE` to test the packaged app. Set `LAMPNOTE_SAMPLE_DIR` to a folder of your own Markdown to check many more files (read only). |
-| Run the probes | `npm run build`, then `npm run test:probes` (about 15 minutes; `npm run test:probes -- p3 p7` for some). `LAMPNOTE_EXE` works here too. Keep the mouse off the test windows. |
+| Run the probes | `npm run build`, then `npm run test:probes` (about 30 minutes; `npm run test:probes -- p3 p7` for some). `LAMPNOTE_EXE` works here too. Keep the mouse off the test windows. |
 | Build the large-file core alone | `npm run native` (needs Rust from https://rustup.rs; `npm run build` and `npm run dist` run it first). `LAMPNOTE_SKIP_NATIVE=1` builds the app without it: very large files then say they cannot be opened. |
 | Measure a real very large file | `npm run build`, then `node scripts/real-bigfile.mjs "C:\path\big.csv" Miller` (opens it in the app, reads only, checks the file is untouched) or `node scripts/native-try.mjs "C:\path\big.csv"` (the core alone) |
 | Typing speed in big files that are not Markdown | `npm run build`, then `node scripts/perf-text.mjs` (a 22 MB text file, a 21 MB CSV in Source, a 17 MB log in Text: open time, time per letter in a burst and at a person's pace, longest freeze after a pause) |
@@ -49,7 +49,10 @@ src/ui/          shell (frame and tab row), menubar, editorMenu (right-click in 
 src/styles/      themes.css (the fifteen themes), editor.css, app.css, content.css
 src/kinds/       kinds.ts (what kind a file is, its views), host.ts (puts a view in place), large.ts (very
                  large files: edits kept until saved), places.ts + wayfinding.ts ("never lost"), csv.ts,
-                 sourceLook.ts, views/ (table, tree, settings sheet, log, web page, SVG, changes, map strip)
+                 sourceLook.ts, views/ (table, tree, settings sheet, log, web page, SVG, changes, map strip),
+                 tablePrefs.ts (what the person said a table's first row is), findBar.ts (Find in the page
+                 and changes views), highlightStyles.ts (lit-up words' colours, in the page only while in
+                 use), exportText.ts (any kind as Markdown, for export), secrets.ts
 native/          the large-file core in Rust (napi-rs): src/lib.rs (open, rows, filter, sort, statistics,
                  save), src/scan.rs (CSV rows, quotes); built into native/lampnote-native.node
 electron/text-kinds.json   the endings and names of text files, read by the page and the shell alike
@@ -57,8 +60,9 @@ src/backend/     api.ts (the one doorway to the computer), electron.ts, web.ts (
 scripts/         app-smoke.mjs (the automated checks, on the real app), open-probe.mjs (open time),
                  build-native.mjs (builds native/), native-try.mjs and real-bigfile.mjs (measure a very large
                  file, read only), kinds-shot.mjs and way-shot.mjs (pictures of the kinds and of "never lost"),
-                 probes/ (twenty-three longer probes, run-all.mjs runs them), lib/launch.mjs (starts the app
-                 for a probe), sel-shot.mjs (pictures of the selection highlight),
+                 probes/ (thirty-three longer probes, run-all.mjs runs them), lib/launch.mjs (starts the app
+                 for a probe), lib/rich.mjs (helpers for probes of tables, trees, sheets and logs),
+                 sel-shot.mjs (pictures of the selection highlight),
                  layout-shot, menu-shot, theme-shot, settings-shot, readme-shots (pictures),
                  notices.mjs, make-icon.cjs, perf-profile.mjs (where the time goes while typing; see its first lines),
                  perf-parse.mjs and perf-parse-table.mjs (the parser timed alone)
@@ -253,8 +257,10 @@ After 1.0.0 was built the owner asked for the same sweep over the new work: ten 
 | 6. Hostile and broken files (rare) | `p18-hostile-files` | **A picture's own `<style>` applied to all of Lampnote**: `.app { display: none }` in an SVG blanked the window. Pictures are drawn as sealed images now. `<svg><image href="http://…">` inside a web page fetched from the network although nothing may. A file with 300,000 commas on one line made 300,000 columns. Terminal colour codes showed as `[1;31mERROR[0m`. 20,000 levels of nesting, an XML file that is never closed, a line of six million letters and minified code all open and scroll. |
 | 7. Another program at work (rare) | `p20-outside-kinds` | Rows added above a cell that is being typed in: the typing landed in another row. A 17 MB log that grows had a 17 MB version copy made, and was read again in full, at every append (the window stood still for most of a second each time). "Review changes" in a table went on unseen behind the table. |
 | 8. Big files of each kind (rare) | `p19-scale-kinds` | 50,000 XML entries of one tag did not open at all (each part asked its place among its sisters, each time). Changing one of 40,000 settings redrew all of them (three seconds). A set of changes of 17,000 lines took five seconds to lay out (`1fr` in a grid, where `minmax(0, 1fr)` was meant). |
-| 9. Unusual computers and files (rare) | `p21-state-environment` | A picture renamed `data.json`, and a program's own format called `.csv`, opened as a tree and a table of rubbish: a file with NUL characters is refused whatever its name says. Read-only files, names in other scripts, UTF-16 and one-byte tables, and very large files under such names all held. |
+| 9. Unusual computers and files (rare) | `p21-state-environment`, `p23-export-jsonl` | A picture renamed `data.json`, and a program's own format called `.csv`, opened as a tree and a table of rubbish: a file with NUL characters under such a name is shown as plain text, byte for byte, with a message (a Markdown note with a stray byte stays a note). "Export as PDF" and "as a web page" read a CSV, JSON or a log as Markdown (lines ran together, `*` became formatting): a table is exported as a table now, other kinds as a listing (`src/kinds/exportText.ts`), and slides, the package and the Pandoc formats are greyed for them. Read-only files, names in other scripts, UTF-16 and one-byte tables, and very large files under such names all held. |
 | 10. The ends of very large files (rare) | `p22-large-edges`, `p14b` | A row added at the end of a file that ends without a line break left a line break at the very end, and removing the row again did not give the file back. A multi-line cell edited in the large box lost its Windows line ends. Unsaved edits to a very large file were never in the crash safety copy, and would have been misread by Lampnote 0.1 after a downgrade. |
+
+One more, found by the old probes and not by the new ones: `p12` showed a click into a cell of a 3,000-row Markdown table at 1.1 s, where 0.1.1 took 0.25 s. The browser's own counters (`Performance.getMetrics` through the test tool) said the time was all style calculation, the same number of calculations as before but each five times as long. The cause was the six `::highlight(pen-N)` rules of the marker pens: such a rule makes the browser work out a highlight style for every element at every style calculation, whether anything is lit or not. They are added to the page only while a pen or Find is in use (`src/kinds/highlightStyles.ts`); the click is 0.2 s again.
 
 Known and left as they are after this sweep:
 
@@ -322,5 +328,8 @@ macOS and Linux builds, mobile apps, file encryption, PlantUML, Typora's legacy 
 - **Before any command, every open box is stored.** `setBeforeRun` in `src/main.ts` calls `commitRichEdits` (`src/kinds/host.ts`) beside the Markdown table's own. A new kind of inline box must be added to its list of classes, or Ctrl+S will save the text from before the box was opened.
 - **Anything asked of every part of a file must not itself look at every part.** `pathKey` asked each XML element for its place among its sisters by filtering all of them: 50,000 entries, 2.5 thousand million steps. The numbering is done once when the file is read (`numberParts`).
 - **A file that only grew is the common case for a log, and must be the cheap one.** `reloadFromDisk` keeps no version copy when the new text starts with the old (nothing is lost), and the log view reads only the new lines (`addLines`). A big file that is rewritten again and again gets a version copy every two minutes at most.
-- **A name can lie.** `kindOf` trusted the ending and showed a PNG called `data.json` as a tree. A file with a NUL character in its first 8,000 is not text, whatever it is called.
+- **A name can lie.** `kindOf` trusted the ending and showed a PNG called `data.json` as a tree. A file with a NUL character in its first 8,000 is not a table or a tree, whatever it is called: it is shown as plain text, byte for byte.
+- **A style rule can cost by existing.** `::highlight(name) { … }` in a stylesheet slows every style calculation in the page, lit or not (see the second sweep). When something gets slower and the profile says "(program)", ask the browser what it was doing: `Performance.getMetrics` gives the counts and the seconds of layout and of style calculation, and `scripts/perf-profile.mjs` the script side.
+- **A slow build is found by comparing builds, not by reading thresholds.** `p12` passed all day at 1.1 s because its limit is 2 s. `LAMPNOTE_EXE=…\old\Lampnote.exe node scripts/probes/p12-large-edits.mjs` against an older unpacked build showed 0.35 s at once.
+- **Everything that exports reads the document as Markdown** (`docText` in `src/features/share.ts` turns other kinds into Markdown first). A new export must take its text from there, not from the editor.
 - **CodeMirror's own styles win** unless the app's editor styles are nested under `.app { … }`.

@@ -142,10 +142,13 @@ export function createSvgView(doc: Doc): RichView {
   }
   img.addEventListener('load', () => {
     img.hidden = false;
-    // A picture without a size of its own is given room to be seen.
-    const sized = img.naturalWidth > 0 && img.naturalHeight > 0;
-    img.style.width = sized ? '' : 'min(80vw, 800px)';
-    info.textContent = `SVG picture${sized ? ` · ${img.naturalWidth} × ${img.naturalHeight}` : ''} · drawn safely: nothing in it runs or loads`;
+    // A picture that states its size (width="320") is drawn at that size. One that does not (only
+    // a viewBox, or width="100%": most icons) has no size of its own, and an image without one
+    // collapsed to nothing here: it is given room to be seen.
+    const root = /<svg\b[^>]*>/i.exec(text)?.[0] ?? '';
+    const stated = /\bwidth\s*=\s*["']\s*[\d.]+\s*(px)?\s*["']/i.test(root) && img.naturalWidth > 0;
+    img.style.width = stated ? '' : '480px';
+    info.textContent = `SVG picture · ${stated ? `${img.naturalWidth} × ${img.naturalHeight}` : 'scales to any size'} · drawn safely: nothing in it runs or loads`;
   });
   img.addEventListener('error', () => {
     // Not well-formed enough for an image (a tag left open…): one more try with what a forgiving
