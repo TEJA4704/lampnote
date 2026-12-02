@@ -72,6 +72,15 @@ function isTextName(name) {
   const dot = lower.lastIndexOf('.');
   return dot > 0 && TEXT_ENDINGS.includes(lower.slice(dot + 1));
 }
+// Files that are only read (PDFs, books, comics, pictures): read as bytes, never written.
+const READER_ENDINGS = Object.entries(TEXT_KINDS.readers)
+  .filter(([k]) => k !== '_')
+  .flatMap(([, v]) => v.split(' '));
+function isReaderName(name) {
+  const lower = String(name).toLowerCase();
+  const dot = lower.lastIndexOf('.');
+  return dot > 0 && READER_ENDINGS.includes(lower.slice(dot + 1));
+}
 const ASSET_RE = /\.(png|jpe?g|gif|svg|webp|avif|bmp|ico|csv|tsv|bib|mp4|webm|mp3|wav|ogg|m4a|pdf)$/i;
 // Half-written files from a save in progress (the second name is from before the app was renamed).
 const TMP_RE = /\.(lampnote|patram)-tmp$/;
@@ -225,7 +234,7 @@ async function walk(root, onFile, limit = 30000) {
       if (e.isDirectory()) {
         if (IGNORE_DIRS.has(e.name) || e.name.startsWith('.')) continue;
         await visit(path.join(dir, e.name), depth + 1);
-      } else if (e.isFile() && (isTextName(e.name) || ASSET_RE.test(e.name)) && !TMP_RE.test(e.name)) {
+      } else if (e.isFile() && (isTextName(e.name) || isReaderName(e.name) || ASSET_RE.test(e.name)) && !TMP_RE.test(e.name)) {
         count++;
         await onFile(path.join(dir, e.name), e.name);
       }
@@ -257,7 +266,7 @@ function fileEvent(full, kind) {
       const p = fwd(full);
       if (!st) send('fs-event', { type: path.extname(full) ? 'unlink' : 'unlinkDir', path: p });
       else if (st.isDirectory()) send('fs-event', { type: 'addDir', path: p });
-      else if (isTextName(base) || ASSET_RE.test(base)) send('fs-event', { type: kind === 'rename' ? 'add' : 'change', path: p });
+      else if (isTextName(base) || isReaderName(base) || ASSET_RE.test(base)) send('fs-event', { type: kind === 'rename' ? 'add' : 'change', path: p });
     }, 70),
   );
 }
@@ -431,7 +440,10 @@ const api = {
     const r = await dialog.showOpenDialog(win, {
       properties: ['openFile', 'multiSelections'],
       filters: [
+        { name: 'Everything Lampnote opens', extensions: TEXT_ENDINGS.concat(READER_ENDINGS) },
         { name: 'Text files', extensions: TEXT_ENDINGS },
+        { name: 'PDFs and books (to read)', extensions: TEXT_KINDS.readers.pdf.split(' ').concat(TEXT_KINDS.readers.book.split(' ')) },
+        { name: 'Comics and pictures (to look at)', extensions: TEXT_KINDS.readers.comic.split(' ').concat(TEXT_KINDS.readers.picture.split(' ')) },
         { name: 'Markdown', extensions: ['md', 'markdown', 'mdown', 'mkd', 'mdx'] },
         { name: 'Tables (CSV, TSV)', extensions: ['csv', 'tsv', 'tab', 'psv'] },
         { name: 'Data and settings (JSON, YAML, TOML, INI, XML)', extensions: TEXT_KINDS.endings.json.split(' ').concat(TEXT_KINDS.endings.jsonl.split(' '), TEXT_KINDS.endings.settings.split(' '), TEXT_KINDS.endings.xml.split(' ')) },
@@ -511,6 +523,57 @@ const api = {
       return { size: st.size, mtime: st.mtimeMs, dir: st.isDirectory() };
     } catch {
       return null;
+    }
+  },
+
+  // ---- files that are only read (PDFs, books, comics, pictures) ----
+  // Bytes, a piece at a time: a PDF of any size is read only where it is looked at. There is no
+  // way to write these files: nothing here, or anywhere in the app, writes to them.
+  async readerOpen(file) {
+    if (!isReaderName(path.basename(file))) throw new Error('Not a file Lampnote reads.');
+    const st = await fsp.stat(file);
+    if (!st.isFile()) throw new Error('Not a file.');
+    allowRoot(path.dirname(file));
+    app.addRecentDocument(path.resolve(file));
+    return { size: st.size, mtime: st.mtimeMs };
+  },
+  async readBytes(file, offset, length) {
+    if (!isReaderName(path.basename(file))) throw new Error('Only PDFs, books, comics and pictures are read as bytes.');
+    const len = Math.max(0, Math.min(Math.floor(Number(length) || 0), 256 * 1024 * 1024));
+    const fh = await fsp.open(file, 'r');
+    try {
+      const buf = Buffer.alloc(len);
+      const { bytesRead } = await fh.read(buf, 0, len, Math.max(0, Math.floor(Number(offset) || 0)));
+      return bytesRead === len ? buf : buf.subarray(0, bytesRead);
+    } finally {
+      await fh.close();
+    }
+  },
+  // Comics packed with 7-Zip: decoded by the native core (pure Rust), pictures only, never to disk.
+  async sevenOpen(file) {
+    if (!/\.cb7$/i.test(file)) throw new Error('Only .cb7 comics are opened this way.');
+    return core().sevenOpen(path.resolve(file));
+  },
+  async sevenRead(id, name) {
+    return core().sevenRead(Number(id), String(name));
+  },
+  async sevenClose(id) {
+    if (native) native.sevenClose(Number(id));
+  },
+  /** The files of the same reading kind in the same folder, in the order Explorer shows them (pictures: next and previous). */
+  async readerSiblings(file) {
+    const dir = path.dirname(file);
+    const ext = (p) => p.slice(p.lastIndexOf('.') + 1).toLowerCase();
+    const group = (e) => Object.entries(TEXT_KINDS.readers).find(([k, v]) => k !== '_' && v.split(' ').includes(e))?.[0];
+    const want = group(ext(path.basename(file)));
+    try {
+      const names = await fsp.readdir(dir);
+      return names
+        .filter((n) => isReaderName(n) && group(ext(n)) === want)
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
+        .map((n) => fwd(path.join(dir, n)));
+    } catch {
+      return [fwd(file)];
     }
   },
 
@@ -916,7 +979,16 @@ if (!app.requestSingleInstanceLock()) {
     ses.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, cb) => {
       const u = new URL(details.url);
       const localHost = u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]';
-      const ok = localHost || details.resourceType === 'image' || details.resourceType === 'media';
+      // A book's pages are drawn in frames of their own (blob: addresses): nothing they hold may
+      // reach the internet, not even a picture. (The page's own pictures follow the setting.)
+      let fromBook = false;
+      try {
+        const f = details.frame && details.frame.url;
+        fromBook = !!f && !/^app:\/\/bundle\//.test(f) && !(DEV && f.startsWith(DEV_URL));
+      } catch {
+        fromBook = true;
+      }
+      const ok = !fromBook && (localHost || details.resourceType === 'image' || details.resourceType === 'media');
       cb({ cancel: !ok });
     });
     ses.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-read' || permission === 'clipboard-sanitized-write'));

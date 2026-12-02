@@ -7,7 +7,7 @@ import { settings, setSetting } from '../app/settings';
 import { active, goTo, openFile, type Doc } from '../app/docs';
 import { workspace } from '../app/workspace';
 import { basename, dirname, isImage, isMarkdown, join } from '../core/path';
-import { isTextFile, kindFromName, type KindId } from '../kinds/kinds';
+import { isOpenable, kindFromName, type KindId } from '../kinds/kinds';
 import { isLarge } from '../kinds/large';
 import { outlineOf, placeNow, revealPlace } from '../kinds/wayfinding';
 
@@ -24,6 +24,10 @@ const KIND_ICONS: Record<KindId, string> = {
   log: 'list',
   diff: 'columns',
   code: 'code',
+  pdf: 'book',
+  book: 'book',
+  comic: 'image',
+  picture: 'image',
 };
 import { subtreeRange } from '../core/scan';
 import { scanOf } from '../editor/context';
@@ -42,6 +46,8 @@ function filesPanel(el: HTMLElement) {
     e.preventDefault();
     const dir = node.dir ? node.path : dirname(node.path);
     openMenu(e.clientX, e.clientY, [
+      // A picture opens to be looked at; this puts it into the note being written instead.
+      ...(!node.dir && isImage(node.path) && active()?.kind.id === 'markdown' ? [{ label: `Put this picture into ${active()!.title}`, icon: 'image', run: () => run('image.insertPath', node.path) }, 'sep' as const] : []),
       { label: 'New document', icon: 'plus', run: () => run('file.newIn', dir) },
       { label: 'New folder', icon: 'folder', run: () => run('file.newFolder', dir) },
       'sep',
@@ -82,8 +88,9 @@ function filesPanel(el: HTMLElement) {
       return;
     }
     const md = isMarkdown(node.path);
-    // Every text file opens in Lampnote; pictures go into the document; anything else is shown in Explorer.
-    const text = md || isTextFile(node.path);
+    // Every text file opens in Lampnote, and so do PDFs, books, comics and pictures (to be read or
+    // looked at); anything else is shown in Explorer. A picture goes into a note from its menu.
+    const text = md || isOpenable(node.path);
     const kind = kindFromName(node.path);
     into.append(
       h(
@@ -93,7 +100,6 @@ function filesPanel(el: HTMLElement) {
           title: node.path,
           onclick: () => {
             if (text) openFile(node.path);
-            else if (isImage(node.path)) run('image.insertPath', node.path);
             else backend().showInFolder(node.path);
           },
           oncontextmenu: (e: MouseEvent) => fileMenu(e, node),
@@ -244,7 +250,18 @@ function outlinePanel(el: HTMLElement) {
     }
     const items = outlineOf(doc);
     if (!items.length) {
-      const why = doc.kind.id === 'table' || doc.kind.id === 'jsonl' ? 'A table has no outline: its columns are its parts.' : doc.kind.id === 'text' ? 'Plain text has no headings. "Show as…" (click its kind in the status bar) can show it as Markdown.' : 'Nothing to list in this file.';
+      const why =
+        doc.kind.id === 'table' || doc.kind.id === 'jsonl'
+          ? 'A table has no outline: its columns are its parts.'
+          : doc.kind.id === 'text'
+            ? 'Plain text has no headings. "Show as…" (click its kind in the status bar) can show it as Markdown.'
+            : doc.kind.id === 'pdf'
+              ? 'This PDF has no list of contents (bookmarks). Pins (Ctrl+F2) and "Where was that?" (Ctrl+Alt+L) keep your places in it.'
+              : doc.kind.id === 'book'
+                ? 'This book has no list of contents.'
+                : doc.kind.reader
+                  ? 'Nothing to list here.'
+                  : 'Nothing to list in this file.';
       list.append(h('div', { class: 'side-empty' }, why));
       return;
     }
@@ -293,6 +310,8 @@ function outlinePanel(el: HTMLElement) {
     on('doc:selection', rerender),
     on('doc:mode', rerender),
     on('rich:where', rerender),
+    on('rich:ready', rerender),
+    on('reader:outline', rerender),
     on('way:outline', (d: Doc) => d === active() && rerender()),
     on('unread:changed', rerender),
     on('settings', (k: string) => k === 'sectionNumbers' && render()),

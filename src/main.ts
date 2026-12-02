@@ -25,9 +25,9 @@ import { emit, on } from './app/bus';
 import { available, commands, handleKey, register, run, setBeforeRun, setCommandGate, setErrorSink } from './app/commands';
 import { commitRichEdits, findInRich, focusDoc, initRichViews, richViewOf } from './kinds/host';
 import { pens, placesOf } from './kinds/places';
-import { initWayfinding, outlineOf, placeNow, revealPlace, setTrailHook } from './kinds/wayfinding';
+import { initWayfinding, keepPlacesBeforeClose, outlineOf, placeNow, revealPlace, setTrailHook } from './kinds/wayfinding';
 import { editCount, isLarge, largeOf, redoLarge, restoreLargeEdits, undoLarge } from './kinds/large';
-import { KINDS, SHOW_AS, isTextFile, modeFor } from './kinds/kinds';
+import { KINDS, SHOW_AS, isReader, isTextFile, modeFor, readerKindOf } from './kinds/kinds';
 import { treeDone, verifyBlocks } from './editor/livePreview';
 import { commitActiveCell } from './editor/tableWidget';
 import { loadSettings, runtime, setSetting, settings } from './app/settings';
@@ -151,7 +151,7 @@ async function openLink(doc: Doc, href: string) {
   if (isMarkdown(target)) {
     pushHistory();
     await openFile(target, anchor ? { anchor } : {});
-  } else if (isTextFile(target) && !RUNNABLE.test(target)) {
+  } else if ((isTextFile(target) || readerKindOf(target)) && !RUNNABLE.test(target)) {
     const inside = (dir: string | null | undefined) => !!dir && norm(target).toLowerCase().startsWith(norm(dir).toLowerCase().replace(/\/?$/, '/'));
     if (!inside(doc.path ? dirname(doc.path) : null) && !inside(workspace.folder)) {
       if (!(await confirmDialog('Open a file outside this folder?', `This link leads outside the note's folder:\n\n${target}\n\nOpen it in Lampnote to read? Nothing in it runs.`, 'Open'))) return;
@@ -350,6 +350,9 @@ async function start() {
     if (d.kind.id !== 'markdown' && ['share.present', 'share.bundle', 'share.docx', 'share.epub', 'share.latex', 'share.odt'].includes(c.id)) return false;
     // A very large file is shown, not loaded: exporting, reviewing and the text tools cannot see it whole.
     if (isLarge(d) && (c.group === 'Share' || c.group === 'Review' || c.id === 'file.saveAs' || c.id === 'view.mode')) return false;
+    // A PDF, a book, a comic, a picture: only read. Nothing that writes, exports or changes text applies.
+    // (The AI chat stays: it is sent only the passage selected, see features/ai.ts.)
+    if (isReader(d) && c.id !== 'ai.panel' && (['Share', 'Review', 'Write', 'Read', 'AI', 'Notes'].includes(c.group ?? '') || ['file.saveAs', 'view.mode', 'view.showAs', 'edit.undo', 'edit.redo', 'view.valueBar'].includes(c.id))) return false;
     return true;
   });
   setFocusHook(focusDoc);
@@ -605,6 +608,8 @@ function registerCoreCommands() {
       run: async () => {
         await saveAll();
         for (const d of [...docs]) if (d.dirty && !(await closeDoc(d))) return;
+        // Where you were (a page of a PDF, a row of a table) is written before the window goes.
+        await Promise.race([keepPlacesBeforeClose(), new Promise((ok) => setTimeout(ok, 1500))]);
         await backend().closeWindow();
       },
     },

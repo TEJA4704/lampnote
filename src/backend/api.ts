@@ -182,6 +182,20 @@ export interface Backend {
   /** Size and time of a file, or null when it is not there. */
   fileStat(path: string): Promise<{ size: number; mtime: number; dir: boolean } | null>;
 
+  /**
+   * Files that are only read (PDFs, books, comics, pictures). There is no call that writes them.
+   * `readerOpen` says how big the file is (and lets pictures beside it be shown); `readBytes`
+   * reads a piece of it, so a PDF of any size is read only where it is looked at.
+   */
+  readerOpen(path: string): Promise<{ size: number; mtime: number }>;
+  readBytes(path: string, offset: number, length: number): Promise<Uint8Array>;
+  /** The files of the same reading kind in the same folder, in name order (for next and previous). */
+  readerSiblings(path: string): Promise<string[]>;
+  /** A comic packed with 7-Zip (.cb7): its pictures, decoded once by the native core. */
+  sevenOpen(path: string): Promise<{ id: number; entries: { name: string; size: number }[] }>;
+  sevenRead(id: number, name: string): Promise<Uint8Array>;
+  sevenClose(id: number): Promise<void>;
+
   /** Very large files, through the large-file core. Null from largeAvailable when this build has none. */
   largeAvailable(): Promise<string | null>;
   largeHead(path: string, bytes: number): Promise<string>;

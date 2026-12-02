@@ -27,8 +27,9 @@ import { clear, h, icon } from '../ui/dom';
 import { openPalette, promptDialog, toast } from '../ui/overlays';
 import { makeRichView, richShown, richViewOf, type Crumb, type RichView } from './host';
 import { isLarge, largeOf } from './large';
+import { isReader } from './kinds';
 import { mapStrip, type MapBand } from './views/mapStrip';
-import { addStop, clearPens, flushPlaces, loadPlaces, mapPlaces, pens, placesOf, removePin, togglePen, togglePin, wayMarks, type Place } from './places';
+import { addStop, clearPens, flushPlaces, loadPlaces, mapPlaces, pens, placesOf, removePin, savePlacesNow, togglePen, togglePin, wayMarks, type Place } from './places';
 
 const STOP_MS = 2000;
 
@@ -82,7 +83,7 @@ function setup(doc: Doc): Way {
   w = { map: null, chip, chipSig: '', timer: null, frame: 0, revealedAt: null, split: null, reopened: false, sections: { text: null, list: [] }, sectionsTimer: null, heads: { text: null, list: [], timer: null } };
   ways.set(doc, w);
   const way = w;
-  if (!isLarge(doc)) {
+  if (!isLarge(doc) && !isReader(doc)) {
     doc.handle.setSlot(
       'wayfinding',
       EditorView.updateListener.of((u) => {
@@ -326,6 +327,8 @@ const lastOutline = new WeakMap<Doc, { list: OutlineItem[]; due: boolean; timer:
  */
 export function outlineOf(doc: Doc): OutlineItem[] {
   if (isLarge(doc)) return [];
+  // A PDF's bookmarks, a book's chapters: the view knows them.
+  if (isReader(doc)) return richViewOf(doc)?.outline?.() ?? [];
   const text = doc.view.state.doc;
   const cached = outlines.get(text);
   if (cached) return cached;
@@ -465,6 +468,10 @@ function moved(doc: Doc) {
 /** Two places count as one when they are this close (lines, or rows of a very large file). */
 function near(doc: Doc): (a: number, b: number) => boolean {
   if (isLarge(doc)) return (a, b) => Math.abs(a - b) < 12;
+  if (isReader(doc)) {
+    const v = richViewOf(doc);
+    return v?.near ? (a, b) => v.near!(a, b) : (a, b) => a === b;
+  }
   const d = doc.view.state.doc;
   const lineOf = (p: number) => d.lineAt(Math.max(0, Math.min(p, d.length))).number;
   const screen = Math.max(8, Math.floor(doc.view.scrollDOM.clientHeight / Math.max(12, doc.view.defaultLineHeight) / 2));
@@ -484,8 +491,10 @@ function placeAt(doc: Doc, at: number): Place {
     // The number the view shows beside the row.
     const info = largeOf(doc)?.info;
     label = doc.kind.large === 'table' ? `Row ${(info?.header ? at : at + 1).toLocaleString()}` : `Line ${(at + 1).toLocaleString()}`;
-  }
-  else {
+  } else if (isReader(doc)) {
+    // A page and a spot on it, a point in a book: the view names it ("Page 120 · Binary search").
+    label = richViewOf(doc)?.placeLabel?.(at) ?? '';
+  } else {
     const d = doc.view.state.doc;
     const line = d.lineAt(Math.max(0, Math.min(at, d.length)));
     text = line.text.trim().slice(0, 140);
@@ -513,6 +522,13 @@ function keepPlace(doc: Doc) {
   const at = richViewOf(doc)?.here?.();
   if (at === null || at === undefined) return;
   addStop(doc, placeAt(doc, at), near(doc));
+}
+
+/** Before the window closes: the place in the view shown now is kept, and written to disk. */
+export async function keepPlacesBeforeClose() {
+  const d = active();
+  if (d && richShown(d)) keepPlace(d);
+  await savePlacesNow();
 }
 
 /** Where the reader is now, for Back and Forward. */
@@ -555,7 +571,7 @@ function pinHere() {
   } else at = hereOf(doc);
   if (at === null || at === undefined) return toast('There is nothing here to pin yet.');
   const place = placeAt(doc, at);
-  const sameLine = isLarge(doc) ? (a: number, b: number) => a === b : (a: number, b: number) => doc.view.state.doc.lineAt(Math.min(a, doc.view.state.doc.length)).number === doc.view.state.doc.lineAt(Math.min(b, doc.view.state.doc.length)).number;
+  const sameLine = isLarge(doc) ? (a: number, b: number) => a === b : isReader(doc) ? near(doc) : (a: number, b: number) => doc.view.state.doc.lineAt(Math.min(a, doc.view.state.doc.length)).number === doc.view.state.doc.lineAt(Math.min(b, doc.view.state.doc.length)).number;
   const added = togglePin(doc, place, sameLine);
   toast(added ? `Pinned: ${place.label}. Ctrl+Alt+L lists your pins.` : 'Pin taken away.');
 }
@@ -663,7 +679,7 @@ async function penWord() {
       const range = s.wordAt(sel.head);
       if (range) word = s.sliceDoc(range.from, range.to);
     }
-  } else word = window.getSelection()?.toString() ?? '';
+  } else word = (isReader(doc) ? richViewOf(doc)?.selectedText?.() : '') || window.getSelection()?.toString() || '';
   word = word.trim();
   if (!word || word.includes('\n') || word.length > 80) {
     const asked = await promptDialog('Marker pen', 'A word to light up wherever it appears in the file (and on the map beside it).', word.split('\n')[0].slice(0, 80), 'Light it up');

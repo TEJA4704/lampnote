@@ -15,6 +15,7 @@ Everything needed to submit Lampnote to the Microsoft Store, ready to paste into
 | Submission | Submitted 30 Nov 2026 (submission 1); **passed and live on 1 Dec 2026** |
 | Store page | `https://apps.microsoft.com/detail/9P1G1VPRG11S` (linked from the README). Also `winget install 9P1G1VPRG11S --source msstore` |
 | An update | Raise `version` in `package.json`, run `npm run dist:store`, then in Partner Center choose "Update" on the live submission and replace the package |
+| 1.1 (PDFs, books, comics, pictures) | The package lists Lampnote under "Open with" for PDFs, books and comics (`build/appx-extensions.xml`, through `build.appx.customExtensionsPath`); it cannot become their default program. Paste the 1.1 texts below into the update |
 
 ## Building the package
 
@@ -104,13 +105,23 @@ Answer the questionnaire as a general productivity tool: no violence, no gamblin
 > • PDF with bookmarks, HTML, slides
 > • Word, EPUB and LaTeX when Pandoc is installed
 >
+> OTHER TEXT FILES
+> • CSV as a table, JSON and XML as a tree, YAML, TOML and INI as a sheet of settings, logs with levels in colour
+> • CSV files and logs of many gigabytes open in under a second
+>
+> READ
+> • PDFs, e-books (EPUB, FB2, MOBI, AZW3 without copy protection), comics (CBZ, CBT, CB7) and pictures, to read only: Lampnote never writes to them
+> • PDFs page by page or two side by side, fit width or page, contents, find, select and copy, full screen, print, sepia or dark pages
+> • Books in your theme's colours and type
+> • A map beside every file, pins, and Back and Forward through the places you read, so you never lose your place
+>
 > LOOK
 > • Fifteen themes, light and dark
 > • Three text widths and a menu bar that folds away
 >
 > PRIVATE BY DEFAULT
 > • No account, no telemetry, no cloud
-> • A document cannot run scripts or load code from the internet
+> • A document cannot run scripts or load code from the internet, and neither can a PDF or a book
 > • The optional AI helper works with a model on your own PC, or with your own key for Claude, Gemini, Groq, OpenRouter, Mistral, Cerebras, OpenAI or Grok. Nothing is sent until you ask.
 >
 > Lampnote is free and open source (MIT licence). The source code is at github.com/TEJA4704/lampnote.
@@ -118,6 +129,12 @@ Answer the questionnaire as a general productivity tool: no violence, no gamblin
 **What's new in this version**
 
 > First release in the Microsoft Store.
+
+For the 1.1 update (it also carries 1.0, which did not go to the Store on its own):
+
+> Lampnote now reads PDFs, e-books, comics and pictures. PDFs page by page or two side by side, with contents, find, full screen, print and dark pages; EPUB, FB2, MOBI and AZW3 books in your theme; CBZ, CBT and CB7 comics. A map, pins and Back and Forward keep your place in long documents, and each file reopens where you left it. Nothing in a PDF or a book runs, and Lampnote never writes to them.
+>
+> Also new: CSV, JSON, XML, YAML, TOML, INI, logs and code each open in a view made for them, with a value bar like a spreadsheet's formula bar; CSV files and logs of many gigabytes open in under a second.
 
 **Product features** (up to 20, one per line)
 
@@ -131,10 +148,16 @@ Answer the questionnaire as a general productivity tool: no violence, no gamblin
 - Optional AI helper with a model on your PC or your own key
 - No account, no telemetry
 - Open source
+- CSV, JSON, XML, YAML and logs in views made for them (1.0)
+- CSV and log files of many gigabytes (1.0)
+- Reads PDFs, EPUB, MOBI and AZW3 books, comics and pictures (1.1)
+- Never lose your place: map, pins, Back and Forward (1.0, readers in 1.1)
 
 **Search terms** (up to 7)
 
 markdown, markdown editor, notes, writing, mermaid, md viewer, text editor
+
+For 1.1, proposed: markdown editor, pdf reader, epub reader, csv viewer, notes, text editor, writing (the owner decides).
 
 **Screenshots** (at least one; 1366 × 768 or larger, PNG)
 
@@ -152,7 +175,7 @@ Paste into "Notes for certification", so the reviewer is not surprised:
 
 > Lampnote is a desktop Markdown editor built with Electron, so the package declares the runFullTrust capability. It needs it to open and save Markdown files in any folder the user chooses, to watch those files for changes made by other programs, and to run the user's own Git and Pandoc programs when the user asks.
 >
-> No account or sign-in is needed to test the app. Open any .md file, or use File → New document.
+> No account or sign-in is needed to test the app. Open any .md file, or use File → New document. From 1.1 it also opens PDFs, e-books, comics and pictures for reading only (File → Open); it adds itself to "Open with" for those types and never makes itself their default program.
 >
 > The AI helper is optional and off until the user chooses a service and enters their own API key. It can be left off for testing.
 >

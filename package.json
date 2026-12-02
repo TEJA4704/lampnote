@@ -1,8 +1,8 @@
 {
   "name": "lampnote",
   "productName": "Lampnote",
-  "version": "1.0.0",
-  "description": "A calm, faithful home for text files on Windows: Markdown, tables, data, settings, logs and code. It never changes a line you did not touch.",
+  "version": "1.1.0",
+  "description": "A calm, faithful home for text files on Windows: Markdown, tables, data, settings, logs and code, and a reader for PDFs, books and comics. It never changes a line you did not touch.",
   "license": "MIT",
   "homepage": "https://github.com/TEJA4704/lampnote",
   "repository": {
@@ -41,6 +41,9 @@
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
+    "@embedpdf/engines": "2.15.1",
+    "@embedpdf/models": "2.15.1",
+    "@embedpdf/pdfium": "2.15.1",
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@fontsource-variable/literata": "^5.3.0",
@@ -57,10 +60,12 @@
     "@visimer/core": "^1.1.5",
     "@visimer/dom": "^1.1.5",
     "@viz-js/viz": "^3.31.0",
+    "@zip.js/zip.js": "2.25.1",
     "d3-force": "^3.0.1",
     "dompurify": "^3.5.0",
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
+    "fflate": "0.8.3",
     "harper.js": "^3.2.0",
     "highlight.js": "^11.12.0",
     "jszip": "^3.10.2",
@@ -78,6 +83,7 @@
     "markmap-view": "^0.18.13",
     "mermaid": "^12.4.0",
     "node-diff3": "^4.0.0",
+    "pdfjs-dist": "6.5.438",
     "playwright-core": "^1.65.1",
     "turndown": "^7.2.5",
     "turndown-plugin-gfm": "^1.0.2",
@@ -115,7 +121,8 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "Lampnote"
+      "shortcutName": "Lampnote",
+      "include": "build/installer.nsh"
     },
     "appx": {
       "identityName": "ProServIQ.Lampnote",
@@ -129,7 +136,8 @@
       "languages": [
         "en-US"
       ],
-      "artifactName": "Lampnote-Store-${version}.${ext}"
+      "artifactName": "Lampnote-Store-${version}.${ext}",
+      "customExtensionsPath": "build/appx-extensions.xml"
     },
     "fileAssociations": [
       {

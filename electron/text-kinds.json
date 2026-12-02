@@ -14,6 +14,13 @@
     "diff": "diff patch",
     "code": "js mjs cjs ts mts cts jsx tsx py pyw rb go rs java kt kts c h cc cpp cxx hpp hh cs fs vb php sql sh bash zsh fish ps1 psm1 psd1 bat cmd lua r swift dart scala sc pl pm hs elm clj cljs ex exs erl jl nim zig v sol vue svelte astro css scss sass less styl graphql gql proto tf hcl nix dockerfile mk cmake gradle groovy mm asm wat tex bib"
   },
+  "readers": {
+    "_": "Files Lampnote shows and never changes: no way to save them exists. Read as bytes, not as text.",
+    "pdf": "pdf",
+    "book": "epub fb2 fbz mobi azw azw3 kf8 prc",
+    "comic": "cbz cbt cb7",
+    "picture": "png jpg jpeg jfif gif webp avif bmp ico"
+  },
   "names": {
     "dockerfile": "code",
     "makefile": "code",

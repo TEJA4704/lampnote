@@ -1,12 +1,13 @@
 # Privacy policy
 
-Last updated: 30 November 2026
+Last updated: 2 December 2026
 
-Lampnote is a Markdown editor that runs on your own computer. It has no account, no telemetry, no advertising and no analytics. The people who make Lampnote receive nothing from the app: not your documents, not your settings, not how you use it.
+Lampnote is a Markdown editor and reader that runs on your own computer. It has no account, no telemetry, no advertising and no analytics. The people who make Lampnote receive nothing from the app: not your documents, not your settings, not how you use it.
 
 ## What stays on your computer
 
-- **Your documents.** They are ordinary files in your own folders. Lampnote reads and writes them there and nowhere else.
+- **Your documents.** They are ordinary files in your own folders. Lampnote reads and writes them there and nowhere else. PDFs, books, comics and pictures are only read: Lampnote never writes to them.
+- **PDF passwords.** A password for a protected PDF is asked for each time you open it and used only to open it. It is never saved.
 - **Settings, earlier versions, private notes, the reading record, and your places in files** (pins, the places you stopped to read, how you chose to show a file). These are kept in the app's data folder on your computer (`%APPDATA%\Lampnote`, or the app's own storage area for the Microsoft Store version). They are never uploaded.
 - **Chats with the AI helper.** Your questions and the answers are kept in the same data folder, so that you can open an earlier chat again. The document text that was sent along with a question is not kept there. You can delete one chat or all of them from the list of earlier chats.
 - **API keys you save for the AI helper.** Each key is encrypted with the Windows key store and kept on your computer. A key is sent only to the service it belongs to, and only when you use the AI helper.
@@ -24,11 +25,11 @@ Lampnote contacts the internet only when you ask it to. This program will not tr
 | Use Git pull or push | Git on your computer talks to the Git server you set up. |
 | Open the "Get a key" button of an AI service | That service's website opens in your web browser. |
 
-The AI helper is off until you choose where it runs. Nothing is sent to any AI service until you press a button that asks the AI something.
+The AI helper is off until you choose where it runs. Nothing is sent to any AI service until you press a button that asks the AI something. With a PDF or a book open, only the passage you selected in it goes with your message, never the whole file.
 
 ## What documents cannot do
 
-A document you open cannot run scripts, load code from the internet, or send anything anywhere on its own.
+A document you open cannot run scripts, load code from the internet, or send anything anywhere on its own. The same holds for PDFs and books: their scripts do not run, and nothing they point to on the internet (pictures, fonts, styles) is fetched. A link in them opens in your web browser only when you ask.
 
 ## Plugins
 

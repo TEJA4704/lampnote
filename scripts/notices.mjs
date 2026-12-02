@@ -1,9 +1,12 @@
 // Writes THIRD_PARTY_NOTICES.md: every library and font this app is built
 // from, with its version, licence and home page, read from each one's own
-// package.json.   npm run notices
+// package.json; then the code kept in the repository (src/vendor) and the Rust
+// crates of the native core (from `cargo tree`, when Rust is installed).
+//   npm run notices
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -23,6 +26,26 @@ for (const [kind, deps] of [['in the app', pkg.dependencies], ['in the app or us
     rows.push({ name, version: j.version, licence, home, kind });
   }
 }
+// Code kept in the repository, not from npm. Each folder has a NOTICE.md and its LICENSE.
+const vendored = [
+  { name: 'Foliate.js', version: 'commit 78914ae', licence: 'MIT', home: 'https://github.com/johnfactotum/foliate-js', where: 'in the app: books and comics (`src/vendor/foliate-js`)' },
+];
+
+// The Rust crates built into the native core (very large files, .cb7 comics).
+let crates = null;
+try {
+  const out = execFileSync('cargo', ['tree', '--offline', '--manifest-path', path.join(root, 'native', 'Cargo.toml'), '-e', 'normal', '--prefix', 'none', '--format', '{p}|{l}'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const seen = new Map();
+  for (const line of out.split(/\r?\n/)) {
+    const m = /^(\S+) v(\S+)[^|]*\|(.*?)( \(\*\))?$/.exec(line.trim());
+    if (!m || m[1] === 'lampnote-native') continue;
+    seen.set(`${m[1]} ${m[2]}`, { name: m[1], version: m[2], licence: m[3] });
+  }
+  crates = [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
+} catch {
+  crates = null;
+}
+
 const lines = [
   '# Third-party notices',
   '',
@@ -36,6 +59,24 @@ const lines = [
   '',
   `${rows.length} packages. Libraries they depend on in turn are listed in \`package-lock.json\`.`,
   '',
+  '## Kept in this repository',
+  '',
+  '| Code | Version | Licence | Where |',
+  '|---|---|---|---|',
+  ...vendored.map((v) => `| [${v.name}](${v.home}) | ${v.version} | ${v.licence} | ${v.where} |`),
+  '',
+  '## Rust crates in the native core',
+  '',
+  ...(crates
+    ? [
+        '| Crate | Version | Licence |',
+        '|---|---|---|',
+        ...crates.map((c) => `| [${c.name}](https://crates.io/crates/${c.name}) | ${c.version} | ${c.licence} |`),
+        '',
+        `${crates.length} crates, from \`native/Cargo.lock\`.`,
+      ]
+    : ['Listed in `native/Cargo.lock` (Rust was not installed when this file was written).']),
+  '',
 ];
 fs.writeFileSync(path.join(root, 'THIRD_PARTY_NOTICES.md'), lines.join('\n'));
-console.log(`THIRD_PARTY_NOTICES.md written: ${rows.length} packages.`);
+console.log(`THIRD_PARTY_NOTICES.md written: ${rows.length} packages, ${vendored.length} kept here, ${crates ? crates.length : 'no'} crates.`);

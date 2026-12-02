@@ -141,6 +141,28 @@ export function createWebBackend(): Backend {
       if (binary.has(p)) return { size: binary.get(p)!.length, mtime: clock, dir: false };
       return dirs.has(p) ? { size: 0, mtime: clock, dir: true } : null;
     },
+    // Files to read (PDFs, books…): the in-browser test folder keeps pictures only, as data addresses.
+    async readerOpen(path) {
+      const b = binary.get(norm(path));
+      if (!b) throw new Error('File not found: ' + path);
+      return { size: atob(b.split(',')[1] ?? '').length, mtime: clock };
+    },
+    async readBytes(path, offset, length) {
+      const b = binary.get(norm(path));
+      if (!b) throw new Error('File not found: ' + path);
+      const raw = atob(b.split(',')[1] ?? '');
+      const out = new Uint8Array(Math.max(0, Math.min(length, raw.length - offset)));
+      for (let i = 0; i < out.length; i++) out[i] = raw.charCodeAt(offset + i);
+      return out;
+    },
+    async readerSiblings(path) {
+      return [norm(path)];
+    },
+    sevenOpen: async () => {
+      throw new Error('7-Zip comics are opened by the desktop app only.');
+    },
+    sevenRead: async () => new Uint8Array(),
+    sevenClose: async () => {},
     // Very large files are read by the desktop app's large-file core; the in-browser folder has none.
     largeAvailable: async () => null,
     largeHead: noLarge,

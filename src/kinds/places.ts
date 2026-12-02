@@ -13,6 +13,7 @@ import { debounce, emit } from '../app/bus';
 import { norm } from '../core/path';
 import type { MapMark } from './views/mapStrip';
 import { isLarge } from './large';
+import { isReader } from './kinds';
 
 export interface Place {
   /** Position in the text, or the row in a very large file. */
@@ -49,15 +50,22 @@ export async function loadPlaces() {
   }
 }
 
-const persist = debounce(() => {
+function write(): Promise<void> {
   const keys = Object.keys(stored);
   if (keys.length > 300) keys.sort((a, b) => stored[a].t - stored[b].t).slice(0, keys.length - 300).forEach((k) => delete stored[k]);
-  backend().storeSet('places', stored).catch(() => {});
-}, 800);
+  return backend().storeSet('places', stored).catch(() => {});
+}
+const persist = debounce(() => void write(), 800);
 
 /** Write what is waiting now (the window is closing). */
 export function flushPlaces() {
   persist.flush();
+}
+
+/** Write the places now and wait until they are on disk (before the window closes). */
+export async function savePlacesNow() {
+  persist.cancel();
+  await write();
 }
 
 /** The places of an open document (read from the private store the first time). */
@@ -77,7 +85,7 @@ export function placesOf(doc: Doc): DocPlaces {
 
 /** The file changed since a place was kept: find its line again, nearest to where it was. */
 function reanchor(doc: Doc, p: Place): number {
-  if (isLarge(doc)) return p.at;
+  if (isLarge(doc) || isReader(doc)) return p.at;
   const d = doc.view.state.doc;
   const at = Math.max(0, Math.min(p.at, d.length));
   const want = p.text.trim();
@@ -229,7 +237,7 @@ export function wayMarks(doc: Doc, fraction: (place: number) => number | null, k
     const f = fraction(x.at);
     if (f !== null) marks.push({ at: f, kind: 'pin' });
   }
-  if (pens.length && !isLarge(doc) && text.length < 20_000_000) {
+  if (pens.length && !isLarge(doc) && !isReader(doc) && text.length < 20_000_000) {
     const s = text.toString();
     for (const pen of pens) {
       const color = penColor(pen.color);

@@ -8,7 +8,10 @@
 
 import type { PreviewMode } from '../editor/context';
 
-export type KindId = 'markdown' | 'text' | 'table' | 'json' | 'jsonl' | 'settings' | 'xml' | 'svg' | 'html' | 'log' | 'diff' | 'code';
+export type KindId = 'markdown' | 'text' | 'table' | 'json' | 'jsonl' | 'settings' | 'xml' | 'svg' | 'html' | 'log' | 'diff' | 'code' | ReaderKindId;
+
+/** Kinds that are only read: PDFs, books, comics, pictures. They have no text and no way to be saved. */
+export type ReaderKindId = 'pdf' | 'book' | 'comic' | 'picture';
 
 export interface Kind {
   id: KindId;
@@ -24,6 +27,8 @@ export interface Kind {
   large: 'table' | 'lines' | null;
   /** The settings family is one kind with several syntaxes. */
   syntax?: 'yaml' | 'toml' | 'ini' | 'properties' | 'env';
+  /** Only read (a PDF, a book, a comic, a picture): read as bytes, shown by its view, never saved. */
+  reader?: boolean;
 }
 
 const SOURCE: [PreviewMode, string, string] = ['source', 'Source', 'The file as it is, character for character (Ctrl+/)'];
@@ -52,7 +57,16 @@ export const KINDS: Record<KindId, Kind> = {
   log: { id: 'log', name: 'Log', views: [['live', 'Log', 'Levels in colour, times in their own column'], ['source', 'Text', 'The file as it is']], defaultMode: 'live', prose: false, large: 'lines' },
   diff: { id: 'diff', name: 'Changes', views: [['live', 'Changes', 'Old and new side by side'], SOURCE], defaultMode: 'live', prose: false, large: 'lines' },
   code: { id: 'code', name: 'Code', views: [['source', 'Code', 'The code, coloured']], defaultMode: 'source', prose: false, large: 'lines' },
+  pdf: { id: 'pdf', name: 'PDF', views: [['live', 'Pages', 'The pages, as they are printed']], defaultMode: 'live', prose: false, large: null, reader: true },
+  book: { id: 'book', name: 'Book', views: [['live', 'Book', 'The book, in the theme you read in']], defaultMode: 'live', prose: false, large: null, reader: true },
+  comic: { id: 'comic', name: 'Comic', views: [['live', 'Pages', 'The pictures, page by page']], defaultMode: 'live', prose: false, large: null, reader: true },
+  picture: { id: 'picture', name: 'Picture', views: [['live', 'Picture', 'The picture']], defaultMode: 'live', prose: false, large: null, reader: true },
 };
+
+/** True for a document that is only read (a PDF, a book, a comic, a picture). */
+export function isReader(doc: { kind: Kind } | null | undefined): boolean {
+  return !!doc?.kind.reader;
+}
 
 // The endings and names are kept in one file the desktop shell reads too (electron/text-kinds.json).
 import table from '../../electron/text-kinds.json';
@@ -60,6 +74,25 @@ import table from '../../electron/text-kinds.json';
 const BY_EXT: Record<string, KindId> = {};
 for (const [kind, exts] of Object.entries(table.endings)) for (const e of exts.split(' ')) BY_EXT[e] = kind as KindId;
 const BY_NAME = table.names as Record<string, KindId>;
+const READER_EXT: Record<string, ReaderKindId> = {};
+for (const [kind, exts] of Object.entries(table.readers)) if (kind !== '_') for (const e of exts.split(' ')) READER_EXT[e] = kind as ReaderKindId;
+
+/** The reading kind a file's name says it is (pdf, book, comic, picture), or null. */
+export function readerKindOf(path: string): ReaderKindId | null {
+  const name = nameOf(path);
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? (READER_EXT[name.slice(dot + 1)] ?? null) : null;
+}
+
+/** Endings of the files that are only read. */
+export function readerEndings(): string[] {
+  return Object.keys(READER_EXT);
+}
+
+/** Anything Lampnote opens: a text file, or a PDF, a book, a comic or a picture to read. */
+export function isOpenable(path: string): boolean {
+  return kindFromName(path) !== null;
+}
 
 function nameOf(path: string): string {
   return (path.split(/[\\/]/).pop() ?? path).toLowerCase();
@@ -76,6 +109,7 @@ export function kindFromName(path: string): KindId | null {
   if (dot < 0) return BY_NAME[name.replace(/\..*$/, '')] ?? null;
   const ext = name.slice(dot + 1);
   if (BY_EXT[ext]) return BY_EXT[ext];
+  if (READER_EXT[ext]) return READER_EXT[ext];
   // "CMakeLists.txt" is code, "notes.txt" is text: decided above by the ending; a few names refine it.
   return null;
 }
@@ -86,7 +120,8 @@ export function textEndings(): string[] {
 }
 
 export function isTextFile(path: string): boolean {
-  return kindFromName(path) !== null;
+  const k = kindFromName(path);
+  return k !== null && !KINDS[k].reader;
 }
 
 export function syntaxOf(path: string): Kind['syntax'] {
@@ -105,6 +140,7 @@ export function syntaxOf(path: string): Kind['syntax'] {
  */
 export function kindOf(path: string | null, text: string): Kind | null {
   const byName = path ? kindFromName(path) : 'markdown';
+  if (byName && KINDS[byName].reader) return KINDS[byName];
   if (byName) {
     // A name can lie: a picture renamed "data.json", a program's own format called ".csv". Text
     // has no NUL characters; a file that has them is not shown as a table or a tree of rubbish
@@ -175,5 +211,6 @@ export function modeFor(kind: Kind, wanted: PreviewMode): PreviewMode {
 
 /** True when the kind is shown by a rich view (a table, a tree…) in this mode, not by the plain text editor. */
 export function richIn(kind: Kind, mode: PreviewMode): boolean {
+  if (kind.reader) return true;
   return kind.id !== 'markdown' && mode !== 'source' && kind.views.some((v) => v[0] === mode);
 }

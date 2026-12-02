@@ -133,8 +133,108 @@ export function openFindBar(doc: Doc, root: HTMLElement, content: HTMLElement, b
   input.focus();
 }
 
+/**
+ * Find in a whole PDF or book: the view does the searching (page after page, chapter after
+ * chapter) and the bar shows how many and goes from one to the next.
+ */
+export interface Searcher {
+  /** Search for `query`; call `found` as the count grows. Stop early when `stop()` says so. Returns the count. */
+  search(query: string, found: (count: number, done: boolean) => void, stop: () => boolean): Promise<number>;
+  /** Show the match `i` (0-based) of the last search. */
+  show(i: number): void | Promise<void>;
+  /** Take away the marks of the last search. */
+  clear(): void;
+}
+
+const searchBars = new WeakMap<HTMLElement, { el: HTMLElement; input: HTMLInputElement }>();
+
+export function openSearchBar(root: HTMLElement, searcher: Searcher, back: () => void, placeholder = 'Find in the whole document…') {
+  const had = searchBars.get(root);
+  if (had) {
+    had.el.hidden = false;
+    had.input.focus();
+    had.input.select();
+    return;
+  }
+  const input = h('input', { class: 'find-input', type: 'search', placeholder, spellcheck: 'false', 'aria-label': placeholder }) as HTMLInputElement;
+  const count = h('span', { class: 'find-count' });
+  let total = 0;
+  let now = -1;
+  let run = 0;
+  let searched = '';
+  const paint = (done = true) => {
+    count.textContent = !searched ? '' : total ? `${now + 1} of ${total.toLocaleString()}${done ? '' : '…'}` : done ? 'Not found' : 'Looking…';
+  };
+  const search = async () => {
+    const q = input.value.trim();
+    const my = ++run;
+    searcher.clear();
+    total = 0;
+    now = -1;
+    searched = q;
+    if (!q) return paint();
+    paint(false);
+    await searcher.search(
+      q,
+      (n, done) => {
+        if (my !== run) return;
+        const first = total === 0 && n > 0;
+        total = n;
+        if (first) {
+          now = 0;
+          searcher.show(0);
+        }
+        paint(done);
+      },
+      () => my !== run,
+    );
+    if (my === run) paint(true);
+  };
+  const step = (by: number) => {
+    if (!total) return;
+    now = (now + by + total) % total;
+    paint(true);
+    searcher.show(now);
+  };
+  const close = () => {
+    run++;
+    el.hidden = true;
+    searcher.clear();
+    back();
+  };
+  const el = h(
+    'div',
+    { class: 'find-bar', role: 'search' },
+    icon('search', 14),
+    input,
+    count,
+    h('button', { class: 'icon-btn', title: 'The one before (Shift+Enter)', onclick: () => step(-1) }, icon('arrowUp', 14)),
+    h('button', { class: 'icon-btn', title: 'The next one (Enter)', onclick: () => step(1) }, icon('arrowDown', 14)),
+    h('button', { class: 'icon-btn', title: 'Close (Esc)', onclick: close }, icon('x', 14)),
+  );
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (input.value.trim() !== searched) search();
+      else step(e.shiftKey ? -1 : 1);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    }
+  });
+  root.append(el);
+  searchBars.set(root, { el, input });
+  input.focus();
+}
+
 /** Take the bar away for good (the view is being destroyed). */
 export function closeFindBar(root: HTMLElement) {
+  const sb = searchBars.get(root);
+  if (sb) {
+    sb.el.remove();
+    searchBars.delete(root);
+  }
   const bar = bars.get(root);
   if (!bar) return;
   bar.off();

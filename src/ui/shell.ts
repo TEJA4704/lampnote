@@ -8,7 +8,8 @@ import { activeTheme, isDark, runtime, setSetting, settings } from '../app/setti
 import { run } from '../app/commands';
 import { active, activate, closeDoc, docs, markSeen, resolveConflict, saveDoc, type Doc } from '../app/docs';
 import { basename, dirname, extname } from '../core/path';
-import { richShown } from '../kinds/host';
+import { richShown, richViewOf } from '../kinds/host';
+import { isReader } from '../kinds/kinds';
 import { editCount, largeOf } from '../kinds/large';
 import { pens, togglePen } from '../kinds/places';
 import { describeEol } from '../core/fidelity';
@@ -24,7 +25,8 @@ export interface PanelDef {
   id: string;
   title: string;
   icon: string;
-  render(el: HTMLElement): void | (() => void);
+  /** `again`: drawn again because another document became active (not opened by the user just now). */
+  render(el: HTMLElement, again?: boolean): void | (() => void);
 }
 
 const sidePanels: PanelDef[] = [];
@@ -107,7 +109,7 @@ export function buildShell(root: HTMLElement) {
     'div',
     { class: 'empty-state' },
     h('h1', null, APP_NAME),
-    h('p', null, 'A calm home for your text files: notes, tables, data, settings, logs and code. Your files stay exactly as they are unless you change them.'),
+    h('p', null, 'A calm home for your text files: notes, tables, data, settings, logs and code. Also a reader for PDFs, books, comics and pictures. Your files stay exactly as they are unless you change them.'),
     h(
       'div',
       { class: 'empty-actions' },
@@ -173,6 +175,8 @@ export function buildShell(root: HTMLElement) {
     renderStatus();
   });
   on('pens:changed', renderStatus);
+  // A PDF or a book says where the reader is ("Page 12 of 2,288") as the pages go by.
+  on('rich:where', (d: Doc) => isReader(d) && d === active() && renderStatusSoon());
   on('settings', (key: string) => {
     if (['sidebar', 'sidebarWidth', 'rightWidth', 'sidebarTab', 'rightPanel'].includes(key)) applyLayout();
   });
@@ -222,17 +226,17 @@ function renderSideTabs() {
   }
 }
 
-function renderSide() {
+function renderSide(again = false) {
   if (typeof sideCleanup === 'function') sideCleanup();
   sideCleanup = undefined;
   clear(els.sideContent);
   shownSide = settings.sidebarTab;
   if (!settings.sidebar) return;
   const p = sidePanels.find((x) => x.id === settings.sidebarTab) ?? sidePanels[0];
-  if (p) sideCleanup = p.render(els.sideContent);
+  if (p) sideCleanup = p.render(els.sideContent, again);
 }
 
-function renderRight() {
+function renderRight(again = false) {
   if (typeof rightCleanup === 'function') rightCleanup();
   rightCleanup = undefined;
   clear(els.right);
@@ -252,13 +256,13 @@ function renderRight() {
     ),
     body,
   );
-  rightCleanup = p.render(body);
+  rightCleanup = p.render(body, again);
 }
 
 /** Re-render the open panels (after the active document changes). */
 export function refreshPanels() {
-  renderSide();
-  renderRight();
+  renderSide(true);
+  renderRight(true);
 }
 
 export function showSide(id: string) {
@@ -388,7 +392,7 @@ function renderTabs() {
           emit('docs:changed');
         },
       },
-      icon('fileText', 14),
+      icon(d.kind.reader ? (d.kind.id === 'comic' || d.kind.id === 'picture' ? 'image' : 'book') : 'fileText', 14),
       h('span', { class: 'tab-name' }, name, folder ? h('span', { class: 'tab-folder' }, folder) : null),
       h(
         'button',
@@ -548,11 +552,31 @@ function plainWords(d: Doc): number | null {
   return entry.words;
 }
 
+let statusFrame = 0;
+function renderStatusSoon() {
+  if (!statusFrame) statusFrame = requestAnimationFrame(() => {
+    statusFrame = 0;
+    renderStatus();
+  });
+}
+
 function renderStatus() {
   const { status } = els;
   clear(status);
   const d = active();
   if (!d) return;
+  // A PDF, a book, a comic, a picture: what it is and where the reader is; nothing about saving.
+  if (isReader(d)) {
+    append(status, [
+      h('span', { class: 'status-kind', title: 'Only read: Lampnote never changes this file' }, d.kind.name),
+      h('span', null, richViewOf(d)?.status?.() ?? ''),
+      ...pens.map((pen) => h('span', { role: 'button', class: 'status-pen', style: `--pen-color: var(--pen-${pen.color})`, title: `“${pen.word}” is lit up. Click to put this pen away.`, onclick: () => togglePen(pen.word) }, pen.word.length > 18 ? pen.word.slice(0, 17) + '…' : pen.word)),
+      h('span', { class: 'grow' }),
+      h('span', { title: 'Lampnote has no way to write this file' }, 'Read only'),
+      h('span', { role: 'button', class: 'status-zoom', title: 'Zoom of the whole window. Click to change.', onclick: (e: MouseEvent) => run('view.zoomMenu', { x: e.clientX - 40, y: e.clientY }) }, `${settings.zoom}%`),
+    ]);
+    return;
+  }
   const state = d.view.state;
   const sel = state.selection.main;
   const line = state.doc.lineAt(sel.head);

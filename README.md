@@ -29,6 +29,7 @@ Most editors that show Markdown "live" quietly rewrite your file: line endings c
 | **Git** | Status, compare with the last commit, commit, pull and push. |
 | **Other text files** | CSV and TSV as a table, JSON and XML as a tree you can fold, YAML, TOML, INI and `.env` as a sheet of settings (secrets hidden until asked), logs with levels in colour, web pages and SVG drawn safely, diffs side by side, code coloured. "Show as…" switches the view, and a table's corner lets you say whether its first row holds the column names. A value bar above them shows the whole cell or value in hand, where it is, and (when asked) exactly how the file has it written, hidden spaces included. Every change is made to exactly the characters it touches. |
 | **Very large files** | CSV, JSON lines and logs of many gigabytes open in under a second and are read on all cores by a small Rust core: scroll, jump, filter, sort, edit a cell or a line, save byte for byte. |
+| **Read** | PDFs, books (EPUB, FB2, MOBI, AZW3 without copy protection), comics (CBZ, CBT, CB7) and pictures, to read only: Lampnote never writes them. PDFs as pages one after another, one at a time or two side by side, fit width or page, turning, contents, find, select and copy, go to page, full screen, print, paper, sepia or dark pages, a password asked each time and never kept. Books in your theme's colours and type, as pages or one long scroll. Nothing in a PDF or a book runs, and nothing it holds is fetched from the internet. |
 | **Never lost** | A map beside every file (sections, pins, places you stopped at, words you marked), "you are here" at the top, Back and Forward through where you read, pins (`Ctrl+F2`), "Where was that?" (`Ctrl+Alt+L`), marker pens (`Ctrl+Alt+H`), the same file side by side (`Ctrl+Alt+\`). |
 
 | Midnight | Gazette |
@@ -50,7 +51,7 @@ winget install 9P1G1VPRG11S --source msstore
 
 Every GitHub release is built by GitHub from this source, not on a private computer, and ships with checksums and a build record you can verify. [docs/SIGNING.md](docs/SIGNING.md) explains how.
 
-Then open any `.md` file, or a folder of them.
+Then open any `.md` file, or a folder of them. For PDFs, books and comics, Lampnote appears under **Open with** in Explorer; it never makes itself their default program, so the reader you already have stays your reader.
 
 Windows 10 or 11, 64-bit. Settings, versions and notes stay on your computer, never inside your folders: in `%APPDATA%\Lampnote` for the GitHub installer, and in the app's own storage area for the Store version. The two keep separate settings and can sit side by side.
 
@@ -103,12 +104,13 @@ Node 22 or newer, and Rust (stable, from [rustup.rs](https://rustup.rs)) for the
 
 ## Where it stands
 
-This is version 0.1, written for one person's daily use and then opened up. Be kind to it.
+This is version 1.1, written for one person's daily use and then opened up. Be kind to it.
 
 - **Checked automatically before each release, on the packaged app and again after running the installer on a clean machine:** file fidelity, live reload of outside changes, versions, PDF export, Git, the safety limits on documents, the menu bar, themes, and the AI helper against a stand-in service.
+- **Checked by longer probes:** hostile and broken PDFs, books and comics (nothing runs, nothing is fetched, every file unchanged), and a 2,288-page PDF (first page in under a second, the same page after a restart).
 - **Tried by hand:** the AI helper with a real Groq key.
-- **Not yet tried:** the other AI services with real keys, Pandoc exports, pull and push, typing through an input method (for example Telugu), installing over an older version.
-- **Not built:** macOS and Linux builds, mobile, file encryption, a plugin store.
+- **Not yet tried:** the other AI services with real keys, Pandoc exports, pull and push, typing through an input method (for example Telugu), installing over an older version, printing a PDF on a real printer.
+- **Not built:** macOS and Linux builds, mobile, file encryption, a plugin store, DjVu and RAR comics (CBR).
 
 Bug reports are welcome. Please say what you did, what you expected and what happened.
 

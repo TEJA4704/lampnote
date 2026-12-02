@@ -1159,6 +1159,154 @@ button.way-part:hover {
    style calculation in the page merely by being in it, so those rules are added only while a pen
    or Find is in use (src/kinds/highlightStyles.ts). */
 
+/* ---------- a PDF, to read ---------- */
+.pdf-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  background: color-mix(in srgb, var(--surface) 70%, var(--bg));
+}
+.pdf-container {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  outline: none;
+}
+.pdf-view .pdfViewer {
+  padding: 14px 0 60px;
+}
+.pdf-view .pdfViewer .page {
+  border: 0;
+  margin: 0 auto 14px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 6px 22px rgba(0, 0, 0, 0.08);
+  /* PDF.js draws a border image around pages; Lampnote's shadow replaces it. */
+  border-image: none;
+}
+.pdf-view .pdfViewer.removePageBorders .page {
+  margin-bottom: 14px;
+}
+.pdf-page {
+  width: 54px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: 12.5px var(--font-ui);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.pdf-of {
+  min-width: 56px;
+}
+.pdf-zoom {
+  min-width: 54px;
+  font-variant-numeric: tabular-nums;
+}
+.pdf-container.tint-sepia .page canvas {
+  filter: sepia(0.35) brightness(0.97);
+}
+.pdf-container.tint-dark .page canvas {
+  filter: invert(0.9) hue-rotate(180deg);
+}
+.pdf-container.tint-dark .page {
+  background: #1b1b1b;
+}
+/* Printing a PDF: only its pages, one to a sheet. */
+.pdf-print {
+  display: none;
+}
+@media print {
+  body.printing-pdf > *:not(.pdf-print) {
+    display: none !important;
+  }
+  body.printing-pdf > .pdf-print {
+    display: block !important;
+  }
+  .pdf-print-page {
+    display: block;
+    width: 100%;
+    height: auto;
+    page-break-after: always;
+    break-after: page;
+  }
+}
+/* Reading in full screen: only the pages. */
+html.reading-full .titlebar,
+html.reading-full .sidebar,
+html.reading-full .tabs,
+html.reading-full .status,
+html.reading-full .tv-bar,
+html.reading-full .map-strip,
+html.reading-full .way-here,
+html.reading-full .right-panel {
+  display: none !important;
+}
+
+/* ---------- a book or a comic, to read ---------- */
+.book-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  outline: none;
+  background: var(--bg);
+}
+.book-foliate {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.book-view.comic .book-stage {
+  background: color-mix(in srgb, var(--surface) 70%, var(--bg));
+}
+.book-title {
+  font-weight: 600;
+  color: var(--text);
+  max-width: 34vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- a picture, to look at ---------- */
+.pic-scroller {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  outline: none;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background-color: var(--surface);
+  background-image: linear-gradient(45deg, var(--tv-line) 25%, transparent 25%), linear-gradient(-45deg, var(--tv-line) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, var(--tv-line) 75%), linear-gradient(-45deg, transparent 75%, var(--tv-line) 75%);
+  background-size: 20px 20px;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+}
+.pic-frame {
+  position: relative;
+  flex: none;
+}
+.pic-img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  max-width: none;
+  box-shadow: 0 2px 18px rgba(0, 0, 0, 0.14);
+}
+.pic-img[hidden] {
+  display: none;
+}
+.pic-gap {
+  width: 10px;
+}
+.pic-count {
+  min-width: 54px;
+  text-align: center;
+}
+
 /* ---------- the value bar: all of the cell or value in hand, and where it is ---------- */
 .vb {
   flex: none;

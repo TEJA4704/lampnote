@@ -57,6 +57,8 @@ export function initZoom() {
     'wheel',
     (e) => {
       if (!e.ctrlKey) return;
+      // Over the pages of a PDF, a book or a picture, Ctrl + wheel zooms those pages (as in every reader).
+      if ((e.target as Element | null)?.closest?.('[data-own-zoom]')) return;
       e.preventDefault();
       const now = Date.now();
       if (now - last < 110) return;

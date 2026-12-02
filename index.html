@@ -3,10 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <!-- Documents can never run scripts: only the app's own code is allowed. -->
+    <!-- Documents can never run scripts: only the app's own code is allowed. A book's pages are
+         drawn in frames made from memory (blob:), which carry this same policy: their styles,
+         fonts and pictures come from the book itself, and nothing in them runs. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: local: https: http:; media-src 'self' data: blob: local:; font-src 'self' data:; connect-src 'self' ws: http://localhost:* http://127.0.0.1:*; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob: local: https: http:; media-src 'self' data: blob: local:; font-src 'self' data: blob:; connect-src 'self' blob: ws: http://localhost:* http://127.0.0.1:*; worker-src 'self' blob:; frame-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>Lampnote</title>
   </head>

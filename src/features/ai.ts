@@ -18,8 +18,16 @@ import { confirmDialog, openMenu, openModal, toast } from '../ui/overlays';
 import { registerRightPanel, showRight } from '../ui/shell';
 import { hashText } from '../core/fidelity';
 import { hideSecrets } from '../kinds/secrets';
+import { isReader } from '../kinds/kinds';
+import { richViewOf } from '../kinds/host';
 import { currentModelLabel, modelButton, openModelPicker } from './aiPicker';
 import { startReview } from './review';
+
+/** The passage selected in a PDF or a book (a book's pages are frames of their own). At most 20,000 characters. */
+function selectedInReader(doc: Doc): string {
+  const text = richViewOf(doc)?.selectedText?.() || window.getSelection()?.toString() || '';
+  return text.trim().slice(0, 20000);
+}
 
 const SYSTEM = `You are a careful writing assistant built into Lampnote, a Markdown editor. The user is working on their own documents.
 
@@ -296,7 +304,7 @@ async function openChatHistory(anchor: HTMLElement, open: (c: SavedChat) => void
   (pop.querySelector('.chat-history-row') as HTMLElement | null)?.focus();
 }
 
-function chatPanel(el: HTMLElement) {
+function chatPanel(el: HTMLElement, again = false) {
   el.style.display = 'flex';
   el.style.flexDirection = 'column';
   el.style.padding = '0';
@@ -371,7 +379,9 @@ function chatPanel(el: HTMLElement) {
           { class: 'side-empty' },
           settings.aiContext === 'none'
             ? 'Only your question is sent. Nothing from the document goes to the model.'
-            : `${settings.aiContext === 'document' ? 'The open document' : 'The text you select'} is shared with the model only when you send a message.`,
+            : active() && isReader(active()!)
+              ? 'From a PDF or a book, only the passage you select is shared with the model, and only when you send a message.'
+              : `${settings.aiContext === 'document' ? 'The open document' : 'The text you select'} is shared with the model only when you send a message.`,
         ),
         h(
           'div',
@@ -421,15 +431,17 @@ function chatPanel(el: HTMLElement) {
     if (!text.trim() || current) return;
     if (aiReady()) return render();
     const doc = active();
-    const sel = doc ? doc.view.state.selection.main : null;
-    const selection = doc && sel && !sel.empty ? doc.view.state.sliceDoc(sel.from, sel.to) : '';
+    // A PDF or a book is far too long to send whole: from those, only the passage selected goes.
+    const reader = !!doc && isReader(doc);
+    const sel = doc && !reader ? doc.view.state.selection.main : null;
+    const selection = reader ? selectedInReader(doc!) : doc && sel && !sel.empty ? doc.view.state.sliceDoc(sel.from, sel.to) : '';
     // What goes along with the question is the user's choice ("Sends: …" under the box).
     // The document is sent at the start of a chat, and again only if it is another
     // document or its text has changed since, so the model never works from a stale copy.
     const mode = settings.aiContext;
     const sentBefore = sentDoc;
     let docPart = '';
-    if (mode === 'document' && doc) {
+    if (mode === 'document' && doc && !reader) {
       const key = doc.id + ':' + hashText(docText(doc));
       if (key !== sentDoc) {
         docPart = (sentDoc ? 'The document now reads:\n' : '') + docBlock(doc) + '\n\n';
@@ -543,7 +555,9 @@ function chatPanel(el: HTMLElement) {
     else render();
   });
   render();
-  setTimeout(() => input.focus(), 0);
+  // The keyboard goes to the message box when the chat is opened, not each time another
+  // document becomes active (it then belongs to that document).
+  if (!again) setTimeout(() => input.focus(), 0);
   return () => {
     off();
     picker.dispose();

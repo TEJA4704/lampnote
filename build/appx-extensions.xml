@@ -1,0 +1,24 @@
+
+          <!-- Lampnote under "Open with" for PDFs, books and comics (the Microsoft Store build only:
+               package.json build.appx.customExtensionsPath). A Store app can never make itself
+               the default program for a type; Windows only lists it. The installer does the same
+               through build/installer.nsh. -->
+          <uap:Extension Category="windows.fileTypeAssociation">
+            <uap:FileTypeAssociation Name="lampnote-reader">
+              <uap:DisplayName>Document to read in Lampnote</uap:DisplayName>
+              <uap:SupportedFileTypes>
+                <uap:FileType>.pdf</uap:FileType>
+                <uap:FileType>.epub</uap:FileType>
+                <uap:FileType>.fb2</uap:FileType>
+                <uap:FileType>.fbz</uap:FileType>
+                <uap:FileType>.mobi</uap:FileType>
+                <uap:FileType>.azw</uap:FileType>
+                <uap:FileType>.azw3</uap:FileType>
+                <uap:FileType>.kf8</uap:FileType>
+                <uap:FileType>.prc</uap:FileType>
+                <uap:FileType>.cbz</uap:FileType>
+                <uap:FileType>.cbt</uap:FileType>
+                <uap:FileType>.cb7</uap:FileType>
+              </uap:SupportedFileTypes>
+            </uap:FileTypeAssociation>
+          </uap:Extension>

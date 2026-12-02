@@ -125,7 +125,10 @@ try {
     if (!p) continue;
     await h.page.mouse.click(p.x, p.y);
     await wait(150);
-    await h.page.mouse.click(p.x, p.y, { modifiers: ['Control'] });
+    // The test driver's mouse carries no modifier keys: Ctrl is held on the keyboard.
+    await h.page.keyboard.down('Control');
+    await h.page.mouse.click(p.x, p.y);
+    await h.page.keyboard.up('Control');
     await wait(300);
   }
   await wait(600);

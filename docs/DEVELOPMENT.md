@@ -17,6 +17,8 @@ The app was called "Patram" until 28 Nov 2026. Everything the user sees says Lam
 | Run the checks | `npm run build`, then `npm run test:app`. Set `LAMPNOTE_EXE` to test the packaged app. Set `LAMPNOTE_SAMPLE_DIR` to a folder of your own Markdown to check many more files (read only). |
 | Run the probes | `npm run build`, then `npm run test:probes` (about 30 minutes; `npm run test:probes -- p3 p7` for some). `LAMPNOTE_EXE` works here too. Keep the mouse off the test windows. |
 | Build the large-file core alone | `npm run native` (needs Rust from https://rustup.rs; `npm run build` and `npm run dist` run it first). `LAMPNOTE_SKIP_NATIVE=1` builds the app without it: very large files then say they cannot be opened. |
+| Measure PDF engines on one PDF | `node scripts/bench-pdf/run.mjs "C:\path\book.pdf"` (PDF.js and EmbedPDF in the same window, read only; prints the times and memory) |
+| Probe the readers on a very large PDF | `npm run build`, then `node scripts/probes/run-all.mjs p26` (uses the owner's 2,288-page book if it is there; `LAMPNOTE_BIG_PDF` names another; the PDF is copied first and never written) |
 | Measure a real very large file | `npm run build`, then `node scripts/real-bigfile.mjs "C:\path\big.csv" Miller` (opens it in the app, reads only, checks the file is untouched) or `node scripts/native-try.mjs "C:\path\big.csv"` (the core alone) |
 | Typing speed in big files that are not Markdown | `npm run build`, then `node scripts/perf-text.mjs` (a 22 MB text file, a 21 MB CSV in Source, a 17 MB log in Text: open time, time per letter in a burst and at a person's pace, longest freeze after a pause) |
 | Pictures of every kind of file | `npm run build`, then `node scripts/kinds-shot.mjs` and `node scripts/way-shot.mjs` (into `scripts/out/`) |
@@ -52,22 +54,31 @@ src/kinds/       kinds.ts (what kind a file is, its views), host.ts (puts a view
                  sourceLook.ts, views/ (table, tree, settings sheet, log, web page, SVG, changes, map strip),
                  tablePrefs.ts (what the person said a table's first row is), findBar.ts (Find in the page
                  and changes views), highlightStyles.ts (lit-up words' colours, in the page only while in
-                 use), exportText.ts (any kind as Markdown, for export), secrets.ts
+                 use), exportText.ts (any kind as Markdown, for export), secrets.ts;
+                 the reading kinds (1.1): views/pdfView.ts, views/bookView.ts, views/pictureView.ts,
+                 views/readerDialogs.ts (PDF password), archives.ts and archives7z.ts (comics)
+src/vendor/      foliate-js/ (the book engine, one pinned commit, kept in the repository; NOTICE.md
+                 lists the two changes made to it)
 native/          the large-file core in Rust (napi-rs): src/lib.rs (open, rows, filter, sort, statistics,
-                 save), src/scan.rs (CSV rows, quotes); built into native/lampnote-native.node
+                 save), src/scan.rs (CSV rows, quotes), src/seven.rs (.cb7 comics, pictures only);
+                 built into native/lampnote-native.node
 electron/text-kinds.json   the endings and names of text files, read by the page and the shell alike
 src/backend/     api.ts (the one doorway to the computer), electron.ts, web.ts (in-memory test folder)
 scripts/         app-smoke.mjs (the automated checks, on the real app), open-probe.mjs (open time),
                  build-native.mjs (builds native/), native-try.mjs and real-bigfile.mjs (measure a very large
                  file, read only), kinds-shot.mjs and way-shot.mjs (pictures of the kinds and of "never lost"),
-                 probes/ (thirty-three longer probes, run-all.mjs runs them), lib/launch.mjs (starts the app
+                 probes/ (thirty-seven longer probes, run-all.mjs runs them), lib/launch.mjs (starts the app
                  for a probe), lib/rich.mjs (helpers for probes of tables, trees, sheets and logs),
+                 lib/readerFixtures.mjs (PDFs, books and comics made for the reader probes),
+                 bench-pdf/ (PDF.js against EmbedPDF on one PDF; see "Reading kinds"),
                  sel-shot.mjs (pictures of the selection highlight),
                  layout-shot, menu-shot, theme-shot, settings-shot, readme-shots (pictures),
                  notices.mjs, make-icon.cjs, perf-profile.mjs (where the time goes while typing; see its first lines),
                  perf-parse.mjs and perf-parse-table.mjs (the parser timed alone)
 docs/            this file, SIGNING.md, demo/ (the document in the README pictures), screenshots/
-.github/         ci.yml (checks on every push, with the very-large-file and "never lost" probes),
+.github/         ci.yml (checks on every push, with the very-large-file, "never lost" and reader probes;
+                 the password checks of p25 run only where Python has pypdf, and p26 only beside the
+                 owner's large PDF),
                  release.yml (installer on every v* tag), store.yml (Store package); all three install
                  the newest stable Rust first
 ```
@@ -191,6 +202,56 @@ The plan is `apps/LAMPNOTE_TEXT_FORMATS_PLAN.md` (outside this repository). Lamp
 - **Marker pens** (Ctrl+Alt+H): a word in one of six colours, lit up wherever it is on screen in any view (the browser's Custom Highlight API, so nothing in the page changes) and marked on the map. The words in use sit in the status bar; a click puts one away.
 - **Side by side** (Ctrl+Alt+\\): the same file twice. A second text view types into the same document and its undo; a table, tree or log gets a second view of its own. Not for very large files.
 - **Same place next time**: text as before; a table, tree or log opens at the last place on its trail.
+
+## Reading kinds: PDFs, books, comics, pictures (1.1, 2 Dec 2026)
+
+The plan is `apps/LAMPNOTE_READER_PLAN.md` (outside this repository). The owner asked for PDFs and books "just for viewing like Sumatra", with Sumatra's tools and Lampnote's own on top. These files are only read: the kinds have no text, no Save, no versions and no autosave (`Kind.reader`, `isReader(doc)`), and the shell has no call that writes them. Format, Insert and the editing commands are greyed for them (`setCommandGate` in `src/main.ts`); the AI panel stays.
+
+| Kind | Endings (`readers` in `electron/text-kinds.json`) | Drawn by | What it has |
+|---|---|---|---|
+| PDF | pdf | PDF.js 6.5.438 (`pdfjs-dist`, Apache-2.0), in a worker | pages one after another, one at a time, two side by side (with or without a cover alone), as many as fit; fit width (no larger than 125%, the default), fit width however large, fit page, actual size, any zoom (Ctrl+wheel, the − and + buttons, Ctrl+0 back to the default); turning; contents in the Outline panel; find in the whole PDF; select and copy; links (inside the PDF at once, outside only with Ctrl+click); go to page (Ctrl+G); full screen (F11); print (Ctrl+P, the pages asked for, up to 400 at once); paper, sepia, dark or theme-coloured pages; a password asked each time and never kept |
+| Book | epub, fb2, fbz, mobi, azw, azw3, kf8, prc | Foliate.js (MIT), pinned in `src/vendor/foliate-js` | the theme's colours and type, larger and smaller type (A+ and A−), pages or one long scroll, contents, find through the whole book, select and copy, links inside the book; a book with copy protection (DRM) is refused with a plain sentence |
+| Comic | cbz, cbt, cb7 | Foliate.js; zip.js (BSD-3-Clause) for zip, fflate (MIT) for tar, `sevenz-rust2` (Apache-2.0) in the native core for 7z | one page or two pages side by side |
+| Picture | png, jpg, jpeg, jfif, gif, webp, avif, bmp, ico | the browser | fit or any size (+, −, 0 to fit, 1 for actual size), turning (R), the next and previous picture of the folder in the same tab (Right and Left, Page Down and Page Up) |
+
+All four have the "never lost" tools of the text kinds: the map (chapters or pages as bands, pins, the trail), "you are here", the trail with Back and Forward, pins, "Where was that?", marker pens (in PDFs and books), the same file side by side, the same place next time, and reading again when the file changes on disk (the place is kept; a file that turns bad says so and comes back when mended).
+
+- **Places.** Every place in Lampnote is one number, so the readers make one: a PDF place is (page − 1) × 1000 + how far down the page in thousandths; a book place is how far into the book, as a fraction × 10,000,000; a comic or picture uses the book rule or its page. Pins and the trail are kept in the private store as for text. A move inside a book's own page (keys, wheel, a click) is passed out as a scroll event, so the trail sees it.
+- **Bytes, a piece at a time.** `readerOpen`, `readBytes` (at most 256 MB per call), `readerSiblings`, `sevenOpen`/`sevenRead`/`sevenClose` in `src/backend/api.ts`; each refuses a file whose ending is not a reading kind. PDF.js asks only for the pieces it needs, so a large PDF is not read whole. A 7z comic is unpacked by the native core into memory, pictures only, never to disk.
+- **Sealed.** A PDF runs nothing (no scripts, no forms, no launch actions). A book's pages are in frames with `sandbox="allow-same-origin"` only (no scripts) and `frame-src blob:` in the page's policy; the shell cancels every request to the internet from any frame that is not the app's own (`onBeforeRequest` in `electron/main.cjs`), pictures included. A web or mail link in a PDF opens in the browser only with Ctrl+click (a plain click says so); a link out of a book asks first. `javascript:` and `file:` links do nothing.
+- **The AI helper on a reader** sends only the passage selected in it (at most 20,000 characters), and only when a message is sent; never the whole PDF or book (`selectedInReader` in `src/features/ai.ts`).
+- **"Open with", never the default.** The installer adds Lampnote to each reading type's "Open with" list (`OpenWithProgids`, ProgID `Lampnote.Reader`) and leaves the type's default program alone (`build/installer.nsh`, included through `build.nsis.include`); uninstalling removes them. The Store package does the same through `build/appx-extensions.xml` (`build.appx.customExtensionsPath`); a Store app cannot make itself the default anyway. Markdown is unchanged: Lampnote registers itself for `.md` and `.markdown` as an editor.
+- **Loaded only when needed.** PDF.js, Foliate.js and the archive readers are separate pieces of the build, fetched the first time such a file is opened; opening a note is as quick as before.
+
+### Choosing the PDF engine (stage 0)
+
+`scripts/bench-pdf` opened the owner's 2,288-page, 63.5 MB book through PDF.js and through EmbedPDF (PDFium in WebAssembly), each in a fresh window of the same Electron, on 2 Dec 2026. Times in milliseconds:
+
+| | read the file | open | first page | a middle page | last page | ten pages, each | text of a page | contents | find "binary search" in all pages | hits | memory |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| PDF.js | 310 | 181 | 79 | 82 | 29 | 36 | 13 | 9 | 9,270 | 306 | 408 MB |
+| EmbedPDF | 412 | 161 | 58 | 81 | 28 | 52 | 39 | 18 | 8,612 | 306 | 434 MB |
+
+The two drew the same page alike to the eye. They were as fast as each other; PDF.js was chosen because it reads only the parts of the file it needs (EmbedPDF holds the whole file in memory), gives real text in the page (so selecting, copying, find and the marker pens work as in the other views), and is one well-known library. EmbedPDF also fetches fallback fonts from jsDelivr unless told not to. It stays only as a devDependency of `scripts/bench-pdf`; nothing of it is in the app.
+
+### The reader probes
+
+On 2 Dec 2026 the three reader probes passed together, 155 checks:
+
+- `p25-readers-hostile` (70): a hostile EPUB (scripts in several forms, remote pictures, fonts and styles, a form, links out, `javascript:` and `file:` links) and a hostile PDF (a script that runs on opening, links of every kind, a launch action): nothing ran and nothing reached the network. A book with copy protection; 19 broken files (empty, cut short, wrong inside, a zip that is not a book, a comic with no pictures…), each with a plain sentence and with a good comic opening after them; a PDF with a password (the password is never in the settings folder afterwards); every file unchanged byte for byte.
+- `p26-readers-big` (32): a copy of the owner's 2,288-page PDF. First page in 0.77 s; page 1,500 in 0.27 s; 497 entries in the contents; find "binary search": 306 hits in 13.7 s; zoom; select and copy; 60 Page Downs in 0.58 s; a pin; Back and Forward; memory from 380 to 1,173 MB after paging through; after a restart the PDF reopens at page 1,777 with its pin; the file never written.
+- `p27-readers-use` (53): a 40-chapter EPUB through keys (inside the page too, Ctrl+Tab included), wheel, End and Home, the contents, the map, dark and light themes, A+ and A−, pages and scroll, find, a pin, Back and Forward, a marker pen on a selected word, the AI helper with a selected passage (to a stand-in service on this computer: only the passage was sent), Save greyed; the EPUB and a PDF changed on disk (more pages, broken, mended); pictures next and previous, turning and zoom keys, a picture changed on disk; a comic paged through, one and two pages; the app closed and started again: tabs, places and pins back.
+
+Then the whole set, the same evening: 83 of 83 checks of `npm run test:app` and 979 of 980 probe checks in 37 probes. The one that failed was real: stepping to the next picture showed the size of the picture before under the new name until the new one was drawn. It is fixed, and `p27` now fails if the old size is ever seen (`p27` then 54 of 54, `p25` 70 of 70). The packaged 1.1.0 (`release/win-unpacked`) then passed the 83 and `p3`, `p13`, `p18`, `p25`, `p26` and `p27` (292 checks): the PDF worker, the book engine and the 7-Zip reader all load from inside the package. The installer's "Open with" entries were compiled into it but not yet seen in Explorer after an install.
+
+Faults these found and fixed on the way: the AI and Search panels took the keyboard from the page at every tab switch (they now take it only when first opened); a place moved to just before closing the window was lost (the places are now written before the window closes, `keepPlacesBeforeClose`); a PDF reopened in a tab that was not in front was laid out at zero width (the place is now kept until the tab is first seen); page turns inside a book did not reach the trail; raw library messages ("End of central directory not found") shown to the person.
+
+Known and left as they are:
+
+- PDF find reads every page's text the first time; on 2,288 pages that is 9 to 14 s, and the count of hits grows while it goes. Later finds are quick.
+- Memory grows while paging through a very large PDF (about 1.2 GB for the whole app after jumping across 1,500 pages).
+- Printing goes to the Windows print dialog; only a real printer can show how the pages come out, and that has not been tried.
+- DjVu, CBR (RAR comics), TIFF, `.xlsx` and very large PDFs through native PDFium are not in 1.1 (see the plan).
 
 ## What the automated run covers
 

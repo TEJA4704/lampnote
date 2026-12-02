@@ -27,6 +27,7 @@ export function createElectronBackend(): Backend {
     'aiStop', 'setAnthropicKey', 'runCode', 'listPlugins', 'listThemes', 'closeWindow', 'sameBytes', 'historyMove', 'editAction', 'aiProviders', 'setAiKey', 'setZoom',
     'fileStat', 'largeAvailable', 'largeHead', 'largeOpen', 'largeInfo', 'largeRows', 'largeRowRaw', 'largeCell', 'largeFilter', 'largeSort',
     'largeClearView', 'largeStats', 'largeJob', 'largeCancelJob', 'largeSave', 'largeRefresh', 'largeClose',
+    'readerOpen', 'readBytes', 'readerSiblings', 'sevenOpen', 'sevenRead', 'sevenClose',
   ];
   const api: any = { kind: 'electron' };
   for (const m of methods) api[m] = call(m);

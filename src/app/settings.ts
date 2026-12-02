@@ -44,6 +44,14 @@ export interface Settings {
   calmChrome: boolean;
   /** The line above a table, a tree, a sheet of settings or a log that shows the whole value in hand. */
   valueBar: boolean;
+  /** Books: text size in percent, and page by page or one long page. */
+  bookTextSize: number;
+  bookFlow: 'paginated' | 'scrolled';
+  comicSpread: 'one' | 'two';
+  /** PDFs: how pages are laid out, and their tint. */
+  pdfSpread: 'none' | 'odd' | 'even';
+  pdfScroll: 'vertical' | 'page' | 'wrapped';
+  pdfTint: 'paper' | 'sepia' | 'dark' | 'theme';
   showAuthorship: boolean;
   lineNumbersInSource: boolean;
   defaultEol: 'lf' | 'crlf';
@@ -118,6 +126,12 @@ export const defaults: Settings = {
   typewriter: false,
   calmChrome: true,
   valueBar: true,
+  bookTextSize: 100,
+  bookFlow: 'paginated',
+  comicSpread: 'one',
+  pdfSpread: 'none',
+  pdfScroll: 'vertical',
+  pdfTint: 'paper',
   showAuthorship: true,
   lineNumbersInSource: true,
   defaultEol: 'lf',

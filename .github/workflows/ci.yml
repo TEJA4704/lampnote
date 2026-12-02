@@ -11,7 +11,7 @@ permissions:
 jobs:
   checks:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -44,6 +44,10 @@ jobs:
           node scripts/probes/p16-tree-settings.mjs
           node scripts/probes/p18-hostile-files.mjs
           node scripts/probes/p22-large-edges.mjs
+      - name: PDFs, books, comics and pictures (hostile and broken files, everyday use)
+        run: |
+          node scripts/probes/p25-readers-hostile.mjs
+          node scripts/probes/p27-readers-use.mjs
       - name: Keep the pictures when a check fails
         if: failure()
         uses: actions/upload-artifact@v4

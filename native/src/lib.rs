@@ -11,6 +11,7 @@
 //! programs can still write, replace or delete it while Lampnote shows it.
 
 mod scan;
+mod seven;
 
 use std::collections::HashMap;
 use std::fs::{self, File};

@@ -30,6 +30,19 @@ export interface RichView {
   reveal?(pos: number): void;
   /** The place in the file's text the reader is looking at, for the trail and pins. */
   here?(): number;
+  /**
+   * Views of files that are only read (PDFs, books…) have places that are not text positions
+   * (a page and a spot on it, a point in a book). They say how to name one, and when two count
+   * as the same place.
+   */
+  placeLabel?(at: number): string;
+  near?(a: number, b: number): boolean;
+  /** A few words for the status bar ("Page 12 of 2,288"). */
+  status?(): string;
+  /** The contents (a PDF's bookmarks, a book's chapters), for the Outline panel and Ctrl+Shift+O. */
+  outline?(): { label: string; level: number; at: number }[];
+  /** The text selected last in the view (a PDF's or a book's pages), kept while the keyboard is elsewhere. */
+  selectedText?(): string;
 }
 
 /** One part of "you are here": a name, and the place it starts (to go there with a click). */
@@ -50,6 +63,10 @@ const loaders: Partial<Record<KindId, () => Promise<RichFactory>>> = {
   html: () => import('./views/pageView').then((m) => m.createPageView),
   svg: () => import('./views/pageView').then((m) => m.createSvgView),
   diff: () => import('./views/diffView').then((m) => m.createDiffView),
+  picture: () => import('./views/pictureView').then((m) => m.createPictureView),
+  pdf: () => import('./views/pdfView').then((m) => m.createPdfView),
+  book: () => import('./views/bookView').then((m) => m.createBookView),
+  comic: () => import('./views/bookView').then((m) => m.createBookView),
 };
 
 interface Slot {

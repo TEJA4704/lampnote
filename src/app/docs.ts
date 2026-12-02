@@ -9,7 +9,7 @@ import { reportError } from './commands';
 import { updateIndexed } from './index';
 import { hashText, splitEol } from '../core/fidelity';
 import { basename, dirname, extname, norm, rekeyPaths } from '../core/path';
-import { KINDS, SHOW_AS, isTextFile, kindById, kindFromName, kindOf, modeFor, notText, type Kind, type KindId } from '../kinds/kinds';
+import { KINDS, SHOW_AS, isReader, isTextFile, kindById, kindFromName, kindOf, modeFor, notText, readerKindOf, type Kind, type KindId } from '../kinds/kinds';
 import { LARGE_AT, closeLarge, isLarge, largeEditsForRecovery, openLarge, refreshLarge, restoreLargeEdits, saveLarge } from '../kinds/large';
 import { loadTablePrefs, retargetTablePrefs } from '../kinds/tablePrefs';
 import { createEditor, type EditorHandle } from '../editor/editor';
@@ -211,6 +211,10 @@ export function showAs(doc: Doc, id: KindId) {
     emit('toast', 'A very large file keeps the kind it opened as.');
     return;
   }
+  if (isReader(doc) || KINDS[id]?.reader) {
+    emit('toast', 'PDFs, books, comics and pictures are shown only as what they are.');
+    return;
+  }
   const next = kindById(id, doc.path);
   if (doc.path) {
     const natural = kindOf(doc.path, doc.view.state.doc.toString());
@@ -237,6 +241,22 @@ export interface OpenOptions {
 export async function openFile(path: string, opts: OpenOptions = {}): Promise<Doc | null> {
   const p = norm(path);
   let doc = findDoc(p);
+  // A PDF, a book, a comic or a picture: read as bytes by its own view, never as text, never saved.
+  const reading = !doc ? readerKindOf(p) : null;
+  if (reading) {
+    let info: { size: number; mtime: number };
+    try {
+      info = await backend().readerOpen(p);
+    } catch (err) {
+      reportError('Could not open ' + basename(p), err);
+      return null;
+    }
+    doc = makeDoc(p, basename(p), '', { mtime: info.mtime }, 'live', KINDS[reading], true);
+    emit('doc:mode', doc);
+    emit('docs:changed');
+    if (!opts.background) activate(doc);
+    return doc;
+  }
   if (!doc) {
     const stat = await backend().fileStat(p).catch(() => null);
     if (stat && !stat.dir && stat.size > LARGE_AT) {
@@ -434,6 +454,11 @@ function onEditorUpdate(doc: Doc, u: { docChanged: boolean; selectionSet: boolea
 }
 
 export async function saveDoc(doc: Doc, auto = false, again = false): Promise<boolean> {
+  // A PDF, a book, a comic, a picture: only read. There is nothing to save, and no way to.
+  if (isReader(doc)) {
+    doc.dirty = false;
+    return true;
+  }
   // A very large file: its edits are written by the large-file core, and only when asked.
   if (isLarge(doc)) return saveLarge(doc, auto);
   if (!doc.path) return auto ? false : saveDocAs(doc);
@@ -534,6 +559,10 @@ export function setReplaceOpenPrompt(fn: typeof askReplaceOpen) {
 }
 
 export async function saveDocAs(doc: Doc): Promise<boolean> {
+  if (isReader(doc)) {
+    emit('toast', `${doc.title} is only read in Lampnote. To keep a copy, copy the file in Explorer.`);
+    return false;
+  }
   if (isLarge(doc)) {
     emit('toast', 'A very large file is saved in its own place. To keep a copy, copy the file in Explorer first.');
     return false;
@@ -647,6 +676,22 @@ export async function saveAll(): Promise<void> {
   for (const d of docs) if (d.dirty && d.path) await saveDoc(d, true);
 }
 
+/**
+ * A picture's view goes to the next picture in its folder in the same tab (as a picture viewer
+ * does). Only for documents that are read: nothing of theirs is kept under the old name.
+ */
+export async function repointReader(doc: Doc, path: string): Promise<boolean> {
+  if (!isReader(doc) || findDoc(path)) return false;
+  const info = await backend().readerOpen(path).catch(() => null);
+  if (!info) return false;
+  doc.path = norm(path);
+  doc.title = basename(path);
+  doc.mtime = info.mtime;
+  emit('docs:changed');
+  emit('doc:active', doc);
+  return true;
+}
+
 /** A file or folder was renamed: keep open documents pointing at the right place. */
 export function retarget(from: string, to: string) {
   // Cursor places and who-wrote-what marks follow the file to its new name.
@@ -684,6 +729,11 @@ export function handleFsEvent(e: FsEvent) {
       doc.path!,
       window.setTimeout(async () => {
         if (!(await backend().exists(doc.path!))) {
+          if (isReader(doc)) {
+            // Nothing to bring back: what is on screen stays until the tab is closed.
+            emit('toast', `${doc.title} was deleted or moved on disk. What is on screen stays until you close it.`);
+            return;
+          }
           doc.deletedOnDisk = true;
           doc.dirty = true;
           emit('docs:changed');
@@ -700,6 +750,14 @@ export function handleFsEvent(e: FsEvent) {
 async function reloadFromDisk(doc: Doc) {
   if (!doc.path || !docs.includes(doc)) return;
   if (isLarge(doc)) return refreshLarge(doc);
+  // A PDF or a book changed on disk (written again by the program that makes it): its view reads it again, at the same place.
+  if (isReader(doc)) {
+    const st = await backend().fileStat(doc.path).catch(() => null);
+    if (!st || st.mtime === doc.mtime) return;
+    doc.mtime = st.mtime;
+    emit('reader:changed', doc);
+    return;
+  }
   let file: LoadedFile;
   try {
     file = await backend().readText(doc.path);

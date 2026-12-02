@@ -27,7 +27,7 @@ function needFolder(el: HTMLElement): boolean {
 
 let lastQuery = '';
 
-function searchPanel(el: HTMLElement) {
+function searchPanel(el: HTMLElement, again = false) {
   if (needFolder(el)) return;
   const opts = { caseSensitive: false, word: false, regex: false };
   const input = h('input', { class: 'field', type: 'search', placeholder: 'Search in this folder', 'aria-label': 'Search in this folder', value: lastQuery });
@@ -121,7 +121,8 @@ function searchPanel(el: HTMLElement) {
     results,
   );
   const off = on('index:updated', debounce(go, 400));
-  setTimeout(() => input.focus(), 0);
+  // Into the search box when the panel is opened; not when a result just opened its file.
+  if (!again) setTimeout(() => input.focus(), 0);
   if (lastQuery) go();
   return off;
 }
