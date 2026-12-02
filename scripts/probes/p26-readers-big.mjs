@@ -213,7 +213,45 @@ try {
   const pins = await L(() => window.__lampnote.places.placesOf(window.__lampnote.active()).pins.length);
   r.note('…and the pin is still there (kept beside the app, not in the PDF)', pins === 1, pins);
   const now = fs.statSync(path.join(work, NAME));
-  r.note('the PDF itself was never written', now.size === before.size && now.mtimeMs === before.mtimeMs);
+  r.note('the PDF itself was never written (by reading)', now.size === before.size && now.mtimeMs === before.mtimeMs);
+
+  // ---------------- a mark saved into the big PDF: only added to its end, and how long it takes
+  await h.page.click('.editor-host.active .pdf-edit-toggle');
+  await h.page.click('.editor-host.active .pdf-tool[data-tool="draw"]');
+  await wait(400);
+  // The middle of the window's view of the pages: always on a page.
+  const box = await L(() => {
+    const c = document.querySelector('.editor-host.active .pdf-container').getBoundingClientRect();
+    return { x: c.left + c.width / 2, y: c.top + c.height / 2 };
+  });
+  await h.drag({ x: box.x - 120, y: box.y - 20 }, { x: box.x + 120, y: box.y + 20 }, 10);
+  await until(() => L(() => !!window.__lampnote.active().dirty), 4000);
+  r.note('a line drawn on a page of the big PDF counts as a change', await L(() => !!window.__lampnote.active().dirty));
+  const head = Buffer.alloc(1024 * 1024);
+  const fd = fs.openSync(path.join(work, NAME), 'r');
+  fs.readSync(fd, head, 0, head.length, before.size - head.length);
+  fs.closeSync(fd);
+  const ts = Date.now();
+  await L(() => window.__lampnote.run('file.save'));
+  // Saved means written: the file has grown and the tab no longer says it has unsaved changes.
+  // Until the file has grown, the tab must go on saying so.
+  let early = false;
+  const savedIn = await until(async () => {
+    const dirtyNow = await L(() => window.__lampnote.active().dirty);
+    const grownNow = fs.statSync(path.join(work, NAME)).size > before.size;
+    if (!dirtyNow && !grownNow) early = true;
+    return grownNow && !dirtyNow;
+  }, 60000);
+  const tookSave = Date.now() - ts;
+  r.note('…and until the file is written, the tab still says it is not saved', !early);
+  const grown = fs.statSync(path.join(work, NAME));
+  // The last megabyte of the file as it was is still in place, right before what was added.
+  const tail = Buffer.alloc(head.length);
+  const fd2 = fs.openSync(path.join(work, NAME), 'r');
+  fs.readSync(fd2, tail, 0, tail.length, before.size - head.length);
+  fs.closeSync(fd2);
+  r.note('a line drawn on a page of the 2,288-page PDF is saved by adding to its end', savedIn >= 0 && grown.size > before.size && tail.equals(head), `${(before.size / 1048576).toFixed(1)} MB + ${((grown.size - before.size) / 1024).toFixed(0)} KB in ${tookSave} ms`);
+  r.note('…in under 15 seconds', savedIn >= 0 && tookSave < 15000, `${tookSave} ms`);
   r.note('no errors after the restart', h.errors.length === 0, h.errors.slice(0, 3));
 } catch (err) {
   r.note('the restart part ran to its end', false, String(err?.stack ?? err).slice(0, 500));

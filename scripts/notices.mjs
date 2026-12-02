@@ -29,6 +29,7 @@ for (const [kind, deps] of [['in the app', pkg.dependencies], ['in the app or us
 // Code kept in the repository, not from npm. Each folder has a NOTICE.md and its LICENSE.
 const vendored = [
   { name: 'Foliate.js', version: 'commit 78914ae', licence: 'MIT', home: 'https://github.com/johnfactotum/foliate-js', where: 'in the app: books and comics (`src/vendor/foliate-js`)' },
+  { name: 'PDFium (in @embedpdf/pdfium)', version: 'EmbedPDF build 2.15.1', licence: 'BSD-3-Clause AND Apache-2.0', home: 'https://pdfium.googlesource.com/pdfium/', where: 'in the app: the PDF page tools, blacking out, passwords (WebAssembly, in a worker)' },
 ];
 
 // The Rust crates built into the native core (very large files, .cb7 comics).
@@ -59,7 +60,9 @@ const lines = [
   '',
   `${rows.length} packages. Libraries they depend on in turn are listed in \`package-lock.json\`.`,
   '',
-  '## Kept in this repository',
+  '## Kept in this repository, or inside a package above',
+  '',
+  'The full licence texts of PDF.js, PDFium and Foliate.js are copied into the app when it is built (`licenses/` beside its pages).',
   '',
   '| Code | Version | Licence | Where |',
   '|---|---|---|---|',

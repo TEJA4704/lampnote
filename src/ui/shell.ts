@@ -109,7 +109,7 @@ export function buildShell(root: HTMLElement) {
     'div',
     { class: 'empty-state' },
     h('h1', null, APP_NAME),
-    h('p', null, 'A calm home for your text files: notes, tables, data, settings, logs and code. Also a reader for PDFs, books, comics and pictures. Your files stay exactly as they are unless you change them.'),
+    h('p', null, 'A calm home for your text files: notes, tables, data, settings, logs and code. Also PDFs to read, mark and change, and books, comics and pictures to read. Your files stay exactly as they are unless you change them.'),
     h(
       'div',
       { class: 'empty-actions' },

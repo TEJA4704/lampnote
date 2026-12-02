@@ -110,10 +110,17 @@ Answer the questionnaire as a general productivity tool: no violence, no gamblin
 > • CSV files and logs of many gigabytes open in under a second
 >
 > READ
-> • PDFs, e-books (EPUB, FB2, MOBI, AZW3 without copy protection), comics (CBZ, CBT, CB7) and pictures, to read only: Lampnote never writes to them
+> • PDFs, e-books (EPUB, FB2, MOBI, AZW3 without copy protection), comics (CBZ, CBT, CB7) and pictures
 > • PDFs page by page or two side by side, fit width or page, contents, find, select and copy, full screen, print, sepia or dark pages
 > • Books in your theme's colours and type
 > • A map beside every file, pins, and Back and Forward through the places you read, so you never lose your place
+>
+> CHANGE A PDF
+> • Highlight, type, draw, add a picture, sign, fill in forms
+> • Turn, remove, move, add and copy pages
+> • Black out words and areas for good, in a new PDF
+> • Make a copy with a password, or without one
+> • Every change is added to the end of the file, so the PDF as it was is always still inside it, and you can go back
 >
 > LOOK
 > • Fifteen themes, light and dark
@@ -132,7 +139,7 @@ Answer the questionnaire as a general productivity tool: no violence, no gamblin
 
 For the 1.1 update (it also carries 1.0, which did not go to the Store on its own):
 
-> Lampnote now reads PDFs, e-books, comics and pictures. PDFs page by page or two side by side, with contents, find, full screen, print and dark pages; EPUB, FB2, MOBI and AZW3 books in your theme; CBZ, CBT and CB7 comics. A map, pins and Back and Forward keep your place in long documents, and each file reopens where you left it. Nothing in a PDF or a book runs, and Lampnote never writes to them.
+> Lampnote now reads PDFs, e-books, comics and pictures, and changes PDFs. PDFs page by page or two side by side, with contents, find, full screen, print and dark pages; highlight, type, draw, sign and fill in forms; turn, remove, move and add pages; black out for good; copies with or without a password. A change is only ever added to the end of the PDF, so you can always go back. EPUB, FB2, MOBI and AZW3 books in your theme; CBZ, CBT and CB7 comics. A map, pins and Back and Forward keep your place in long documents, and each file reopens where you left it. Nothing in a PDF or a book runs.
 >
 > Also new: CSV, JSON, XML, YAML, TOML, INI, logs and code each open in a view made for them, with a value bar like a spreadsheet's formula bar; CSV files and logs of many gigabytes open in under a second.
 
@@ -151,13 +158,14 @@ For the 1.1 update (it also carries 1.0, which did not go to the Store on its ow
 - CSV, JSON, XML, YAML and logs in views made for them (1.0)
 - CSV and log files of many gigabytes (1.0)
 - Reads PDFs, EPUB, MOBI and AZW3 books, comics and pictures (1.1)
+- Highlight, sign, fill in and black out PDFs; turn, remove and move pages (1.1)
 - Never lose your place: map, pins, Back and Forward (1.0, readers in 1.1)
 
 **Search terms** (up to 7)
 
 markdown, markdown editor, notes, writing, mermaid, md viewer, text editor
 
-For 1.1, proposed: markdown editor, pdf reader, epub reader, csv viewer, notes, text editor, writing (the owner decides).
+For 1.1, proposed: markdown editor, pdf editor, pdf reader, epub reader, csv viewer, notes, text editor (the owner decides).
 
 **Screenshots** (at least one; 1366 × 768 or larger, PNG)
 
@@ -175,7 +183,7 @@ Paste into "Notes for certification", so the reviewer is not surprised:
 
 > Lampnote is a desktop Markdown editor built with Electron, so the package declares the runFullTrust capability. It needs it to open and save Markdown files in any folder the user chooses, to watch those files for changes made by other programs, and to run the user's own Git and Pandoc programs when the user asks.
 >
-> No account or sign-in is needed to test the app. Open any .md file, or use File → New document. From 1.1 it also opens PDFs, e-books, comics and pictures for reading only (File → Open); it adds itself to "Open with" for those types and never makes itself their default program.
+> No account or sign-in is needed to test the app. Open any .md file, or use File → New document. From 1.1 it also opens PDFs, e-books, comics and pictures (File → Open), and can mark, fill in and change PDFs (the Edit button above a PDF); it adds itself to "Open with" for those types and never makes itself their default program.
 >
 > The AI helper is optional and off until the user chooses a service and enters their own API key. It can be left off for testing.
 >

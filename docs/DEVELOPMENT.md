@@ -55,8 +55,10 @@ src/kinds/       kinds.ts (what kind a file is, its views), host.ts (puts a view
                  tablePrefs.ts (what the person said a table's first row is), findBar.ts (Find in the page
                  and changes views), highlightStyles.ts (lit-up words' colours, in the page only while in
                  use), exportText.ts (any kind as Markdown, for export), secrets.ts;
-                 the reading kinds (1.1): views/pdfView.ts, views/bookView.ts, views/pictureView.ts,
-                 views/readerDialogs.ts (PDF password), archives.ts and archives7z.ts (comics)
+                 the reading kinds (1.1): views/pdfView.ts, views/pdfEdit.ts (changing a PDF),
+                 pdfium/ (PDFium in a worker: page tools, black out, passwords), views/bookView.ts,
+                 views/pictureView.ts, views/readerDialogs.ts (passwords, the signature pad),
+                 archives.ts and archives7z.ts (comics)
 src/vendor/      foliate-js/ (the book engine, one pinned commit, kept in the repository; NOTICE.md
                  lists the two changes made to it)
 native/          the large-file core in Rust (napi-rs): src/lib.rs (open, rows, filter, sort, statistics,
@@ -67,9 +69,10 @@ src/backend/     api.ts (the one doorway to the computer), electron.ts, web.ts (
 scripts/         app-smoke.mjs (the automated checks, on the real app), open-probe.mjs (open time),
                  build-native.mjs (builds native/), native-try.mjs and real-bigfile.mjs (measure a very large
                  file, read only), kinds-shot.mjs and way-shot.mjs (pictures of the kinds and of "never lost"),
-                 probes/ (thirty-seven longer probes, run-all.mjs runs them), lib/launch.mjs (starts the app
+                 probes/ (thirty-eight longer probes, run-all.mjs runs them), lib/launch.mjs (starts the app
                  for a probe), lib/rich.mjs (helpers for probes of tables, trees, sheets and logs),
                  lib/readerFixtures.mjs (PDFs, books and comics made for the reader probes),
+                 lib/pdfiumCheck.mjs (reads a saved PDF with PDFium in Node, apart from the app),
                  bench-pdf/ (PDF.js against EmbedPDF on one PDF; see "Reading kinds"),
                  sel-shot.mjs (pictures of the selection highlight),
                  layout-shot, menu-shot, theme-shot, settings-shot, readme-shots (pictures),
@@ -205,11 +208,11 @@ The plan is `apps/LAMPNOTE_TEXT_FORMATS_PLAN.md` (outside this repository). Lamp
 
 ## Reading kinds: PDFs, books, comics, pictures (1.1, 2 Dec 2026)
 
-The plan is `apps/LAMPNOTE_READER_PLAN.md` (outside this repository). The owner asked for PDFs and books "just for viewing like Sumatra", with Sumatra's tools and Lampnote's own on top. These files are only read: the kinds have no text, no Save, no versions and no autosave (`Kind.reader`, `isReader(doc)`), and the shell has no call that writes them. Format, Insert and the editing commands are greyed for them (`setCommandGate` in `src/main.ts`); the AI panel stays.
+The plan is `apps/LAMPNOTE_READER_PLAN.md` (outside this repository). The owner asked for PDFs and books "just for viewing like Sumatra", with Sumatra's tools and Lampnote's own on top; the same evening he asked for PDF editing in 1.1 too (see "Changing a PDF" below). Books, comics and pictures are only read: they have no text, no Save, no versions and no autosave (`Kind.reader`, `isReader(doc)`), and the shell has no call that writes them. A PDF is changed only through its own view and only by adding to the end of the file. Format, Insert and the text editing commands are greyed for all four (`setCommandGate` in `src/main.ts`); Undo and Redo act on a PDF's marks; the AI panel stays.
 
 | Kind | Endings (`readers` in `electron/text-kinds.json`) | Drawn by | What it has |
 |---|---|---|---|
-| PDF | pdf | PDF.js 6.5.438 (`pdfjs-dist`, Apache-2.0), in a worker | pages one after another, one at a time, two side by side (with or without a cover alone), as many as fit; fit width (no larger than 125%, the default), fit width however large, fit page, actual size, any zoom (Ctrl+wheel, the − and + buttons, Ctrl+0 back to the default); turning; contents in the Outline panel; find in the whole PDF; select and copy; links (inside the PDF at once, outside only with Ctrl+click); go to page (Ctrl+G); full screen (F11); print (Ctrl+P, the pages asked for, up to 400 at once); paper, sepia, dark or theme-coloured pages; a password asked each time and never kept |
+| PDF | pdf | PDF.js 6.5.438 (`pdfjs-dist`, Apache-2.0), in a worker | pages one after another, one at a time, two side by side (with or without a cover alone), as many as fit; fit width (no larger than 125%, the default), fit width however large, fit page, actual size, any zoom (Ctrl+wheel, the − and + buttons, Ctrl+0 back to the default); turning; contents in the Outline panel; find in the whole PDF; select and copy; links (inside the PDF at once, outside only with Ctrl+click); go to page (Ctrl+G); full screen (F11); print (Ctrl+P, the pages asked for, up to 400 at once); paper, sepia, dark or theme-coloured pages; a password asked each time, kept in memory only while the tab is open; forms filled in; Edit (below) |
 | Book | epub, fb2, fbz, mobi, azw, azw3, kf8, prc | Foliate.js (MIT), pinned in `src/vendor/foliate-js` | the theme's colours and type, larger and smaller type (A+ and A−), pages or one long scroll, contents, find through the whole book, select and copy, links inside the book; a book with copy protection (DRM) is refused with a plain sentence |
 | Comic | cbz, cbt, cb7 | Foliate.js; zip.js (BSD-3-Clause) for zip, fflate (MIT) for tar, `sevenz-rust2` (Apache-2.0) in the native core for 7z | one page or two pages side by side |
 | Picture | png, jpg, jpeg, jfif, gif, webp, avif, bmp, ico | the browser | fit or any size (+, −, 0 to fit, 1 for actual size), turning (R), the next and previous picture of the folder in the same tab (Right and Left, Page Down and Page Up) |
@@ -218,7 +221,7 @@ All four have the "never lost" tools of the text kinds: the map (chapters or pag
 
 - **Places.** Every place in Lampnote is one number, so the readers make one: a PDF place is (page − 1) × 1000 + how far down the page in thousandths; a book place is how far into the book, as a fraction × 10,000,000; a comic or picture uses the book rule or its page. Pins and the trail are kept in the private store as for text. A move inside a book's own page (keys, wheel, a click) is passed out as a scroll event, so the trail sees it.
 - **Bytes, a piece at a time.** `readerOpen`, `readBytes` (at most 256 MB per call), `readerSiblings`, `sevenOpen`/`sevenRead`/`sevenClose` in `src/backend/api.ts`; each refuses a file whose ending is not a reading kind. PDF.js asks only for the pieces it needs, so a large PDF is not read whole. A 7z comic is unpacked by the native core into memory, pictures only, never to disk.
-- **Sealed.** A PDF runs nothing (no scripts, no forms, no launch actions). A book's pages are in frames with `sandbox="allow-same-origin"` only (no scripts) and `frame-src blob:` in the page's policy; the shell cancels every request to the internet from any frame that is not the app's own (`onBeforeRequest` in `electron/main.cjs`), pictures included. A web or mail link in a PDF opens in the browser only with Ctrl+click (a plain click says so); a link out of a book asks first. `javascript:` and `file:` links do nothing.
+- **Sealed.** A PDF runs nothing (no scripts, not even a form field's; no launch actions). A book's pages are in frames with `sandbox="allow-same-origin"` only (no scripts) and `frame-src blob:` in the page's policy; the shell cancels every request to the internet from any frame that is not the app's own (`onBeforeRequest` in `electron/main.cjs`), pictures included. A web or mail link in a PDF opens in the browser only with Ctrl+click (a plain click says so); a link out of a book asks first. `javascript:` and `file:` links do nothing.
 - **The AI helper on a reader** sends only the passage selected in it (at most 20,000 characters), and only when a message is sent; never the whole PDF or book (`selectedInReader` in `src/features/ai.ts`).
 - **"Open with", never the default.** The installer adds Lampnote to each reading type's "Open with" list (`OpenWithProgids`, ProgID `Lampnote.Reader`) and leaves the type's default program alone (`build/installer.nsh`, included through `build.nsis.include`); uninstalling removes them. The Store package does the same through `build/appx-extensions.xml` (`build.appx.customExtensionsPath`); a Store app cannot make itself the default anyway. Markdown is unchanged: Lampnote registers itself for `.md` and `.markdown` as an editor.
 - **Loaded only when needed.** PDF.js, Foliate.js and the archive readers are separate pieces of the build, fetched the first time such a file is opened; opening a note is as quick as before.
@@ -232,7 +235,7 @@ All four have the "never lost" tools of the text kinds: the map (chapters or pag
 | PDF.js | 310 | 181 | 79 | 82 | 29 | 36 | 13 | 9 | 9,270 | 306 | 408 MB |
 | EmbedPDF | 412 | 161 | 58 | 81 | 28 | 52 | 39 | 18 | 8,612 | 306 | 434 MB |
 
-The two drew the same page alike to the eye. They were as fast as each other; PDF.js was chosen because it reads only the parts of the file it needs (EmbedPDF holds the whole file in memory), gives real text in the page (so selecting, copying, find and the marker pens work as in the other views), and is one well-known library. EmbedPDF also fetches fallback fonts from jsDelivr unless told not to. It stays only as a devDependency of `scripts/bench-pdf`; nothing of it is in the app.
+The two drew the same page alike to the eye. They were as fast as each other; PDF.js was chosen because it reads only the parts of the file it needs (EmbedPDF holds the whole file in memory), gives real text in the page (so selecting, copying, find and the marker pens work as in the other views), and is one well-known library. EmbedPDF also fetches fallback fonts from jsDelivr unless told not to (Lampnote turns that off). Its PDFium came back into the app the same evening for the PDF tools that PDF.js does not have (see "Changing a PDF").
 
 ### The reader probes
 
@@ -252,6 +255,38 @@ Known and left as they are:
 - Memory grows while paging through a very large PDF (about 1.2 GB for the whole app after jumping across 1,500 pages).
 - Printing goes to the Windows print dialog; only a real printer can show how the pages come out, and that has not been tried.
 - DjVu, CBR (RAR comics), TIFF, `.xlsx` and very large PDFs through native PDFium are not in 1.1 (see the plan).
+
+### Changing a PDF (1.1, 2 Dec 2026, the owner's word: "add the pdf editing in this version itself")
+
+`src/kinds/views/pdfEdit.ts` (the Edit button and its row of tools), `src/kinds/pdfium/` (PDFium in a worker), `src/kinds/views/readerDialogs.ts` (password, new password, signature pad), `pdfAppend`, `pdfWriteNew`, `pdfGoBack`, `pickPdf` in `electron/main.cjs`.
+
+**The rule.** A PDF is only ever changed by adding to its end. A PDF reader shows the last revision of a file; each save adds a revision after the last byte (an "incremental update"), and every earlier byte stays where it was. `pdfAppend` in the shell refuses any save whose bytes do not start with every byte of the file as it is on disk ("EREWRITE"), or when the file has changed since it was read ("ECHANGED"). So "never changes what you did not touch" holds for PDFs too, and going back is exact: an earlier save is literally the file's first N bytes (More → Earlier saves; `pdfGoBack` keeps a copy of the file as it was in `%APPDATA%\Lampnote\pdf-earlier` first, and checks that N ends at a `%%EOF`). Three things cannot be added to the end and so always make a **new** file, never touching the one open: blacking out (the text under a box must be gone from every revision, so the file is written anew), a copy with a password and a copy without, and a clean copy. `pdfWriteNew` refuses the source's own path ("ESAME").
+
+| Tool | Done by | Saved |
+|---|---|---|
+| Highlight (select words, or drag anywhere), Text, Draw, Picture (from a file), Sign (drawn or typed, placed as a picture) | PDF.js's own editor (`annotationEditorMode`, the `switchannotationeditorparams` and `editingaction` events) | added to the end, on Ctrl+S |
+| Filling in a form | PDF.js (`AnnotationMode.ENABLE_FORMS`; no script ever runs) | added to the end, on Ctrl+S |
+| Pages: turn (kept in the file), remove, move, add from another PDF | PDFium (`FPDFPage_SetRotation`, `FPDFPage_Delete`, `FPDF_MovePages`, `importPages`) | added to the end, at once |
+| Copy pages into a new PDF | PDFium `extractPages` | a new file |
+| Black out (selected words, or areas dragged over) | PDFium redaction (EmbedPDF's own additions to PDFium: a redact annotation, then `applyAllRedactions`, which takes out the text, pictures and drawing under it) | a new file, written whole |
+| A copy with a password, a copy without, a clean copy | PDFium (`setDocumentEncryption`, `removeEncryption`, a whole save) | a new file |
+
+- **Which PDFium.** EmbedPDF's WebAssembly build of PDFium, run in a worker of its own (`src/kinds/pdfium/worker.ts`, loaded the first time a tool is used; 4.6 MB). Compared on 2 Dec 2026 with PDFium through Rust (`pdfium-render` and a `pdfium.dll`) and with plain native PDFium: (1) it is the same engine, but EmbedPDF's build adds about 140 functions plain PDFium does not have, among them true redaction, setting and removing a password, and editing bookmarks, which a Rust or native build would have to write by hand; (2) a hostile PDF can only break the worker, while native PDFium (whether called from Rust or not: Rust does not make the C++ inside it safe) would run with the app's rights, in the main process where a crash takes every tab with it; (3) it needs no DLL shipped. Its price: it holds the whole file in memory while a tool runs (fine for an action a person asks for; reading still goes through PDF.js a piece at a time).
+- **Two engines, one file.** PDF.js draws and makes the marks; PDFium changes pages. They never hold changes at the same time: a page tool first asks to save unsaved marks, then works on the file as it is on disk, and the view reads the file again after every write (a document PDF.js has open must not be saved twice: its second save would be built on the file as it was first read).
+- **What PDFium's save does by default.** EmbedPDF's own `saveAsCopy` writes the whole file anew: measured on the owner's book, a save with no change at all kept only the first 8 bytes the same and changed the size from 66,555,705 to 66,312,937 bytes. Lampnote calls PDFium's `FPDF_SaveAsCopy` itself, with the flag for an incremental save (1), and the flag for a whole one (2) only when making a new file. On the owner's book one change adds about 1 MB; a mark drawn and saved through PDF.js adds about 4 KB, in 0.8 s.
+- **Black out on a turned page.** PDFium counts a box in points from the top-left corner of the page as shown (turned by the page's own /Rotate, at 100%), which is PDF.js's `getViewport({ scale: 1 })` of the page. Taking the page's unturned corners instead left the words in place; `p28` blacks out on an upright and on a turned page.
+- **Dirty means not yet written.** PDF.js counts marks as saved as soon as it has made the bytes; Lampnote keeps the tab marked as unsaved until the shell has written them, so a write that fails (a read-only file) leaves the marks unsaved and closing still asks. A drawing is put in after each stroke (PDF.js would hold it open until the tool is left, and closing the tab would not have asked).
+- **The PDF changed on disk while marks are unsaved:** the marks stay on screen; saving offers a new PDF (the file as Lampnote read it, with the marks), after which the tab shows the file as the other program left it.
+- **Passwords** are kept in memory only while the PDF's tab is open (the page tools read the file again with it), never on disk; `p28` scans the data folder for the password.
+- **Printing** puts filled-in fields and marks, saved or not, on the paper (`AnnotationMode.ENABLE_STORAGE`).
+
+`scripts/probes/p28-pdf-edit.mjs` (55 checks) does all of the above with a real mouse and keys, and reads every saved file again with PDFium in Node (`scripts/lib/pdfiumCheck.mjs`), apart from the app: drawing, Ctrl+Z and Ctrl+Y, text, a highlight, a signature, a picture chosen through the file box, Ctrl+S (the file still starts with every byte it had), a form field typed into (its script never runs), each page tool (each time: added to the end), copy pages, earlier saves and going back, black out on an upright and on a turned page (the words gone from the new PDF's text and bytes; the source unchanged), a password copy (does not open without it; opens in Lampnote with it), a copy without, a clean copy (one revision), the file rewritten by another program while marks are unsaved, the shell refusing bytes that would not keep the file, a read-only file, closing with unsaved changes. `p26` saves a drawn line into the owner's 2,288-page book: 4 KB added in 0.8 s, and the tab says "unsaved" until the write is done.
+
+Faults found while building it: the tab counted marks as saved before they were written (above); a drawing was not counted until the tool was left (above); black-out boxes landed beside the words on turned pages (above); PDF.js 6 no longer has `convertToViewportRectangle`. And two older ones, found because `p28` presses dialog buttons that the earlier probes never pressed: **since 0.1.1 a button that had the keyboard stretched across its row** (the focus-ring rule in `app.css` had lost its body in the tab-row change, commit `46951dc`, and fused with `.titlebar-title`), so in every dialog whose main button has the keyboard, "Don't save" and "Cancel" jumped aside as they were pressed and the first click missed; and closing the tab of a PDF, book or picture wrote an empty "version" of it into Lampnote's history.
+
+With all of this in, the whole set passed on 2 Dec 2026: 83 of 83 checks of `npm run test:app` and 1,040 of 1,040 probe checks in 38 probes. The packaged 1.1.0 then passed the 83 and `p3`, `p13`, `p25`, `p26`, `p27` and `p28` (276 checks): the PDFium worker and its WebAssembly load from inside the package.
+
+Not done: title and author (PDFium's `setMetadata` is not kept by its save in this build), comments in a side panel, digital (certificate) signatures, editing the PDF's own text.
 
 ## What the automated run covers
 

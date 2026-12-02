@@ -93,8 +93,15 @@ textarea {
   color: var(--accent);
   background: var(--accent-soft);
 }
+/* A button that has the keyboard shows a ring. (From 0.1.1 to 1.1 this rule had lost its body and
+   was fused with .titlebar-title: a focused button stretched across its row, and in a dialog
+   whose main button had the keyboard, the other buttons jumped aside as they were pressed.) */
 .icon-btn:focus-visible,
 .btn:focus-visible,
+.tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 /* ---------- the document's name in the title bar ---------- */
 .titlebar-title {
   flex: 1 1 auto;

@@ -43,6 +43,10 @@ export interface RichView {
   outline?(): { label: string; level: number; at: number }[];
   /** The text selected last in the view (a PDF's or a book's pages), kept while the keyboard is elsewhere. */
   selectedText?(): string;
+  /** Views of files that are changed in their own way (a PDF's marks): write the change, undo, redo. */
+  save?(): Promise<boolean>;
+  undo?(): void;
+  redo?(): void;
 }
 
 /** One part of "you are here": a name, and the place it starts (to go there with a click). */

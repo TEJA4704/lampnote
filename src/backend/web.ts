@@ -158,6 +158,16 @@ export function createWebBackend(): Backend {
     async readerSiblings(path) {
       return [norm(path)];
     },
+    pdfAppend: async () => {
+      throw new Error('PDFs are changed by the desktop app only.');
+    },
+    pdfWriteNew: async () => {
+      throw new Error('PDFs are changed by the desktop app only.');
+    },
+    pdfGoBack: async () => {
+      throw new Error('PDFs are changed by the desktop app only.');
+    },
+    pickPdf: async () => null,
     sevenOpen: async () => {
       throw new Error('7-Zip comics are opened by the desktop app only.');
     },

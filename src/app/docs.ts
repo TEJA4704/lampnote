@@ -453,11 +453,19 @@ function onEditorUpdate(doc: Doc, u: { docChanged: boolean; selectionSet: boolea
   if (u.selectionSet && doc === activeDoc) emit('doc:selection', doc);
 }
 
+let readerSaver: ((doc: Doc) => Promise<boolean>) | null = null;
+/** How a PDF's view saves what was changed in it (set by main.ts, which knows the views). */
+export function setReaderSaver(fn: (doc: Doc) => Promise<boolean>) {
+  readerSaver = fn;
+}
+
 export async function saveDoc(doc: Doc, auto = false, again = false): Promise<boolean> {
-  // A PDF, a book, a comic, a picture: only read. There is nothing to save, and no way to.
+  // A book, a comic, a picture: only read. A PDF: its marks, filled-in fields and page changes are
+  // written by its own view, only when asked (never by the autosave), and only by adding to its end.
   if (isReader(doc)) {
-    doc.dirty = false;
-    return true;
+    if (!doc.dirty) return true;
+    if (auto || !readerSaver) return false;
+    return readerSaver(doc);
   }
   // A very large file: its edits are written by the large-file core, and only when asked.
   if (isLarge(doc)) return saveLarge(doc, auto);
@@ -560,7 +568,7 @@ export function setReplaceOpenPrompt(fn: typeof askReplaceOpen) {
 
 export async function saveDocAs(doc: Doc): Promise<boolean> {
   if (isReader(doc)) {
-    emit('toast', `${doc.title} is only read in Lampnote. To keep a copy, copy the file in Explorer.`);
+    emit('toast', doc.kind.id === 'pdf' ? `To make a new PDF from ${doc.title}, use Edit → More (a clean copy, or a copy with a password) or Pages → Copy pages.` : `${doc.title} is only read in Lampnote. To keep a copy, copy the file in Explorer.`);
     return false;
   }
   if (isLarge(doc)) {
@@ -640,7 +648,7 @@ export async function closeDoc(doc: Doc, force = false): Promise<boolean> {
   }
   if (isLarge(doc)) {
     closeLarge(doc);
-  } else if (doc.path) {
+  } else if (doc.path && !isReader(doc)) {
     rememberPosition(doc);
     rememberAuthorship(doc);
     // A tab closed with edits that never reached the disk still leaves a copy under Versions.

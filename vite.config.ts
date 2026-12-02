@@ -10,6 +10,12 @@ const pdfjsAssets = (): Plugin => ({
   closeBundle() {
     cpSync('node_modules/pdfjs-dist/cmaps', 'dist/pdfjs/cmaps', { recursive: true });
     cpSync('node_modules/pdfjs-dist/standard_fonts', 'dist/pdfjs/standard_fonts', { recursive: true });
+    // The licences that ask to travel with the program: PDF.js (Apache-2.0), PDFium inside
+    // EmbedPDF's build (BSD-3-Clause and Apache-2.0), Foliate.js (MIT).
+    cpSync('node_modules/pdfjs-dist/LICENSE', 'dist/licenses/pdf.js.txt');
+    cpSync('node_modules/@embedpdf/pdfium/LICENSE', 'dist/licenses/embedpdf-pdfium.txt');
+    cpSync('node_modules/@embedpdf/pdfium/LICENSE.pdfium', 'dist/licenses/pdfium.txt');
+    cpSync('src/vendor/foliate-js/LICENSE', 'dist/licenses/foliate-js.txt');
   },
 });
 

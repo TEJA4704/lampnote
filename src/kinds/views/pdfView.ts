@@ -9,8 +9,9 @@
 // sepia or dark pages. Lampnote's on top: the map with the chapters, "you are here", the trail,
 // pins, "Where was that?", marker pens, the same PDF side by side.
 //
-// Nothing in a PDF runs (no scripts, no forms filled in), nothing is fetched from the internet,
-// and a link leaves Lampnote only when asked with Ctrl+click.
+// Nothing in a PDF runs (no scripts), nothing is fetched from the internet, and a link leaves
+// Lampnote only when asked with Ctrl+click. Forms can be filled in, and Edit marks and changes
+// the PDF (./pdfEdit.ts): always by adding to the end of the file, never by rewriting it.
 //
 // A place in a PDF is (page − 1) × 1000 + how far down the page, in thousandths.
 
@@ -25,6 +26,7 @@ import { mapStrip, type MapBand } from './mapStrip';
 import { wayMarks } from '../places';
 import { closeFindBar, openSearchBar } from '../findBar';
 import { askPassword } from './readerDialogs';
+import { HIGHLIGHT_COLORS, pdfEditing } from './pdfEdit';
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { EventBus, FindState, LinkTarget, PDFFindController, PDFLinkService, PDFViewer, ScrollMode, SpreadMode } from 'pdfjs-dist/web/pdf_viewer.mjs';
@@ -73,6 +75,11 @@ export function createPdfView(doc: Doc): RichView {
   let failed = '';
   let opened: Promise<void> = Promise.resolve();
   let destroyed = false;
+  // The password it was opened with: in memory only, while this tab is open (the page tools read
+  // the file again with it). Never written anywhere.
+  let password: string | undefined;
+  // The file as read for the document on screen: a change is added only to exactly this file.
+  let fileState = { size: 0, mtime: 0 };
 
   // ---- layout ----
   const pageBox = h('input', { class: 'pdf-page', type: 'text', inputmode: 'numeric', 'aria-label': 'Page', title: 'Type a page number and press Enter (Ctrl+G)' }) as HTMLInputElement;
@@ -97,6 +104,7 @@ export function createPdfView(doc: Doc): RichView {
     btn(null, 'Print', 'Print pages of this PDF', () => print()),
     btn(null, 'Full screen', 'Read in full screen (F11; Esc leaves)', () => fullScreen(true)),
   );
+  const printBtn = bar.children[bar.children.length - 2];
   const problem = h('div', { class: 'tree-problem', hidden: true });
   const viewerDiv = h('div', { class: 'pdfViewer' });
   const container = h('div', { class: 'pdf-container', tabindex: '0', 'data-own-zoom': '', role: 'document', 'aria-label': 'PDF pages' }, viewerDiv);
@@ -119,13 +127,36 @@ export function createPdfView(doc: Doc): RichView {
     linkService,
     findController,
     textLayerMode: 1,
-    // Links and the drawing of annotations; no form fields, no scripts.
-    annotationMode: pdfjs.AnnotationMode.ENABLE,
-    annotationEditorMode: pdfjs.AnnotationEditorType.DISABLE,
+    // Links, annotations and form fields that can be filled in; no scripts (none is ever run).
+    annotationMode: pdfjs.AnnotationMode.ENABLE_FORMS,
+    // The editor is ready but off until a tool is picked under Edit.
+    annotationEditorMode: pdfjs.AnnotationEditorType.NONE,
+    annotationEditorHighlightColors: HIGHLIGHT_COLORS,
+    // Selecting words shows a small "Highlight" button beside them.
+    enableHighlightFloatingButton: true,
     removePageBorders: false,
     maxCanvasPixels: 2 ** 25,
   } as any);
   linkService.setViewer(viewer);
+  const editing = pdfEditing({
+    doc,
+    container,
+    viewer,
+    eventBus,
+    pdf: () => pdf,
+    pageCount: () => pageCount,
+    current: () => current(),
+    password: () => password,
+    file: () => fileState,
+    setFile: (f) => (fileState = { size: f.size, mtime: f.mtime }),
+    reopen: async () => {
+      const at = hereNow();
+      opened = open(at);
+      await opened;
+    },
+  });
+  bar.insertBefore(editing.toggle, printBtn);
+  el.insertBefore(editing.row, problem);
 
   // ---- opening ----
   async function open(place: number | null) {
@@ -134,6 +165,7 @@ export function createPdfView(doc: Doc): RichView {
     ready = false;
     try {
       const st = await backend().readerOpen(path);
+      fileState = { size: st.size, mtime: st.mtime };
       if (!st.size) {
         failed = 'This file is empty (0 bytes): there is nothing in it to show.';
         throw new Error(failed);
@@ -144,6 +176,8 @@ export function createPdfView(doc: Doc): RichView {
       task = pdfjs.getDocument({
         range,
         length: st.size,
+        // Opened again after a change was saved: the password typed before still opens it.
+        ...(password ? { password } : {}),
         rangeChunkSize: CHUNK,
         disableAutoFetch: true,
         disableStream: true,
@@ -159,7 +193,10 @@ export function createPdfView(doc: Doc): RichView {
             failed = `${doc.title} is protected with a password. Open it again to type the password.`;
             showProblem();
             task?.destroy();
-          } else update(pw);
+          } else {
+            password = pw;
+            update(pw);
+          }
         });
       };
       const mine = task;
@@ -181,6 +218,7 @@ export function createPdfView(doc: Doc): RichView {
       lastWidth = container.offsetParent ? container.clientWidth : 0;
       labels = await pdf.getPageLabels().catch(() => null);
       outline = await readOutline();
+      editing.attach(pdf);
       ready = true;
       if (place !== null) revealAt(place);
       paintBar();
@@ -409,7 +447,8 @@ export function createPdfView(doc: Doc): RichView {
         const c = document.createElement('canvas');
         c.width = Math.floor(vp.width);
         c.height = Math.floor(vp.height);
-        await page.render({ canvas: c, viewport: vp } as any).promise;
+        // As printed: filled-in fields and marks (saved or not) are on the paper too.
+        await page.render({ canvas: c, viewport: vp, intent: 'print', annotationMode: pdfjs.AnnotationMode.ENABLE_STORAGE } as any).promise;
         const img = new Image();
         img.src = c.toDataURL('image/png');
         img.className = 'pdf-print-page';
@@ -582,7 +621,9 @@ export function createPdfView(doc: Doc): RichView {
     { passive: false },
   );
   container.addEventListener('keydown', (e) => {
-    if ((e.target as HTMLElement).closest('input, textarea')) return;
+    const target = e.target as HTMLElement;
+    // Typing into a form field or a text mark, or moving a mark with the arrows: theirs, not the page's.
+    if (target.closest('input, textarea, select, .annotationEditorLayer') || target.isContentEditable) return;
     const mod = e.ctrlKey || e.metaKey;
     let handled = true;
     if (e.key === 'Escape' && document.documentElement.classList.contains('reading-full')) fullScreen(false);
@@ -611,6 +652,12 @@ export function createPdfView(doc: Doc): RichView {
     on('places:changed', (d: Doc) => d === doc && paintMap()),
     on('reader:changed', (d: Doc) => {
       if (d !== doc) return;
+      // Marks not saved yet are not thrown away: they stay on screen, and saving them offers a
+      // new PDF (they cannot be added to a file that is no longer the one they were made on).
+      if (editing.dirty()) {
+        toast(`${doc.title} was changed on disk. Your unsaved marks are kept here; saving them will make a new PDF.`, undefined, 8000);
+        return;
+      }
       const at = hereNow();
       toast(`${doc.title} was changed on disk and has been read again.`);
       opened = open(at);
@@ -638,8 +685,13 @@ export function createPdfView(doc: Doc): RichView {
       s?.addRange(r);
     },
     selectedText: () => selected,
+    save: () => editing.save(),
+    undo: () => editing.undo(),
+    redo: () => editing.redo(),
     destroy() {
       destroyed = true;
+      editing.destroy();
+      password = undefined;
       document.removeEventListener('selectionchange', onSelection);
       offs.forEach((f) => f());
       closeFindBar(el);

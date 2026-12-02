@@ -142,15 +142,17 @@ export function cb7(pages, dir) {
 /**
  * A PDF written object by object. `pages`: arrays of text lines (Helvetica, a standard font the
  * file does not carry). `outline`: [{ title, page }]. `links`: [{ page, rect, uri | goto | launch | js }].
- * `openJs`: a script to run on opening (it must never run).
+ * `openJs`: a script to run on opening (it must never run). `fields`: text fields to fill in,
+ * [{ page, name, rect, value }], with a script on each that must never run either.
  */
-export function pdf({ pages, outline = [], links = [], openJs = null }) {
+export function pdf({ pages, outline = [], links = [], openJs = null, fields = [] }) {
   const objs = [];
   const add = (s) => (objs.push(s), objs.length);
   const catalog = add('');
   const pagesObj = add('');
   const font = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
   const pageIds = [];
+  const fieldIds = [];
   pages.forEach((lines, i) => {
     const text = lines.map((l, k) => `BT /F1 14 Tf 72 ${740 - k * 22} Td (${l.replace(/[()\\]/g, (m) => '\\' + m)}) Tj ET`).join('\n');
     const content = add(`<< /Length ${Buffer.byteLength(text)} >>\nstream\n${text}\nendstream`);
@@ -161,6 +163,11 @@ export function pdf({ pages, outline = [], links = [], openJs = null }) {
         const dest = l.goto !== undefined ? ` /Dest [PAGE${l.goto} 0 R /XYZ 0 792 null]` : '';
         return add(`<< /Type /Annot /Subtype /Link /Rect [${l.rect.join(' ')}] /Border [0 0 0]${action ? ` /A ${action}` : ''}${dest} >>`);
       });
+    for (const f of fields.filter((f) => f.page === i)) {
+      const w = add(`<< /Type /Annot /Subtype /Widget /FT /Tx /T (${f.name}) /Rect [${f.rect.join(' ')}] /F 4 /DA (/Helv 12 Tf 0 g) /V (${f.value ?? ''}) /MK << /BC [0.5 0.5 0.5] >> /AA << /K << /S /JavaScript /JS (app.alert\\(1\\)) >> >> /P PAGEOBJ${i} >>`);
+      annots.push(w);
+      fieldIds.push(w);
+    }
     const id = add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${content} 0 R${annots.length ? ` /Annots [${annots.map((a) => `${a} 0 R`).join(' ')}]` : ''} >>`);
     pageIds.push(id);
   });
@@ -174,9 +181,10 @@ export function pdf({ pages, outline = [], links = [], openJs = null }) {
     outlinesRef = ` /Outlines ${outlines} 0 R /PageMode /UseOutlines`;
   }
   const js = openJs ? ` /OpenAction << /S /JavaScript /JS (${openJs}) >>` : '';
-  objs[catalog - 1] = `<< /Type /Catalog /Pages ${pagesObj} 0 R${outlinesRef}${js} >>`;
+  const form = fieldIds.length ? ` /AcroForm << /Fields [${fieldIds.map((f) => `${f} 0 R`).join(' ')}] /NeedAppearances true /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv ${font} 0 R >> >> >>` : '';
+  objs[catalog - 1] = `<< /Type /Catalog /Pages ${pagesObj} 0 R${outlinesRef}${js}${form} >>`;
   objs[pagesObj - 1] = `<< /Type /Pages /Kids [${pageIds.map((p) => `${p} 0 R`).join(' ')}] /Count ${pageIds.length} >>`;
-  const fixed = objs.map((o) => o.replace(/PAGE(\d+)/g, (_, n) => String(pageIds[+n])));
+  const fixed = objs.map((o) => o.replace(/PAGEOBJ(\d+)/g, (_, n) => `${pageIds[+n]} 0 R`).replace(/PAGE(\d+)/g, (_, n) => String(pageIds[+n])));
   let out = '%PDF-1.7\n%\xe2\xe3\xcf\xd3\n';
   // (written below)
   const offsets = [];

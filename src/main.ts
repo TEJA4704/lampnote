@@ -37,7 +37,7 @@ import { initZoom } from './ui/zoom';
 import { THEMES, themeById, themeCommandId } from './app/themes';
 import {
   active, activate, clearRecovery, holdRecovery, closeDoc, convertToUtf8, docs, findDoc, goTo, handleFsEvent, initDocs, loadSideData, naturalKind, newDoc,
-  openFile, recoverable, retarget, saveAll, saveDoc, saveDocAs, setFocusHook, setFolderGetter, setReplaceOpenPrompt, setUnsavedPrompt, showAs, type Doc,
+  openFile, recoverable, retarget, saveAll, saveDoc, saveDocAs, setFocusHook, setFolderGetter, setReaderSaver, setReplaceOpenPrompt, setUnsavedPrompt, showAs, type Doc,
 } from './app/docs';
 import { addAsset, index, inRoot, removeIndexed, resolveWiki, updateIndexed } from './app/index';
 import { rewatch, saveSession, setFolder, workspace } from './app/workspace';
@@ -352,10 +352,14 @@ async function start() {
     if (isLarge(d) && (c.group === 'Share' || c.group === 'Review' || c.id === 'file.saveAs' || c.id === 'view.mode')) return false;
     // A PDF, a book, a comic, a picture: only read. Nothing that writes, exports or changes text applies.
     // (The AI chat stays: it is sent only the passage selected, see features/ai.ts.)
+    // (A PDF can be marked and changed: Undo and Redo then act on its marks.)
+    if (isReader(d) && d.kind.id === 'pdf' && (c.id === 'edit.undo' || c.id === 'edit.redo')) return true;
     if (isReader(d) && c.id !== 'ai.panel' && (['Share', 'Review', 'Write', 'Read', 'AI', 'Notes'].includes(c.group ?? '') || ['file.saveAs', 'view.mode', 'view.showAs', 'edit.undo', 'edit.redo', 'view.valueBar'].includes(c.id))) return false;
     return true;
   });
   setFocusHook(focusDoc);
+  // A PDF's marks and changes are written by its view.
+  setReaderSaver(async (d) => (await richViewOf(d)?.save?.()) ?? true);
   initRichViews();
   initWayfinding();
   await registerFeatures();
@@ -686,8 +690,8 @@ function registerCoreCommands() {
     { id: 'theme.auto', title: 'Follow Windows light and dark', group: 'Theme', run: () => setSetting('appearance', 'auto') },
 
     // A very large file keeps its own list of changes; a table, tree or log has its own search.
-    { id: 'edit.undo', title: 'Undo', group: 'Edit', run: () => (active() && isLarge(active()!) ? undoLarge(active()!) : withView((v) => undo(v))()) },
-    { id: 'edit.redo', title: 'Redo', group: 'Edit', run: () => (active() && isLarge(active()!) ? redoLarge(active()!) : withView((v) => redo(v))()) },
+    { id: 'edit.undo', title: 'Undo', group: 'Edit', run: () => (active() && isReader(active()!) ? richViewOf(active()!)?.undo?.() : active() && isLarge(active()!) ? undoLarge(active()!) : withView((v) => undo(v))()) },
+    { id: 'edit.redo', title: 'Redo', group: 'Edit', run: () => (active() && isReader(active()!) ? richViewOf(active()!)?.redo?.() : active() && isLarge(active()!) ? redoLarge(active()!) : withView((v) => redo(v))()) },
     { id: 'edit.find', title: 'Find and replace in this document', group: 'Edit', run: () => (active() && findInRich(active()!)) || withView((v) => openSearchPanel(v))() },
     { id: 'edit.bold', title: 'Bold', group: 'Format', keys: '', run: withView(toggleWrap('**')) },
     { id: 'edit.italic', title: 'Italic', group: 'Format', run: withView(toggleWrap('*')) },

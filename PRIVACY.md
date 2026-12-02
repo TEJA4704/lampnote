@@ -6,8 +6,9 @@ Lampnote is a Markdown editor and reader that runs on your own computer. It has 
 
 ## What stays on your computer
 
-- **Your documents.** They are ordinary files in your own folders. Lampnote reads and writes them there and nowhere else. PDFs, books, comics and pictures are only read: Lampnote never writes to them.
-- **PDF passwords.** A password for a protected PDF is asked for each time you open it and used only to open it. It is never saved.
+- **Your documents.** They are ordinary files in your own folders. Lampnote reads and writes them there and nowhere else. Books, comics and pictures are only read. A PDF is written only when you save a change you made to it, and only by adding to its end.
+- **Earlier saves of a PDF.** When you go back to an earlier save, a copy of the PDF as it was a moment before is kept in Lampnote's data folder (`pdf-earlier`), on your computer.
+- **PDF passwords.** A password for a protected PDF is asked for when you open it and kept in memory only while that PDF is open. It is never written anywhere. A signature you draw or type is placed on the page and not kept anywhere else.
 - **Settings, earlier versions, private notes, the reading record, and your places in files** (pins, the places you stopped to read, how you chose to show a file). These are kept in the app's data folder on your computer (`%APPDATA%\Lampnote`, or the app's own storage area for the Microsoft Store version). They are never uploaded.
 - **Chats with the AI helper.** Your questions and the answers are kept in the same data folder, so that you can open an earlier chat again. The document text that was sent along with a question is not kept there. You can delete one chat or all of them from the list of earlier chats.
 - **API keys you save for the AI helper.** Each key is encrypted with the Windows key store and kept on your computer. A key is sent only to the service it belongs to, and only when you use the AI helper.

@@ -577,6 +577,66 @@ const api = {
     }
   },
 
+  // ---- PDFs that are marked, filled in or changed ----
+  // Only ever by ADDING to the end: the new file must start with every byte of the file as it is
+  // now, and nobody else may have written it since it was read. A PDF reader shows the last
+  // revision; the earlier ones stay in the file, untouched, so going back is cutting it short.
+  async pdfAppend(file, bytes, expect) {
+    if (!/\.pdf$/i.test(file)) throw new Error('Only PDFs are changed this way.');
+    const st = await fsp.stat(file);
+    if (st.size !== Number(expect && expect.size) || Math.abs(st.mtimeMs - Number(expect && expect.mtime)) > 1) {
+      throw Object.assign(new Error('ECHANGED: the PDF changed on disk since it was read'), { code: 'ECHANGED' });
+    }
+    const next = Buffer.from(bytes);
+    const now = await fsp.readFile(file);
+    if (next.length < now.length || !next.subarray(0, now.length).equals(now)) {
+      throw Object.assign(new Error('EREWRITE: this save would not keep the PDF as it was; it was not written'), { code: 'EREWRITE' });
+    }
+    if (next.length > now.length) await atomicWrite(file, next, st.mtimeMs);
+    const after = await fsp.stat(file);
+    return { size: after.size, mtime: after.mtimeMs };
+  },
+  // A PDF made from another one (blacked out, with or without a password, some of its pages):
+  // always a new file, never in the place of the one it was made from.
+  async pdfWriteNew(file, bytes, source) {
+    if (!/\.pdf$/i.test(file)) throw new Error('A PDF must be saved with the ending .pdf.');
+    if (source && path.resolve(file).toLowerCase() === path.resolve(source).toLowerCase()) {
+      throw Object.assign(new Error('ESAME: the new PDF cannot take the place of the one it was made from. Choose another name.'), { code: 'ESAME' });
+    }
+    allowRoot(path.dirname(file));
+    await atomicWrite(file, Buffer.from(bytes));
+    const after = await fsp.stat(file);
+    return { size: after.size, mtime: after.mtimeMs };
+  },
+  // Back to an earlier save: the PDF as it is now is copied into Lampnote's data folder first,
+  // then cut back to the size it had then (an earlier revision is exactly the first bytes).
+  async pdfGoBack(file, size, expect) {
+    if (!/\.pdf$/i.test(file)) throw new Error('Only PDFs go back this way.');
+    const st = await fsp.stat(file);
+    if (st.size !== Number(expect && expect.size) || Math.abs(st.mtimeMs - Number(expect && expect.mtime)) > 1) {
+      throw Object.assign(new Error('ECHANGED: the PDF changed on disk since it was read'), { code: 'ECHANGED' });
+    }
+    const buf = await fsp.readFile(file);
+    const n = Math.floor(Number(size));
+    if (!(n > 0 && n < buf.length)) throw new Error('There is no earlier save of that size.');
+    // An earlier revision ends with %%EOF (and perhaps a line break).
+    if (!/%%EOF\s*$/.test(buf.subarray(Math.max(0, n - 32), n).toString('latin1'))) throw new Error('That is not where an earlier save ended; nothing was changed.');
+    const dir = path.join(userData(), 'pdf-earlier');
+    await fsp.mkdir(dir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const kept = path.join(dir, `${path.basename(file, path.extname(file))}.${stamp}.pdf`);
+    await fsp.writeFile(kept, buf);
+    await atomicWrite(file, buf.subarray(0, n), st.mtimeMs);
+    const after = await fsp.stat(file);
+    return { size: after.size, mtime: after.mtimeMs, kept: fwd(kept) };
+  },
+  async pickPdf(title) {
+    const r = await dialog.showOpenDialog(win, { title: title || 'Choose a PDF', properties: ['openFile'], filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+    if (r.canceled || !r.filePaths || !r.filePaths[0]) return null;
+    allowRoot(path.dirname(r.filePaths[0]));
+    return fwd(r.filePaths[0]);
+  },
+
   // ---- very large files: read through the large-file core, never loaded whole ----
   async largeAvailable() {
     return native ? native.largeVersion() : null;

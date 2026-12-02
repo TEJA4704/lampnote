@@ -191,6 +191,18 @@ export interface Backend {
   readBytes(path: string, offset: number, length: number): Promise<Uint8Array>;
   /** The files of the same reading kind in the same folder, in name order (for next and previous). */
   readerSiblings(path: string): Promise<string[]>;
+  /**
+   * A PDF that was marked, filled in or changed: `bytes` must start with every byte of the file as
+   * it is now (the change is added to the end), and the file must still have the size and time
+   * given ("ECHANGED" otherwise; "EREWRITE" when the bytes would not keep the file as it was).
+   */
+  pdfAppend(path: string, bytes: Uint8Array, expect: { size: number; mtime: number }): Promise<{ size: number; mtime: number }>;
+  /** A PDF made from another one, written as a new file ("ESAME" when it is the source's own path). */
+  pdfWriteNew(path: string, bytes: Uint8Array, source: string | null): Promise<{ size: number; mtime: number }>;
+  /** Back to an earlier save (the file cut back to `size`); a copy of it as it was is kept in the data folder. */
+  pdfGoBack(path: string, size: number, expect: { size: number; mtime: number }): Promise<{ size: number; mtime: number; kept: string }>;
+  /** Windows' Open dialog for one PDF. */
+  pickPdf(title?: string): Promise<string | null>;
   /** A comic packed with 7-Zip (.cb7): its pictures, decoded once by the native core. */
   sevenOpen(path: string): Promise<{ id: number; entries: { name: string; size: number }[] }>;
   sevenRead(id: number, name: string): Promise<Uint8Array>;
