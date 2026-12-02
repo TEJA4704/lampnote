@@ -17,6 +17,8 @@ import { confirmDialog, toast } from '../../ui/overlays';
 import type { RichView } from '../host';
 
 const PER_PAGE = 1000;
+const MB = 1024 * 1024;
+const ENGINE_MEMORY = { parsedPagesBytes: 64 * MB, decodedImagesBytes: 32 * MB };
 
 export function createEmbedPdfView(doc: Doc): RichView {
   const path = doc.path!;
@@ -118,30 +120,6 @@ export function createEmbedPdfView(doc: Doc): RichView {
     element.src = await sourceOf();
   }
 
-  // Lampnote's change to EmbedPDF keeps the text layout of the 48 pages loaded last (see
-  // scripts/patch-embedpdf.mjs); a page come back to gets its layout again here, so that
-  // selecting words on it works at once.
-  let warming: number[] = [];
-  function warmVisible(v: any) {
-    warming.forEach((id) => clearTimeout(id));
-    const pass = () => {
-      try {
-        const sel = v.get('selection');
-        for (const p of v.get('stage').listVisiblePages()) void sel.ensureLoaded(p.ref);
-      } catch {
-        /* the document is closing */
-      }
-    };
-    // Once soon, and once when a long jump has settled on its page.
-    warming = [window.setTimeout(pass, 150), window.setTimeout(pass, 900)];
-  }
-
-  function screen(v: any, dir: 1 | -1) {
-    const s = v.get('stage');
-    const height = s.getViewportSize?.()?.height ?? host.clientHeight;
-    s.scrollBy({ top: dir * Math.max(100, height * 0.9) });
-  }
-
   // The page's colours, from Lampnote's own choice (pdfTint). EmbedPDF has no way to draw a page
   // in other colours (its PDFium can, but its API does not offer it), so the page pictures are
   // coloured after they are drawn: "the theme's colours" maps the page's lightness onto the
@@ -191,6 +169,10 @@ export function createEmbedPdfView(doc: Doc): RichView {
       // (For finding where memory goes: window.__lampnoteFeatures overrides features.)
       features: { measurement: true, redaction: true, snapshots: true, ...((window as any).__lampnoteFeatures ?? {}) },
       warnBeforeLeaving: false,
+      // What the engine keeps in its memory between jobs (Lampnote's change to EmbedPDF: the
+      // setting reaches the engine's worker). Its defaults suit a server; a reader on a PC does
+      // well with less. (window.__lampnoteEngineMemory overrides, for measuring.)
+      engine: { memory: (window as any).__lampnoteEngineMemory ?? ENGINE_MEMORY },
       plugins: {
         stage: { scrollChaining: false },
         // For comparing: how page pictures are made ('png' by default; 'bmp' needs no encoding).
@@ -200,12 +182,6 @@ export function createEmbedPdfView(doc: Doc): RichView {
       },
       commands: [
         { id: 'lampnote:save', label: 'Save', icon: 'save', shortcut: 'Mod+S', run: () => void save() },
-        // Its own page keys are the arrows, Home and End; a screen at a time is added, as in
-        // every reader (and in Lampnote's PDF.js view).
-        { id: 'lampnote:screen-down', label: 'Next screen', shortcut: 'PageDown', run: ({ viewer: v }: any) => screen(v, 1) },
-        { id: 'lampnote:screen-up', label: 'Previous screen', shortcut: 'PageUp', run: ({ viewer: v }: any) => screen(v, -1) },
-        { id: 'lampnote:screen-space', label: 'Next screen', shortcut: 'Space', run: ({ viewer: v }: any) => screen(v, 1) },
-        { id: 'lampnote:screen-shift-space', label: 'Previous screen', shortcut: 'Shift+Space', run: ({ viewer: v }: any) => screen(v, -1) },
       ],
       layout: (layout: any) => layout.replace('document:download', 'lampnote:save'),
       onReady: (v: any) => {
@@ -228,7 +204,6 @@ export function createEmbedPdfView(doc: Doc): RichView {
               page = index;
               emit('rich:where', doc);
               host.dispatchEvent(new Event('scroll'));
-              warmVisible(v);
             },
             { immediate: true },
           ),

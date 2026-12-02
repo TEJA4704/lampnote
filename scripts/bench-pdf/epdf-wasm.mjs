@@ -65,6 +65,12 @@ const selectOn51 = async (label) => {
 };
 try {
   await L(() => (window.__lampnoteEmbedUrl = true));
+  // ENGINE_MEMORY="64,32": the engine's budgets for parsed pages and decoded images, in MB.
+  if (process.env.ENGINE_MEMORY) {
+    const [pages, images] = process.env.ENGINE_MEMORY.split(',').map(Number);
+    await L(([pages, images]) => (window.__lampnoteEngineMemory = { parsedPagesBytes: pages * 1048576, decodedImagesBytes: images * 1048576 }), [pages, images]);
+    console.log(`engine budgets: parsed pages ${pages} MB, decoded images ${images} MB`);
+  }
   await L((f) => window.__lampnote.openFile(f), h.file('big.pdf'));
   for (let i = 0; i < 100; i++) {
     if (/of 2,288/.test(await L(() => window.__lampnote.places.richViewOf(window.__lampnote.active())?.status?.() ?? ''))) break;

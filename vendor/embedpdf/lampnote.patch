@@ -1,0 +1,1080 @@
+diff --git a/packages/core/main/src/page-mirror.ts b/packages/core/main/src/page-mirror.ts
+index 7bd51a8..5eb898d 100644
+--- a/packages/core/main/src/page-mirror.ts
++++ b/packages/core/main/src/page-mirror.ts
+@@ -9,6 +9,11 @@
+  * page are shared while in flight. Deleted pages are dropped, and
+  * `stream.desynced` / `document.versioned` re-read every loaded page.
+  *
++ * A spec with `keep` bounds what stays loaded: beyond that many pages, the
++ * ones used longest ago go back to `idle`, and the next `ensureLoaded` reads
++ * them again. A page something holds (`hold`), is reading, or still shows an
++ * answered change is never let go. Without `keep`, every loaded page stays.
++ *
+  * `view(page)` is the page's value with this session's pending changes on
+  * top (`predict`), as for whole-document mirrors (mirror.ts): an answered
+  * change that made a page read again stays in that page's view until the
+@@ -67,6 +72,14 @@ export interface PageMirrorSpec<V> {
+   predict?(value: V, op: PredictedOp, page: PageRef): V;
+   /** Runs after every load of a page (even one that changed nothing) and every applied change. */
+   readonly onChanged?: (change: PageMirrorChange<V>) => void;
++  /**
++   * How many loaded pages stay loaded while nothing holds them (see
++   * {@link PageMirror.hold}). Beyond it the pages used longest ago are let
++   * go: `idle` again, and read on the next `ensureLoaded`. For values that
++   * are large per page, in documents of thousands of pages. Without it,
++   * every loaded page stays loaded.
++   */
++  readonly keep?: number;
+ }
+ 
+ export interface PageMirror<V> {
+@@ -79,6 +92,12 @@ export interface PageMirror<V> {
+   ensureLoaded(page: PageRef, options?: OperationOptions): Promise<void>;
+   /** Re-read one page, or every loaded page. */
+   refresh(page?: PageRef): Promise<void>;
++  /**
++   * Keep the page from being let go by the spec's `keep` until the returned
++   * function runs: for whatever shows the page, or works on it, for as long
++   * as it does. It loads nothing; holders are counted.
++   */
++  hold(page: PageRef): () => void;
+ }
+ 
+ interface PageEntry<V> {
+@@ -159,6 +178,37 @@ export function createPageMirror<V>(
+ 
+   const entryOf = (key: string): PageEntry<V> | undefined => entries.get(key);
+ 
++  /** Per page: how many holders keep it loaded (see `hold`). */
++  const holds = new Map<string, number>();
++
++  /** The page was used now: of the pages `keep` may let go, it is the last. */
++  const touch = (key: string): void => {
++    const entry = entries.get(key);
++    if (!entry || spec.keep === undefined) return;
++    entries.delete(key);
++    entries.set(key, entry);
++  };
++
++  const mayLetGo = (key: string, entry: PageEntry<V>): boolean =>
++    entry.status === 'ready' && !holds.has(key) && !inFlight.has(key) && !kept.has(key);
++
++  /** Beyond `keep`, let go of the pages used longest ago. `entries` is in order of use. */
++  const trim = (): void => {
++    const keep = spec.keep;
++    if (keep === undefined || !cell.live || entries.size <= keep) return;
++    let loose = 0;
++    for (const [key, entry] of entries) if (mayLetGo(key, entry)) loose += 1;
++    if (loose <= keep) return;
++    for (const [key, entry] of entries) {
++      if (loose <= keep) break;
++      if (!mayLetGo(key, entry)) continue;
++      entries.delete(key);
++      views.delete(key);
++      loose -= 1;
++    }
++    cell.write(cell.read() + 1);
++  };
++
+   /** Once the cell is revoked, a write changes nothing and returns false, as the cell's own does. */
+   const setEntry = (key: string, entry: PageEntry<V> | null): boolean => {
+     if (!cell.live) return false;
+@@ -217,6 +267,7 @@ export function createPageMirror<V>(
+           }
+           const previous = entryOf(key)?.value;
+           setEntry(key, { page, status: 'ready', value });
++          touch(key);
+           announce({ page, cause: 'load', event: null, previous, next: value });
+           if (kept.has(key)) releasePage(key, epoch);
+         },
+@@ -228,6 +279,7 @@ export function createPageMirror<V>(
+       )
+       .finally(() => {
+         if (inFlight.get(key) === request) inFlight.delete(key);
++        trim();
+       });
+     inFlight.set(key, request);
+     return request;
+@@ -306,12 +358,32 @@ export function createPageMirror<V>(
+       const key = encodePageKey(page);
+       const running = inFlight.get(key);
+       if (running) return running;
+-      if (entryOf(key)?.status === 'ready') return Promise.resolve();
++      if (entryOf(key)?.status === 'ready') {
++        touch(key);
++        return Promise.resolve();
++      }
+       return load(page);
+     },
+     refresh(page) {
+       if (page) return load(page);
+       return Promise.all(loadedPages().map((loaded) => load(loaded))).then(() => undefined);
+     },
++    hold(page) {
++      const key = encodePageKey(page);
++      holds.set(key, (holds.get(key) ?? 0) + 1);
++      let held = true;
++      return () => {
++        if (!held) return;
++        held = false;
++        const left = (holds.get(key) ?? 1) - 1;
++        if (left > 0) {
++          holds.set(key, left);
++          return;
++        }
++        holds.delete(key);
++        touch(key);
++        trim();
++      };
++    },
+   };
+ }
+diff --git a/packages/core/main/test/page-mirror.test.ts b/packages/core/main/test/page-mirror.test.ts
+index d53852a..06bd25a 100644
+--- a/packages/core/main/test/page-mirror.test.ts
++++ b/packages/core/main/test/page-mirror.test.ts
+@@ -121,4 +121,90 @@ describe('ctx.pageMirror', () => {
+     expect(load).toHaveBeenCalledTimes(3);
+     expect(load.mock.calls[2][1]).toEqual(pageRef(1));
+   });
++
++  describe('with `keep`', () => {
++    /** Load the pages one after another, each read answered as it is asked. */
++    async function loadAll(
++      mirror: ReturnType<typeof setup>['mirror'],
++      reads: ReturnType<typeof setup>['reads'],
++      pages: number[],
++    ) {
++      for (const page of pages) {
++        const asked = reads.length;
++        const loaded = mirror.ensureLoaded(pageRef(page));
++        if (reads.length > asked) reads[asked].resolve(`page ${page}`);
++        await loaded;
++      }
++    }
++
++    it('keeps every loaded page without it', async () => {
++      const { mirror, reads } = setup();
++      await loadAll(mirror, reads, [1, 2, 3, 4, 5]);
++      for (const page of [1, 2, 3, 4, 5]) expect(mirror.getStatus(pageRef(page))).toBe('ready');
++    });
++
++    it('lets go of the pages loaded longest ago, which the next ensureLoaded reads again', async () => {
++      const { mirror, load, reads } = setup({ keep: 2 });
++      await loadAll(mirror, reads, [1, 2, 3, 4]);
++      expect(mirror.getStatus(pageRef(1))).toBe('idle');
++      expect(mirror.getStatus(pageRef(2))).toBe('idle');
++      expect(mirror.get(pageRef(1))).toBeUndefined();
++      expect(mirror.get(pageRef(3))).toBe('page 3');
++      expect(mirror.get(pageRef(4))).toBe('page 4');
++      await loadAll(mirror, reads, [1]);
++      expect(load).toHaveBeenCalledTimes(5);
++      expect(mirror.get(pageRef(1))).toBe('page 1');
++      expect(mirror.getStatus(pageRef(3))).toBe('idle');
++    });
++
++    it('counts a page asked for again as used', async () => {
++      const { mirror, reads } = setup({ keep: 2 });
++      await loadAll(mirror, reads, [1, 2]);
++      await mirror.ensureLoaded(pageRef(1)); // loaded already: used now
++      await loadAll(mirror, reads, [3]);
++      expect(mirror.getStatus(pageRef(1))).toBe('ready');
++      expect(mirror.getStatus(pageRef(2))).toBe('idle');
++    });
++
++    it('never lets go of a page something holds, and counts holders', async () => {
++      const { mirror, reads } = setup({ keep: 1 });
++      const releaseA = mirror.hold(pageRef(1));
++      const releaseB = mirror.hold(pageRef(1));
++      await loadAll(mirror, reads, [1, 2, 3, 4]);
++      expect(mirror.get(pageRef(1))).toBe('page 1');
++      expect(mirror.getStatus(pageRef(2))).toBe('idle');
++      expect(mirror.getStatus(pageRef(3))).toBe('idle');
++      expect(mirror.getStatus(pageRef(4))).toBe('ready');
++      releaseA();
++      releaseA(); // a second call of the same release changes nothing
++      await loadAll(mirror, reads, [5]);
++      expect(mirror.get(pageRef(1))).toBe('page 1');
++      releaseB();
++      // Released just now, page 1 is the page used last: page 5 goes.
++      expect(mirror.getStatus(pageRef(1))).toBe('ready');
++      expect(mirror.getStatus(pageRef(5))).toBe('idle');
++    });
++
++    it('does not let go of the pages of a burst of reads before they land', async () => {
++      const { mirror, reads } = setup({ keep: 1 });
++      const all = [1, 2, 3].map((page) => mirror.ensureLoaded(pageRef(page)));
++      reads[2].resolve('page 3');
++      await settle();
++      expect(mirror.getStatus(pageRef(1))).toBe('loading');
++      expect(mirror.getStatus(pageRef(3))).toBe('ready');
++      reads[0].resolve('page 1');
++      reads[1].resolve('page 2');
++      await Promise.all(all);
++      const ready = [1, 2, 3].filter((page) => mirror.getStatus(pageRef(page)) === 'ready');
++      expect(ready).toHaveLength(1);
++    });
++
++    it('ignores events of a page it let go, and tells the store of each change', async () => {
++      const { ctx, mirror, load, reads } = setup({ keep: 1 });
++      await loadAll(mirror, reads, [1, 2]);
++      expect(mirror.getStatus(pageRef(1))).toBe('idle');
++      ctx.emitDocumentEvent(touched(1));
++      expect(load).toHaveBeenCalledTimes(2);
++    });
++  });
+ });
+diff --git a/packages/engine/main/src/index.ts b/packages/engine/main/src/index.ts
+index 4fd6f88..b24bf51 100644
+--- a/packages/engine/main/src/index.ts
++++ b/packages/engine/main/src/index.ts
+@@ -47,7 +47,7 @@ import {
+   type WasmSourceOptions,
+   type WorkerSource,
+ } from './wasm-source';
+-import type { EngineWorkerInit } from './worker/bootstrap';
++import type { EngineMemoryOptions, EngineWorkerInit } from './worker/bootstrap';
+ import { nextJobId } from './worker/jobIds';
+ import type { JobId } from './worker/protocol';
+ import { findEngineWorkerFile, prebundledDevWasm } from './worker-files';
+@@ -63,7 +63,7 @@ export type { Transport } from './transport/Transport';
+ export { BrowserWorkerTransport } from './transport/BrowserWorkerTransport';
+ export { LazyTransport } from './transport/LazyTransport';
+ export type { WorkerRequest, WorkerResponse } from './worker/protocol';
+-export type { EngineWorkerInit } from './worker/bootstrap';
++export type { EngineMemoryOptions, EngineWorkerInit } from './worker/bootstrap';
+ export { LocalDocumentAnnotationsService } from './document/LocalDocumentAnnotationsService';
+ export { LocalDocumentPagesService } from './document/LocalDocumentPagesService';
+ export { BrowserImageEncoder } from './render/BrowserImageEncoder';
+@@ -154,6 +154,7 @@ export function createLocalEngineWithWorker(
+ function workerBoot(
+   delivery: WorkerSource | undefined,
+   wasmOptions: WasmSourceOptions,
++  memory?: EngineMemoryOptions,
+ ): {
+   spawn: () => Promise<Transport>;
+   lazyOptions: LazyTransportOptions;
+@@ -170,7 +171,7 @@ function workerBoot(
+       !wasmOptions.wasmBinary
+     ) {
+       const ready = resolveWasmSourceAsync(wasmOptions).then((wasm) => {
+-        postWorkerInit(delivery, wasm);
++        postWorkerInit(delivery, wasm, memory);
+         return watchWorkerReady(delivery);
+       });
+       void ready.catch(() => {});
+@@ -179,7 +180,7 @@ function workerBoot(
+         lazyOptions: { onAbandon: () => delivery.terminate() },
+       };
+     }
+-    postWorkerInit(delivery, resolveWasmSource(wasmOptions));
++    postWorkerInit(delivery, resolveWasmSource(wasmOptions), memory);
+     const ready = watchWorkerReady(delivery);
+     // A dormant engine must not surface an unhandled rejection if the worker
+     // init-errors before anything boots; spawn() re-awaits the original.
+@@ -208,7 +209,7 @@ function workerBoot(
+             ? await resolveWasmSourceAsync(wasmOptions)
+             : resolveWasmSource(wasmOptions);
+       const spawned = await createEngineWorker(delivery, configuredUrl);
+-      postWorkerInit(spawned.worker, wasm);
++      postWorkerInit(spawned.worker, wasm, memory);
+       try {
+         const transport = await BrowserWorkerTransport.spawn(spawned.worker);
+         spawned.destroy();
+@@ -242,9 +243,14 @@ function workerBoot(
+   };
+ }
+ 
+-function postWorkerInit(worker: Worker, wasm: ResolvedWasmSource): void {
++function postWorkerInit(
++  worker: Worker,
++  wasm: ResolvedWasmSource,
++  memory?: EngineMemoryOptions,
++): void {
+   const init: EngineWorkerInit = { kind: 'init', wasmUrl: wasm.wasmUrl };
+   if (wasm.wasmBinary) init.wasmBinary = wasm.wasmBinary;
++  if (memory) init.memory = memory;
+   worker.postMessage(init, wasm.wasmBinary ? [wasm.wasmBinary] : []);
+ }
+ 
+@@ -380,6 +386,15 @@ export interface LocalEngineRecipeOptions extends WasmSourceOptions {
+   defaultFallbackFonts?: boolean;
+   /** WorkerQueue concurrency (default 1). */
+   concurrency?: number;
++  /**
++   * What the engine keeps in its memory between jobs: parsed pages (384 MB by
++   * default) and decoded images (128 MB). The worker's WebAssembly memory grows
++   * to hold them and is not given back while the worker lives, so an app that
++   * reads documents of thousands of pages can set them lower, for a smaller
++   * worker and a little more parsing when a page is come back to. For the
++   * engine in a worker; an engine in this thread keeps the defaults.
++   */
++  memory?: EngineMemoryOptions;
+   /** Custom raster encoder (thumbnails / image export). */
+   imageEncoder?: LocalImageEncoder;
+   /**
+@@ -431,7 +446,7 @@ export interface LocalEngineRecipeOptions extends WasmSourceOptions {
+ export function localEngine(options: LocalEngineRecipeOptions = {}): LocalEngine {
+   const boot = runsInThisThread(options)
+     ? { spawn: () => startInlineTransport(options.runtime, options), lazyOptions: {} }
+-    : workerBoot(options.worker, options);
++    : workerBoot(options.worker, options, options.memory);
+   const transport = new LazyTransport(async () => {
+     // Spawn and font fetches run in parallel; nothing queued by the caller can
+     // reach the worker until this factory resolves.
+diff --git a/packages/engine/main/src/worker/bootstrap.ts b/packages/engine/main/src/worker/bootstrap.ts
+index 7e43b2a..8669639 100644
+--- a/packages/engine/main/src/worker/bootstrap.ts
++++ b/packages/engine/main/src/worker/bootstrap.ts
+@@ -25,6 +25,19 @@ import { createPdfRuntime } from '@embedpdf/engine-runtime';
+ 
+ import type { WorkerRequest } from './protocol';
+ 
++/**
++ * How much the engine keeps in its memory between jobs, so that the next job
++ * on the same page is fast. Its WebAssembly memory grows to hold it and is
++ * never given back while the worker lives, so on documents of thousands of
++ * pages these set how large the worker gets.
++ */
++export interface EngineMemoryOptions {
++  /** Bytes of parsed pages kept between jobs. Default: 384 MB; 0 keeps none. */
++  parsedPagesBytes?: number;
++  /** Bytes of decoded images kept between jobs that write nothing. Default: 128 MB; 0 keeps none. */
++  decodedImagesBytes?: number;
++}
++
+ /** The first message every engine worker expects. */
+ export interface EngineWorkerInit {
+   kind: 'init';
+@@ -33,6 +46,8 @@ export interface EngineWorkerInit {
+   wasmUrl?: string;
+   /** Pre-fetched `embedpdf.wasm` bytes (transferred) — wins over `wasmUrl`. */
+   wasmBinary?: ArrayBuffer;
++  /** What the engine keeps in memory between jobs. Omitted = the defaults. */
++  memory?: EngineMemoryOptions;
+ }
+ 
+ /**
+@@ -60,9 +75,13 @@ function boot(scope: DedicatedWorkerGlobalScope, init: EngineWorkerInit): void {
+     // transfer manifest the producing handler declared. We forward both
+     // straight to `postMessage`'s second argument so any declared buffers
+     // move zero-copy back to the main thread.
+-    const host = new WorkerHost(runtime, (pack: WirePack<WorkerResponse>) => {
+-      scope.postMessage(pack.payload, pack.transfer as Transferable[]);
+-    });
++    const host = new WorkerHost(
++      runtime,
++      (pack: WirePack<WorkerResponse>) => {
++        scope.postMessage(pack.payload, pack.transfer as Transferable[]);
++      },
++      hostMemoryOptions(init.memory),
++    );
+ 
+     scope.onmessage = (event: MessageEvent<WorkerRequest>) => {
+       host.receive(event.data);
+@@ -74,6 +93,21 @@ function boot(scope: DedicatedWorkerGlobalScope, init: EngineWorkerInit): void {
+   });
+ }
+ 
++/** The engine host's options for what `memory` asks; a left-out one keeps the host's default. */
++export function hostMemoryOptions(memory: EngineMemoryOptions | undefined): {
++  parsedPageBudgetBytes?: number;
++  decodedImageBudgetBytes?: number;
++} {
++  return {
++    ...(memory?.parsedPagesBytes !== undefined
++      ? { parsedPageBudgetBytes: memory.parsedPagesBytes }
++      : {}),
++    ...(memory?.decodedImagesBytes !== undefined
++      ? { decodedImageBudgetBytes: memory.decodedImagesBytes }
++      : {}),
++  };
++}
++
+ /**
+  * What `createPdfRuntime` receives: exactly what the main thread decided —
+  * a URL (the Emscripten glue fetches and compiles it streaming) or bytes.
+diff --git a/packages/framework/angular/selection/src/selection-layer.ts b/packages/framework/angular/selection/src/selection-layer.ts
+index a39d95b..aa23849 100644
+--- a/packages/framework/angular/selection/src/selection-layer.ts
++++ b/packages/framework/angular/selection/src/selection-layer.ts
+@@ -76,10 +76,11 @@ export class EpdfSelectionLayer {
+   constructor() {
+     // Read the page's text geometry as soon as the page is shown, so the first press can find
+     // the text under it at once. Without permission to select, nothing is read.
+-    effect(() => {
++    // It is held while the page is shown: the plugin lets go of pages nothing holds.
++    effect((onCleanup) => {
+       const selection = this.selection.capability();
+       const page = this.page.ref;
+-      if (selection) untracked(() => void selection.ensureLoaded(page));
++      if (selection) onCleanup(untracked(() => selection.hold(page)));
+     });
+   }
+ }
+diff --git a/packages/framework/react/src/selection.tsx b/packages/framework/react/src/selection.tsx
+index 4af1fd7..e9c5bfb 100644
+--- a/packages/framework/react/src/selection.tsx
++++ b/packages/framework/react/src/selection.tsx
+@@ -84,11 +84,10 @@ export function SelectionLayer() {
+   const accent = useViewerSettings((settings) => settings.accent);
+ 
+   // Warm this page's text geometry as soon as it's on screen, so the first
+-  // pointer-down can hit-test without waiting on the engine round-trip.
++  // pointer-down can hit-test without waiting on the engine round-trip, and
++  // hold it while the page is shown: the plugin lets go of pages nothing holds.
+   // (A no-op without doc.text.select — nothing warms, nothing renders.)
+-  useEffect(() => {
+-    void selection.ensureLoaded(page.ref);
+-  }, [selection, page.ref]);
++  useEffect(() => selection.hold(page.ref), [selection, page.ref]);
+ 
+   if (!visible) return null;
+ 
+diff --git a/packages/framework/svelte/src/selection/SelectionLayer.svelte b/packages/framework/svelte/src/selection/SelectionLayer.svelte
+index a93a913..75981ea 100644
+--- a/packages/framework/svelte/src/selection/SelectionLayer.svelte
++++ b/packages/framework/svelte/src/selection/SelectionLayer.svelte
+@@ -40,11 +40,12 @@
+ 
+   // Warm this page's text geometry as soon as it's on screen, so the first press can hit-test
+   // without waiting for the engine. Nothing warms without the `doc.text.select` permission.
++  // It is held while the page is shown: the plugin lets go of pages nothing holds.
+   $effect(() => {
+     const lens = selection.current;
+     const ref = page.ref;
+     if (!lens) return;
+-    void lens.ensureLoaded(ref);
++    return lens.hold(ref);
+   });
+ 
+   // Unset, the color is the accent at 35%, the accent variables included.
+diff --git a/packages/framework/vue/src/selection/SelectionLayer.vue b/packages/framework/vue/src/selection/SelectionLayer.vue
+index 428fa65..1df32e9 100644
+--- a/packages/framework/vue/src/selection/SelectionLayer.vue
++++ b/packages/framework/vue/src/selection/SelectionLayer.vue
+@@ -39,10 +39,11 @@ const accent = useViewerSettings((settings) => settings.accent);
+ // Warm this page's text geometry as soon as it's on screen, so the first press
+ // can hit-test without waiting for the engine. Without permission to select
+ // text nothing loads, and nothing is drawn.
++// It is held while the page is shown: the plugin lets go of pages nothing holds.
+ watch(
+   [selection, () => page.value.ref],
+-  ([lens, pageRef]) => {
+-    if (lens) void lens.ensureLoaded(pageRef);
++  ([lens, pageRef], _previous, onCleanup) => {
++    if (lens) onCleanup(lens.hold(pageRef));
+   },
+   { immediate: true },
+ );
+diff --git a/packages/framework/web/src/command-shortcuts.ts b/packages/framework/web/src/command-shortcuts.ts
+index aba790e..3bc16e3 100644
+--- a/packages/framework/web/src/command-shortcuts.ts
++++ b/packages/framework/web/src/command-shortcuts.ts
+@@ -5,7 +5,7 @@
+  * the default action a shortcut replaces. Structurally typed, so it needs no EmbedPDF
+  * package (the commands host capability satisfies {@link ShortcutCommands}).
+  */
+-import { isFromTextField } from './text-field-event';
++import { isFromTextField, isPressOfControl } from './text-field-event';
+ 
+ /** Why a matched command won't run whatever the moment, as the commands plugin says it. */
+ export interface ShortcutRefusal {
+@@ -45,7 +45,8 @@ export const isMacPlatform = (): boolean =>
+ /**
+  * Run a command when its shortcut is pressed, and return the function that stops listening.
+  * Keys typed into a text field are left alone, except a command's that says it runs from text
+- * fields (`shortcutInTextFields`, as Find does). A command that's turned off or not allowed
++ * fields (`shortcutInTextFields`, as Find does); so are Space and Enter on a button or another
++ * control, which the control acts on. A command that's turned off or not allowed
+  * still takes its key, so the browser doesn't do something else with it (Cmd+P printing the
+  * page), and `onRefused` says why. A key whose command only can't run right now keeps its
+  * browser default.
+@@ -58,7 +59,7 @@ export function bindCommandShortcuts(
+   const target = options.target ?? window;
+   const onKeyDown = (event: Event) => {
+     const stroke = event as KeyboardEvent;
+-    if (stroke.defaultPrevented) return;
++    if (stroke.defaultPrevented || isPressOfControl(stroke)) return;
+     const match = commands.matchStroke(stroke, { isMac, inTextField: isFromTextField(stroke) });
+     if (!match) return;
+     if (match.refusal) {
+diff --git a/packages/framework/web/src/index.ts b/packages/framework/web/src/index.ts
+index 28d8cf1..3ce94a3 100644
+--- a/packages/framework/web/src/index.ts
++++ b/packages/framework/web/src/index.ts
+@@ -33,7 +33,7 @@ export type {
+   SelectionClipboardOptions,
+ } from './clipboard';
+ export { bindCommandShortcuts, isMacPlatform } from './command-shortcuts';
+-export { isFromTextField } from './text-field-event';
++export { isFromTextField, isPressOfControl } from './text-field-event';
+ export type {
+   CommandShortcutOptions,
+   ShortcutCommands,
+diff --git a/packages/framework/web/src/text-field-event.ts b/packages/framework/web/src/text-field-event.ts
+index aa608ec..55d9b1a 100644
+--- a/packages/framework/web/src/text-field-event.ts
++++ b/packages/framework/web/src/text-field-event.ts
+@@ -15,3 +15,21 @@ export function isFromTextField(event: Event): boolean {
+     element.isContentEditable
+   );
+ }
++
++const CONTROLS =
++  'button, a[href], summary, [role="button"], [role="link"], [role="menuitem"], ' +
++  '[role="menuitemcheckbox"], [role="menuitemradio"], [role="tab"], [role="option"], ' +
++  '[role="checkbox"], [role="radio"], [role="switch"], [role="treeitem"], [role="slider"]';
++
++/**
++ * Whether a key press is one its target acts on by itself: Space or Enter, alone or with
++ * Shift, on a button, a link or another control. A shortcut on such a key (Space scrolling a
++ * screen down) leaves it to the control. Read from the event's first target, as
++ * {@link isFromTextField} does.
++ */
++export function isPressOfControl(event: KeyboardEvent): boolean {
++  if (event.ctrlKey || event.metaKey || event.altKey) return false;
++  if (event.key !== ' ' && event.key !== 'Enter' && event.code !== 'Space') return false;
++  const element = (event.composedPath?.()[0] ?? event.target) as HTMLElement | null;
++  return !!element && typeof element.closest === 'function' && element.closest(CONTROLS) !== null;
++}
+diff --git a/packages/framework/web/test/command-shortcuts.test.ts b/packages/framework/web/test/command-shortcuts.test.ts
+index 85053a4..a415292 100644
+--- a/packages/framework/web/test/command-shortcuts.test.ts
++++ b/packages/framework/web/test/command-shortcuts.test.ts
+@@ -71,6 +71,21 @@ describe('bindCommandShortcuts', () => {
+     for (const event of [copy, typed, edited]) expect(event.preventDefault).not.toHaveBeenCalled();
+   });
+ 
++  it('leaves Space and Enter to the button or control they are pressed on', () => {
++    const target = fakeTarget();
++    const commands = commandsWith({ ' ': true, Enter: true, ArrowRight: true });
++    bindCommandShortcuts(commands, { isMac: true, target });
++    const button = { tagName: 'BUTTON', closest: () => ({}) } as unknown as Partial<HTMLElement>;
++    const page = { tagName: 'DIV', closest: () => null } as unknown as Partial<HTMLElement>;
++    const onButton = [target.press(' ', button), target.press('Enter', button)];
++    expect(commands.execute).not.toHaveBeenCalled();
++    for (const event of onButton) expect(event.preventDefault).not.toHaveBeenCalled();
++    // Any other key on the button, and Space anywhere else, run their commands.
++    target.press('ArrowRight', button);
++    target.press(' ', page);
++    expect(commands.execute.mock.calls).toEqual([['ArrowRight'], [' ']]);
++  });
++
+   it('runs a command that says it runs from text fields when its key is typed in one', () => {
+     const target = fakeTarget();
+     const commands = commandsWith({ f: true, ArrowRight: true }, {}, ['f']);
+diff --git a/packages/plugin/i18n/src/strings/de.ts b/packages/plugin/i18n/src/strings/de.ts
+index f3032b9..7c321b0 100644
+--- a/packages/plugin/i18n/src/strings/de.ts
++++ b/packages/plugin/i18n/src/strings/de.ts
+@@ -14,6 +14,8 @@ export const de: EmbedpdfStrings = {
+       previous: 'Vorherige Seite',
+       first: 'Erste Seite',
+       last: 'Letzte Seite',
++      screenDown: 'Bildschirm weiter',
++      screenUp: 'Bildschirm zurück',
+     },
+     view: {
+       rotateClockwise: 'Im Uhrzeigersinn drehen',
+diff --git a/packages/plugin/i18n/src/strings/en.ts b/packages/plugin/i18n/src/strings/en.ts
+index 90af8fa..a4d9b14 100644
+--- a/packages/plugin/i18n/src/strings/en.ts
++++ b/packages/plugin/i18n/src/strings/en.ts
+@@ -7,6 +7,8 @@ export const en = {
+       previous: 'Previous page',
+       first: 'First page',
+       last: 'Last page',
++      screenDown: 'Next screen',
++      screenUp: 'Previous screen',
+     },
+     view: {
+       rotateClockwise: 'Rotate clockwise',
+diff --git a/packages/plugin/i18n/src/strings/es.ts b/packages/plugin/i18n/src/strings/es.ts
+index 69e7939..0484932 100644
+--- a/packages/plugin/i18n/src/strings/es.ts
++++ b/packages/plugin/i18n/src/strings/es.ts
+@@ -14,6 +14,8 @@ export const es: EmbedpdfStrings = {
+       previous: 'Página anterior',
+       first: 'Primera página',
+       last: 'Última página',
++      screenDown: 'Pantalla siguiente',
++      screenUp: 'Pantalla anterior',
+     },
+     view: { rotateClockwise: 'Girar a la derecha', rotateCounterclockwise: 'Girar a la izquierda' },
+     selection: { copy: 'Copiar' },
+diff --git a/packages/plugin/i18n/src/strings/fr.ts b/packages/plugin/i18n/src/strings/fr.ts
+index cfdabbd..452bb81 100644
+--- a/packages/plugin/i18n/src/strings/fr.ts
++++ b/packages/plugin/i18n/src/strings/fr.ts
+@@ -14,6 +14,8 @@ export const fr: EmbedpdfStrings = {
+       previous: 'Page précédente',
+       first: 'Première page',
+       last: 'Dernière page',
++      screenDown: 'Écran suivant',
++      screenUp: 'Écran précédent',
+     },
+     view: { rotateClockwise: 'Rotation horaire', rotateCounterclockwise: 'Rotation antihoraire' },
+     selection: { copy: 'Copier' },
+diff --git a/packages/plugin/i18n/src/strings/ja.ts b/packages/plugin/i18n/src/strings/ja.ts
+index 75074fd..9a16fa3 100644
+--- a/packages/plugin/i18n/src/strings/ja.ts
++++ b/packages/plugin/i18n/src/strings/ja.ts
+@@ -9,6 +9,8 @@ export const ja: EmbedpdfStrings = {
+       previous: '前のページ',
+       first: '最初のページ',
+       last: '最後のページ',
++      screenDown: '次の画面',
++      screenUp: '前の画面',
+     },
+     view: { rotateClockwise: '右に回転', rotateCounterclockwise: '左に回転' },
+     selection: { copy: 'コピー' },
+diff --git a/packages/plugin/i18n/src/strings/nl.ts b/packages/plugin/i18n/src/strings/nl.ts
+index fef844f..73dd790 100644
+--- a/packages/plugin/i18n/src/strings/nl.ts
++++ b/packages/plugin/i18n/src/strings/nl.ts
+@@ -9,6 +9,8 @@ export const nl: EmbedpdfStrings = {
+       previous: 'Vorige pagina',
+       first: 'Eerste pagina',
+       last: 'Laatste pagina',
++      screenDown: 'Volgend scherm',
++      screenUp: 'Vorig scherm',
+     },
+     view: { rotateClockwise: 'Rechtsom draaien', rotateCounterclockwise: 'Linksom draaien' },
+     selection: { copy: 'Kopiëren' },
+diff --git a/packages/plugin/i18n/src/strings/sv.ts b/packages/plugin/i18n/src/strings/sv.ts
+index 4b35773..94b5e3e 100644
+--- a/packages/plugin/i18n/src/strings/sv.ts
++++ b/packages/plugin/i18n/src/strings/sv.ts
+@@ -14,6 +14,8 @@ export const sv: EmbedpdfStrings = {
+       previous: 'Föregående sida',
+       first: 'Första sidan',
+       last: 'Sista sidan',
++      screenDown: 'Nästa skärm',
++      screenUp: 'Föregående skärm',
+     },
+     view: { rotateClockwise: 'Rotera medurs', rotateCounterclockwise: 'Rotera moturs' },
+     selection: { copy: 'Kopiera' },
+diff --git a/packages/plugin/i18n/src/strings/zh-cn.ts b/packages/plugin/i18n/src/strings/zh-cn.ts
+index 644af53..1c1baf6 100644
+--- a/packages/plugin/i18n/src/strings/zh-cn.ts
++++ b/packages/plugin/i18n/src/strings/zh-cn.ts
+@@ -4,7 +4,7 @@ import type { EmbedpdfStrings } from './en';
+ export const zhCN: EmbedpdfStrings = {
+   commands: {
+     zoom: { in: '放大', out: '缩小', fitWidth: '适合宽度', fitPage: '适合页面' },
+-    page: { next: '下一页', previous: '上一页', first: '第一页', last: '最后一页' },
++    page: { next: '下一页', previous: '上一页', first: '第一页', last: '最后一页', screenDown: '下一屏', screenUp: '上一屏' },
+     view: { rotateClockwise: '顺时针旋转', rotateCounterclockwise: '逆时针旋转' },
+     selection: { copy: '复制' },
+     annotation: { delete: '删除', disarmStamp: '取消图章' },
+diff --git a/packages/plugin/selection/src/controller.ts b/packages/plugin/selection/src/controller.ts
+index 0248a5c..6811bbc 100644
+--- a/packages/plugin/selection/src/controller.ts
++++ b/packages/plugin/selection/src/controller.ts
+@@ -51,6 +51,15 @@ const TEXT_READ_CONCURRENCY = 8;
+ /** An open-ended focus: settles to the page's real last character once its geometry loads. */
+ const OPEN_END = Number.MAX_SAFE_INTEGER;
+ 
++/**
++ * How many pages' text geometry stays loaded while nothing holds them: no
++ * layer shows them and the selection is not on them. A page's geometry is
++ * every glyph's box, about a megabyte for a full page of text, so keeping
++ * each visited page would grow by that for every page read. A page come back
++ * to is read again (a few milliseconds in the engine).
++ */
++export const KEPT_TEXT_LAYOUTS = 16;
++
+ /** Everything the read model derives from one state object, built once per state. */
+ interface ReadModel {
+   readonly snapshot: SelectionSnapshot;
+@@ -110,6 +119,7 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
+       const current = state().selection;
+       if (current) recompute(current);
+     },
++    keep: KEPT_TEXT_LAYOUTS,
+   });
+ 
+   /** A page's snapshot while it is loaded and current: a page whose re-read
+@@ -132,6 +142,41 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
+     });
+   }
+ 
++  /** Warm a page's geometry and keep it loaded until the returned function runs. */
++  function hold(page: PageRef): () => void {
++    const release = geometry.hold(page);
++    void ensureLoaded(page);
++    return release;
++  }
++
++  // ── the selection's own pages stay loaded ──
++  // `recompute` builds the segments of every page of the span from its
++  // geometry, at each move of an end: those pages are held while the
++  // selection stands on them, so one is never let go under it.
++  const spanHolds = new Map<PageObjectNumber, () => void>();
++  function holdSpan(selection: SelectionRange | null): void {
++    const wanted = new Map<PageObjectNumber, PageRef>();
++    if (selection) {
++      const anchorIndex = pageIndexOf(selection.anchor.page);
++      const focusIndex = pageIndexOf(selection.focus.page);
++      if (anchorIndex >= 0 && focusIndex >= 0) {
++        const last = Math.max(anchorIndex, focusIndex);
++        for (let i = Math.min(anchorIndex, focusIndex); i <= last; i++) {
++          const page = pageAtIndex(i);
++          if (page) wanted.set(page.objectNumber, page);
++        }
++      }
++    }
++    for (const [pageObjectNumber, release] of spanHolds) {
++      if (wanted.has(pageObjectNumber)) continue;
++      spanHolds.delete(pageObjectNumber);
++      release();
++    }
++    for (const [pageObjectNumber, page] of wanted) {
++      if (!spanHolds.has(pageObjectNumber)) spanHolds.set(pageObjectNumber, geometry.hold(page));
++    }
++  }
++
+   // ── the range model ──
+   function orderedEnds(selection: SelectionRange): {
+     start: GlyphPosition;
+@@ -283,6 +328,7 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
+ 
+   // ── events, derived from each state change ──
+   ctx.state.onChange(({ previous, next }) => {
++    if (previous.selection !== next.selection) holdSpan(next.selection);
+     if (previous.selection === next.selection && previous.segments === next.segments) return;
+     const model = readModel();
+     changed.emit({ range: model.snapshot.range, pages: model.pages });
+@@ -520,6 +566,7 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
+ 
+     // ── host lens ──
+     ensureLoaded,
++    hold,
+     isLoaded: (page) => geometry.getStatus(page) === 'ready',
+     isOverText: (page, point) => {
+       const textLayout = geometryFor(page);
+diff --git a/packages/plugin/selection/src/host-contract.ts b/packages/plugin/selection/src/host-contract.ts
+index 3df55e9..8b1638a 100644
+--- a/packages/plugin/selection/src/host-contract.ts
++++ b/packages/plugin/selection/src/host-contract.ts
+@@ -17,6 +17,14 @@ export interface SelectionHostCapability extends SelectionCapability {
+    *  (nothing requested) without `doc.text.select` or for an unknown page. A
+    *  failed read resolves too — the layer simply has nothing to paint. */
+   ensureLoaded(page: PageRef): Promise<void>;
++  /**
++   * Warm a page's text geometry, as {@link ensureLoaded} does, and keep it
++   * loaded until the returned function runs. For the layer that shows the
++   * page, held while it shows it: of the pages nothing holds, the plugin
++   * keeps only the few used last (`KEPT_TEXT_LAYOUTS`), so a long document's
++   * geometry does not stay in memory page after page.
++   */
++  hold(page: PageRef): () => void;
+   /** Whether the page's text geometry is loaded and current. */
+   isLoaded(page: PageRef): boolean;
+   /** Is a page-space point on (or near) text? Drives the I-beam cursor. */
+diff --git a/packages/plugin/stage/src/commands.ts b/packages/plugin/stage/src/commands.ts
+index 1ccba86..47b5d60 100644
+--- a/packages/plugin/stage/src/commands.ts
++++ b/packages/plugin/stage/src/commands.ts
+@@ -14,6 +14,16 @@ const stageOf = (context: CommandContext) => context.tryGet(StageToken);
+ /** Enabled while the document has a Stage. */
+ const hasStage = (context: CommandContext): boolean => stageOf(context) !== null;
+ 
++/** How much of the viewport a screen step moves by: a line or two stay in sight, to read on from. */
++export const SCREEN_STEP = 0.9;
++
++/** Scroll down (1) or up (-1) by a screen, as Page Down and Page Up do in every reader. */
++function scrollByScreen(context: CommandContext, direction: 1 | -1): void {
++  const stage = stageOf(context);
++  if (!stage) return;
++  stage.scrollBy({ top: direction * stage.getViewportSize().height * SCREEN_STEP });
++}
++
+ /** The Stage's commands: `zoom:*`, `page:*` and `view:rotate-*`. */
+ export function createStageCommands(): readonly CommandDefinition[] {
+   return [
+@@ -100,6 +110,24 @@ export function createStageCommands(): readonly CommandDefinition[] {
+       run: (context) => stageOf(context)?.goToLastPage(),
+       enabled: (context) => stageOf(context)?.canGoNext() ?? false,
+     },
++    {
++      id: 'page:screen-down',
++      labelKey: 'commands.page.screenDown',
++      label: 'Next screen',
++      shortcut: ['PageDown', 'Space'],
++      categories: ['page'],
++      run: (context) => scrollByScreen(context, 1),
++      enabled: hasStage,
++    },
++    {
++      id: 'page:screen-up',
++      labelKey: 'commands.page.screenUp',
++      label: 'Previous screen',
++      shortcut: ['PageUp', 'Shift+Space'],
++      categories: ['page'],
++      run: (context) => scrollByScreen(context, -1),
++      enabled: hasStage,
++    },
+ 
+     // ── view rotation: how the pages show, nothing written to the PDF ──
+     {
+diff --git a/packages/plugin/stage/test/commands.test.ts b/packages/plugin/stage/test/commands.test.ts
+index 43c74a5..45e9874 100644
+--- a/packages/plugin/stage/test/commands.test.ts
++++ b/packages/plugin/stage/test/commands.test.ts
+@@ -20,6 +20,8 @@ describe('createStageCommands', () => {
+       'page:previous': 'ArrowLeft',
+       'page:first': 'Home',
+       'page:last': 'End',
++      'page:screen-down': ['PageDown', 'Space'],
++      'page:screen-up': ['PageUp', 'Shift+Space'],
+       'view:rotate-clockwise': null,
+       'view:rotate-counterclockwise': null,
+     });
+@@ -39,6 +41,16 @@ describe('createStageCommands', () => {
+     expect(command('zoom:in').enabled?.(createTestCommandContext(new Map()))).toBe(false);
+   });
+ 
++  it('scrolls by nine tenths of a screen, down and up', () => {
++    const stage = { scrollBy: vi.fn(), getViewportSize: () => ({ width: 800, height: 600 }) };
++    const context = createTestCommandContext(new Map([[StageToken, stage]]));
++    command('page:screen-down').run?.(context);
++    expect(stage.scrollBy).toHaveBeenLastCalledWith({ top: 540 });
++    command('page:screen-up').run?.(context);
++    expect(stage.scrollBy).toHaveBeenLastCalledWith({ top: -540 });
++    expect(command('page:screen-down').enabled?.(createTestCommandContext(new Map()))).toBe(false);
++  });
++
+   it('zooms only while the zoom is inside its limits', () => {
+     const stage = { canZoomIn: () => false, canZoomOut: () => true };
+     const context = createTestCommandContext(new Map([[StageToken, stage]]));
+diff --git a/packages/viewer/chrome/src/config/commands.ts b/packages/viewer/chrome/src/config/commands.ts
+index e65ccb0..dd83890 100644
+--- a/packages/viewer/chrome/src/config/commands.ts
++++ b/packages/viewer/chrome/src/config/commands.ts
+@@ -480,6 +480,28 @@ export const defaultCommands: CommandDefinition[] = [
+     enabled: (commandContext) => stage(commandContext)?.canGoNext() ?? false,
+     visible: manyPages,
+   },
++  {
++    // A screen at a time (nine tenths of it, so a line stays in sight to read on from), as
++    // Page Down, Page Up and Space do in every reader.
++    id: 'page:screen-down',
++    labelKey: 'commands.page.screenDown',
++    shortcut: ['PageDown', 'Space'],
++    run: (commandContext) => {
++      const view = stage(commandContext);
++      view?.scrollBy({ top: view.getViewportSize().height * 0.9 });
++    },
++    enabled: (commandContext) => stage(commandContext) != null,
++  },
++  {
++    id: 'page:screen-up',
++    labelKey: 'commands.page.screenUp',
++    shortcut: ['PageUp', 'Shift+Space'],
++    run: (commandContext) => {
++      const view = stage(commandContext);
++      view?.scrollBy({ top: -view.getViewportSize().height * 0.9 });
++    },
++    enabled: (commandContext) => stage(commandContext) != null,
++  },
+   {
+     // `execute('page:go-to', { args: { page: 3 } })` goes to page 3 (people count from 1; past
+     // either end is that end); without a page it asks for one in a dialog.
+diff --git a/packages/viewer/chrome/src/locales/ar.ts b/packages/viewer/chrome/src/locales/ar.ts
+index 82a57ea..1a0f1d9 100644
+--- a/packages/viewer/chrome/src/locales/ar.ts
++++ b/packages/viewer/chrome/src/locales/ar.ts
+@@ -184,6 +184,8 @@ export const ar: Locale = {
+         previous: 'الصفحة السابقة',
+         first: 'الصفحة الأولى',
+         last: 'الصفحة الأخيرة',
++        screenDown: 'الشاشة التالية',
++        screenUp: 'الشاشة السابقة',
+         goTo: 'الانتقال إلى الصفحة',
+       },
+       find: 'بحث',
+diff --git a/packages/viewer/chrome/src/locales/de.ts b/packages/viewer/chrome/src/locales/de.ts
+index 22cdfd6..c022619 100644
+--- a/packages/viewer/chrome/src/locales/de.ts
++++ b/packages/viewer/chrome/src/locales/de.ts
+@@ -176,6 +176,8 @@ export const de: Locale = {
+         previous: 'Vorherige Seite',
+         first: 'Erste Seite',
+         last: 'Letzte Seite',
++        screenDown: 'Bildschirm weiter',
++        screenUp: 'Bildschirm zurück',
+         goTo: 'Gehe zu Seite',
+       },
+       find: 'Suchen',
+diff --git a/packages/viewer/chrome/src/locales/en.ts b/packages/viewer/chrome/src/locales/en.ts
+index b6331d8..3cfdaf8 100644
+--- a/packages/viewer/chrome/src/locales/en.ts
++++ b/packages/viewer/chrome/src/locales/en.ts
+@@ -173,6 +173,8 @@ export const en: Locale = {
+         previous: 'Previous Page',
+         first: 'First Page',
+         last: 'Last Page',
++        screenDown: 'Next Screen',
++        screenUp: 'Previous Screen',
+         goTo: 'Go to Page',
+       },
+       find: 'Find',
+diff --git a/packages/viewer/chrome/src/locales/es.ts b/packages/viewer/chrome/src/locales/es.ts
+index 95fc853..750165f 100644
+--- a/packages/viewer/chrome/src/locales/es.ts
++++ b/packages/viewer/chrome/src/locales/es.ts
+@@ -180,6 +180,8 @@ export const es: Locale = {
+         previous: 'Página anterior',
+         first: 'Primera página',
+         last: 'Última página',
++        screenDown: 'Pantalla siguiente',
++        screenUp: 'Pantalla anterior',
+         goTo: 'Ir a la página',
+       },
+       find: 'Buscar',
+diff --git a/packages/viewer/chrome/src/locales/fr.ts b/packages/viewer/chrome/src/locales/fr.ts
+index 5f6d848..d37e752 100644
+--- a/packages/viewer/chrome/src/locales/fr.ts
++++ b/packages/viewer/chrome/src/locales/fr.ts
+@@ -181,6 +181,8 @@ export const fr: Locale = {
+         previous: 'Page précédente',
+         first: 'Première page',
+         last: 'Dernière page',
++        screenDown: 'Écran suivant',
++        screenUp: 'Écran précédent',
+         goTo: 'Aller à la page',
+       },
+       find: 'Rechercher',
+diff --git a/packages/viewer/chrome/src/locales/he.ts b/packages/viewer/chrome/src/locales/he.ts
+index 3dd93b6..05fbe82 100644
+--- a/packages/viewer/chrome/src/locales/he.ts
++++ b/packages/viewer/chrome/src/locales/he.ts
+@@ -177,6 +177,8 @@ export const he: Locale = {
+         previous: 'העמוד הקודם',
+         first: 'העמוד הראשון',
+         last: 'העמוד האחרון',
++        screenDown: 'המסך הבא',
++        screenUp: 'המסך הקודם',
+         goTo: 'עבור לעמוד',
+       },
+       find: 'חיפוש',
+diff --git a/packages/viewer/chrome/src/locales/it.ts b/packages/viewer/chrome/src/locales/it.ts
+index fecd4ef..e136821 100644
+--- a/packages/viewer/chrome/src/locales/it.ts
++++ b/packages/viewer/chrome/src/locales/it.ts
+@@ -180,6 +180,8 @@ export const it: Locale = {
+         previous: 'Pagina precedente',
+         first: 'Prima pagina',
+         last: 'Ultima pagina',
++        screenDown: 'Schermata successiva',
++        screenUp: 'Schermata precedente',
+         goTo: 'Vai alla pagina',
+       },
+       find: 'Trova',
+diff --git a/packages/viewer/chrome/src/locales/ja.ts b/packages/viewer/chrome/src/locales/ja.ts
+index 9b66b24..00fb2c1 100644
+--- a/packages/viewer/chrome/src/locales/ja.ts
++++ b/packages/viewer/chrome/src/locales/ja.ts
+@@ -176,6 +176,8 @@ export const ja: Locale = {
+         previous: '前のページ',
+         first: '最初のページ',
+         last: '最後のページ',
++        screenDown: '次の画面',
++        screenUp: '前の画面',
+         goTo: 'ページへ移動',
+       },
+       find: '検索',
+diff --git a/packages/viewer/chrome/src/locales/ko.ts b/packages/viewer/chrome/src/locales/ko.ts
+index 263baa3..751cf6e 100644
+--- a/packages/viewer/chrome/src/locales/ko.ts
++++ b/packages/viewer/chrome/src/locales/ko.ts
+@@ -176,6 +176,8 @@ export const ko: Locale = {
+         previous: '이전 페이지',
+         first: '첫 페이지',
+         last: '마지막 페이지',
++        screenDown: '다음 화면',
++        screenUp: '이전 화면',
+         goTo: '페이지로 이동',
+       },
+       find: '찾기',
+diff --git a/packages/viewer/chrome/src/locales/nl.ts b/packages/viewer/chrome/src/locales/nl.ts
+index b5b077b..9d229e4 100644
+--- a/packages/viewer/chrome/src/locales/nl.ts
++++ b/packages/viewer/chrome/src/locales/nl.ts
+@@ -176,6 +176,8 @@ export const nl: Locale = {
+         previous: 'Vorige pagina',
+         first: 'Eerste pagina',
+         last: 'Laatste pagina',
++        screenDown: 'Volgend scherm',
++        screenUp: 'Vorig scherm',
+         goTo: 'Ga naar pagina',
+       },
+       find: 'Zoeken',
+diff --git a/packages/viewer/chrome/src/locales/pl.ts b/packages/viewer/chrome/src/locales/pl.ts
+index b879b80..9cef36c 100644
+--- a/packages/viewer/chrome/src/locales/pl.ts
++++ b/packages/viewer/chrome/src/locales/pl.ts
+@@ -181,6 +181,8 @@ export const pl: Locale = {
+         previous: 'Poprzednia strona',
+         first: 'Pierwsza strona',
+         last: 'Ostatnia strona',
++        screenDown: 'Następny ekran',
++        screenUp: 'Poprzedni ekran',
+         goTo: 'Przejdź do strony',
+       },
+       find: 'Znajdź',
+diff --git a/packages/viewer/chrome/src/locales/pt.ts b/packages/viewer/chrome/src/locales/pt.ts
+index 37174c7..9c4eae0 100644
+--- a/packages/viewer/chrome/src/locales/pt.ts
++++ b/packages/viewer/chrome/src/locales/pt.ts
+@@ -180,6 +180,8 @@ export const pt: Locale = {
+         previous: 'Página anterior',
+         first: 'Primeira página',
+         last: 'Última página',
++        screenDown: 'Próxima tela',
++        screenUp: 'Tela anterior',
+         goTo: 'Ir para a página',
+       },
+       find: 'Localizar',
+diff --git a/packages/viewer/chrome/src/locales/sv.ts b/packages/viewer/chrome/src/locales/sv.ts
+index b755408..6a8c9e1 100644
+--- a/packages/viewer/chrome/src/locales/sv.ts
++++ b/packages/viewer/chrome/src/locales/sv.ts
+@@ -177,6 +177,8 @@ export const sv: Locale = {
+         previous: 'Föregående sida',
+         first: 'Första sidan',
+         last: 'Sista sidan',
++        screenDown: 'Nästa skärm',
++        screenUp: 'Föregående skärm',
+         goTo: 'Gå till sida',
+       },
+       find: 'Hitta',
+diff --git a/packages/viewer/chrome/src/locales/zh-cn.ts b/packages/viewer/chrome/src/locales/zh-cn.ts
+index fcdde4f..fc9c010 100644
+--- a/packages/viewer/chrome/src/locales/zh-cn.ts
++++ b/packages/viewer/chrome/src/locales/zh-cn.ts
+@@ -176,6 +176,8 @@ export const zhCN: Locale = {
+         previous: '上一页',
+         first: '第一页',
+         last: '最后一页',
++        screenDown: '下一屏',
++        screenUp: '上一屏',
+         goTo: '转到页面',
+       },
+       find: '查找',
+diff --git a/packages/viewer/chrome/src/locales/zh-tw.ts b/packages/viewer/chrome/src/locales/zh-tw.ts
+index 4f3472e..b4e814b 100644
+--- a/packages/viewer/chrome/src/locales/zh-tw.ts
++++ b/packages/viewer/chrome/src/locales/zh-tw.ts
+@@ -178,6 +178,8 @@ export const zhTW: Locale = {
+         previous: '上一頁',
+         first: '第一頁',
+         last: '最後一頁',
++        screenDown: '下一屏',
++        screenUp: '上一屏',
+         goTo: '移至頁面',
+       },
+       find: '尋找',

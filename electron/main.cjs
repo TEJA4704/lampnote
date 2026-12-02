@@ -7,6 +7,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, safeStorage, session, Menu, screen } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const { Readable } = require('node:stream');
 const fsp = fs.promises;
 const os = require('node:os');
 const zlib = require('node:zlib');
@@ -106,8 +107,10 @@ function applyOverlay() {
 let allowClose = false;
 let closeAskedAt = 0;
 const allowedRoots = new Set();
-// TRIAL: PDFs EmbedPDF's engine may read a piece at a time, by random token (see pdfRangeUrl).
+// PDFs the PDF viewer fetches from the shell's own address (see pdfRangeUrl): a random token
+// for each file, and the file a token stands for.
 const pdfRangeFiles = new Map();
+const pdfRangeTokens = new Map();
 const userData = () => app.getPath('userData');
 
 // ---------------------------------------------------------------- helpers
@@ -632,11 +635,19 @@ const api = {
     const after = await fsp.stat(file);
     return { size: after.size, mtime: after.mtimeMs, kept: fwd(kept) };
   },
-  // TRIAL: an address from which EmbedPDF's engine reads this PDF a piece at a time.
+  // An address of the app's own from which the PDF viewer fetches this PDF: the shell streams
+  // it from the disk, so the file never passes through the message channel (which copied it
+  // twice). One token per file, random, good for this run of the app only.
   async pdfRangeUrl(file) {
     if (!/\.pdf$/i.test(file)) throw new Error('Only PDFs are read this way.');
-    const token = crypto.randomBytes(16).toString('hex');
-    pdfRangeFiles.set(token, path.resolve(file));
+    const full = path.resolve(file);
+    if (!isAllowed(full)) throw new Error('That file is not one Lampnote has open.');
+    let token = pdfRangeTokens.get(full);
+    if (!token) {
+      token = crypto.randomBytes(16).toString('hex');
+      pdfRangeTokens.set(full, token);
+      pdfRangeFiles.set(token, full);
+    }
     return `app://bundle/__pdfrange/${token}`;
   },
   async pickPdf(title) {
@@ -1026,27 +1037,22 @@ if (!app.requestSingleInstanceLock()) {
     protocol.handle('app', async (req) => {
       const url = new URL(req.url);
       let rel = decodeURIComponent(url.pathname);
-      // TRIAL: a PDF read a piece at a time by EmbedPDF's engine (its worker asks for byte ranges
-      // as PDFium needs them). Only a file handed out with pdfRangeUrl, by its random token.
+      // A PDF fetched by the PDF viewer: streamed from the disk, whole or a range of it. Only a
+      // file handed out with pdfRangeUrl, by its random token.
       if (rel.startsWith('/__pdfrange/')) {
         const file = pdfRangeFiles.get(rel.slice('/__pdfrange/'.length));
         if (!file) return new Response('Not found', { status: 404 });
         const st = await fsp.stat(file).catch(() => null);
         if (!st) return new Response('Not found', { status: 404 });
-        const head = { 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' };
+        const head = { 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', 'Content-Type': 'application/pdf' };
         if (req.method === 'HEAD') return new Response(null, { status: 200, headers: { ...head, 'Content-Length': String(st.size) } });
         const m = /bytes=(\d+)-(\d*)/.exec(req.headers.get('range') || '');
         const from = m ? Number(m[1]) : 0;
         const to = m && m[2] ? Math.min(Number(m[2]), st.size - 1) : st.size - 1;
+        if (st.size === 0) return new Response(new Uint8Array(0), { status: 200, headers: { ...head, 'Content-Length': '0' } });
         if (from > to || from >= st.size) return new Response(null, { status: 416, headers: { ...head, 'Content-Range': `bytes */${st.size}` } });
-        const fh = await fsp.open(file, 'r');
-        try {
-          const buf = Buffer.alloc(to - from + 1);
-          const { bytesRead } = await fh.read(buf, 0, buf.length, from);
-          return new Response(buf.subarray(0, bytesRead), { status: m ? 206 : 200, headers: { ...head, 'Content-Length': String(bytesRead), 'Content-Range': `bytes ${from}-${from + bytesRead - 1}/${st.size}`, 'Content-Type': 'application/pdf' } });
-        } finally {
-          await fh.close();
-        }
+        const body = Readable.toWeb(fs.createReadStream(file, { start: from, end: to, highWaterMark: 1 << 20 }));
+        return new Response(body, { status: m ? 206 : 200, headers: { ...head, 'Content-Length': String(to - from + 1), ...(m ? { 'Content-Range': `bytes ${from}-${to}/${st.size}` } : {}) } });
       }
       if (rel === '/' || rel === '') rel = '/index.html';
       const plug = rel.startsWith('/__plugins/');

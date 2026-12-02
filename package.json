@@ -14,7 +14,7 @@
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite --port 5195 --strictPort",
-    "build": "npm run native && node scripts/patch-embedpdf.mjs && vite build",
+    "build": "npm run native && vite build",
     "typecheck": "tsc --noEmit",
     "app": "vite build && electron .",
     "app:run": "electron .",
@@ -22,7 +22,7 @@
     "test:app": "node scripts/app-smoke.mjs",
     "test:probes": "node scripts/probes/run-all.mjs",
     "notices": "node scripts/notices.mjs",
-    "dist": "npm run native && node scripts/patch-embedpdf.mjs && vite build && electron-builder --win nsis --publish never",
+    "dist": "npm run native && vite build && electron-builder --win nsis --publish never",
     "dist:store": "npm run native && vite build && electron-builder --win appx --publish never",
     "dist:folder": "npm run native && vite build && electron-builder --win dir --publish never",
     "native": "node scripts/build-native.mjs"
@@ -41,10 +41,16 @@
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
+    "@embedpdf/core": "file:vendor/embedpdf/embedpdf-core-3.5.0-lampnote.tgz",
+    "@embedpdf/engine": "file:vendor/embedpdf/embedpdf-engine-3.5.0-lampnote.tgz",
     "@embedpdf/engines": "2.15.1",
     "@embedpdf/models": "2.15.1",
     "@embedpdf/pdfium": "2.15.1",
-    "@embedpdf/viewer": "3.5.0",
+    "@embedpdf/plugin-i18n": "file:vendor/embedpdf/embedpdf-plugin-i18n-3.5.0-lampnote.tgz",
+    "@embedpdf/plugin-selection": "file:vendor/embedpdf/embedpdf-plugin-selection-3.5.0-lampnote.tgz",
+    "@embedpdf/plugin-stage": "file:vendor/embedpdf/embedpdf-plugin-stage-3.5.0-lampnote.tgz",
+    "@embedpdf/viewer": "file:vendor/embedpdf/embedpdf-viewer-3.5.0-lampnote.tgz",
+    "@embedpdf/web": "file:vendor/embedpdf/embedpdf-web-3.5.0-lampnote.tgz",
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@fontsource-variable/literata": "^5.3.0",
@@ -157,5 +163,13 @@
     "asarUnpack": [
       "native/lampnote-native.node"
     ]
+  },
+  "overrides": {
+    "@embedpdf/core": "$@embedpdf/core",
+    "@embedpdf/engine": "$@embedpdf/engine",
+    "@embedpdf/web": "$@embedpdf/web",
+    "@embedpdf/plugin-i18n": "$@embedpdf/plugin-i18n",
+    "@embedpdf/plugin-selection": "$@embedpdf/plugin-selection",
+    "@embedpdf/plugin-stage": "$@embedpdf/plugin-stage"
   }
 }
