@@ -38,13 +38,14 @@ const pageNow = () => L(() => document.querySelector('.editor-host.active embedp
 
 // Which way to open (MODE=bytes: the whole file, as EmbedPDF does on its own; otherwise a piece at
 // a time, Lampnote's change) and how pages are pictured (FORMAT=bmp: no encoding).
-await L(([bytes, format, features]) => {
-  if (!bytes) window.__lampnoteEmbedLazy = true;
+await L(([bytes, format, features, url]) => {
+  if (!bytes && !url) window.__lampnoteEmbedLazy = true;
+  if (url) window.__lampnoteEmbedUrl = true;
   if (format) window.__lampnoteRenderFormat = format;
   if (features) window.__lampnoteFeatures = features;
-}, [process.env.MODE !== 'lazy', process.env.FORMAT || null, process.env.FEATURES ? JSON.parse(process.env.FEATURES) : null]);
+}, [process.env.MODE !== 'lazy', process.env.FORMAT || null, process.env.FEATURES ? JSON.parse(process.env.FEATURES) : null, process.env.MODE === 'url']);
 out.features = process.env.FEATURES || 'all';
-out.mode = process.env.MODE === 'lazy' ? 'a piece at a time' : 'whole file';
+out.mode = process.env.MODE === 'lazy' ? 'a piece at a time' : process.env.MODE === 'url' ? 'whole file, fetched by the viewer' : 'whole file';
 out.format = process.env.FORMAT || 'png';
 // Everything that leaves the computer, as the shell sees it.
 await h.app.evaluate(({ session }) => {

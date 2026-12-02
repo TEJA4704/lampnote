@@ -55,6 +55,13 @@ export function createEmbedPdfView(doc: Doc): RichView {
    * 1.6 s and used no less memory: EmbedPDF's engine walks every page when it opens a document.
    */
   async function sourceOf(): Promise<any> {
+    // For comparing: the viewer fetches the file itself from Lampnote's own address (one buffer,
+    // no copies through the shell's message channel).
+    if ((window as any).__lampnoteEmbedUrl) {
+      const st = await backend().readerOpen(path);
+      fileState = { size: st.size, mtime: st.mtime };
+      return await (backend() as any).pdfRangeUrl(path);
+    }
     if (!(window as any).__lampnoteEmbedLazy) return bytesOf();
     const st = await backend().readerOpen(path);
     fileState = { size: st.size, mtime: st.mtime };
@@ -109,6 +116,24 @@ export function createEmbedPdfView(doc: Doc): RichView {
     const at = page;
     pendingPage = at;
     element.src = await sourceOf();
+  }
+
+  // Lampnote's change to EmbedPDF keeps the text layout of the 48 pages loaded last (see
+  // scripts/patch-embedpdf.mjs); a page come back to gets its layout again here, so that
+  // selecting words on it works at once.
+  let warming: number[] = [];
+  function warmVisible(v: any) {
+    warming.forEach((id) => clearTimeout(id));
+    const pass = () => {
+      try {
+        const sel = v.get('selection');
+        for (const p of v.get('stage').listVisiblePages()) void sel.ensureLoaded(p.ref);
+      } catch {
+        /* the document is closing */
+      }
+    };
+    // Once soon, and once when a long jump has settled on its page.
+    warming = [window.setTimeout(pass, 150), window.setTimeout(pass, 900)];
   }
 
   function screen(v: any, dir: 1 | -1) {
@@ -203,6 +228,7 @@ export function createEmbedPdfView(doc: Doc): RichView {
               page = index;
               emit('rich:where', doc);
               host.dispatchEvent(new Event('scroll'));
+              warmVisible(v);
             },
             { immediate: true },
           ),

@@ -49,3 +49,48 @@ for (const file of targets) {
   fs.writeFileSync(file, text);
   console.log('Changed for Lampnote (PDFs read a piece at a time): ' + path.relative(root, file));
 }
+
+// ---- Second change: a cap on the pages whose text layout is kept ----
+// EmbedPDF's "page mirror" (packages/core, src/page-mirror.ts) loads a page's data when the page
+// comes into view and then keeps it for as long as the document is open. The selection plugin's
+// mirror holds each page's text layout (every glyph's box, twice: as read and as laid out): about
+// 1 MB of script memory per page on a text-heavy book, 319 MB after visiting 315 pages, measured
+// with Chrome's sampling heap profiler. Here the mirror keeps the 48 pages loaded last; an older
+// page is read again when it is next needed (Lampnote's view asks for the pages on screen after
+// every move, `warmVisible` in src/kinds/views/pdfViewEmbed.ts).
+{
+  const dir = path.join(root, 'node_modules', '@embedpdf', 'core', 'dist');
+  const name = fs.readdirSync(dir).find((n) => n.endsWith('.js') && fs.readFileSync(path.join(dir, n), 'utf8').includes('function createPageMirror('));
+  if (!name) throw new Error('patch-embedpdf: createPageMirror was not found in @embedpdf/core. EmbedPDF changed; the change must be redone.');
+  const file = path.join(dir, name);
+  let text = fs.readFileSync(file, 'utf8');
+  const CAP = '/*lampnote-mirror-cap*/';
+  if (text.includes(CAP)) console.log('Already changed: ' + path.relative(root, file));
+  else {
+    const a = '\tconst entryOf = (key) => entries.get(key);\n';
+    const b = /(\t\t\tconst previous = entryOf\(key\)\?\.value;\n)(\t\t\tsetEntry\(key, \{\n\t\t\t\tpage,\n\t\t\t\tstatus: "ready",\n\t\t\t\tvalue\n\t\t\t\}\);\n)(\t\t\tannounce\(\{\n\t\t\t\tpage,\n\t\t\t\tcause: "load",)/;
+    if (text.split(a).length !== 2 || !b.test(text)) throw new Error('patch-embedpdf: the page mirror in @embedpdf/core is not as expected. EmbedPDF changed; the change must be redone.');
+    text = text.replace(
+      a,
+      a +
+        `\t${CAP} const LAMPNOTE_MAX_PAGES = 48;\n` +
+        '\tconst lampnoteTrim = (keep) => {\n' +
+        '\t\tif (entries.size <= LAMPNOTE_MAX_PAGES) return;\n' +
+        '\t\t// Pages being read (or holding a change) are not counted and not dropped.\n' +
+        '\t\tlet n = 0;\n' +
+        '\t\tfor (const k of entries.keys()) if (!inFlight.has(k) && !kept.has(k)) n += 1;\n' +
+        '\t\tfor (const k of entries.keys()) {\n' +
+        '\t\t\tif (n <= LAMPNOTE_MAX_PAGES) break;\n' +
+        '\t\t\tif (k === keep || inFlight.has(k) || kept.has(k)) continue;\n' +
+        '\t\t\tentries.delete(k);\n' +
+        '\t\t\tviews.delete(k);\n' +
+        '\t\t\tn -= 1;\n' +
+        '\t\t}\n' +
+        '\t};\n',
+    );
+    // A page loaded again moves to the newest end; then the oldest go.
+    text = text.replace(b, '$1\t\t\tentries.delete(key);\n$2\t\t\tlampnoteTrim(key);\n$3');
+    fs.writeFileSync(file, text);
+    console.log('Changed for Lampnote (text layout kept for 48 pages): ' + path.relative(root, file));
+  }
+}
