@@ -615,7 +615,7 @@ function about() {
   const m = openModal(`About ${APP_NAME}`);
   m.body.append(
     h('p', { style: { margin: '0 0 8px', fontWeight: '600' } }, `${APP_NAME} ${runtime.version}`),
-    h('p', { style: { margin: '0 0 8px' } }, 'A calm place to read and write Markdown. Your files stay exactly as they are unless you change them.'),
+    h('p', { style: { margin: '0 0 8px' } }, 'A calm home for your text files: notes, tables, data, settings, logs and code. Your files stay exactly as they are unless you change them.'),
     h('p', { style: { margin: '0', color: 'var(--muted)' } }, 'Settings, earlier versions, private notes and the reading record are kept in the data folder on this computer, never inside your own folders.'),
   );
   m.foot.append(

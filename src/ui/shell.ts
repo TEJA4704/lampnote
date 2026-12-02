@@ -107,7 +107,7 @@ export function buildShell(root: HTMLElement) {
     'div',
     { class: 'empty-state' },
     h('h1', null, APP_NAME),
-    h('p', null, 'A calm place to read and write Markdown. Your files stay exactly as they are unless you change them.'),
+    h('p', null, 'A calm home for your text files: notes, tables, data, settings, logs and code. Your files stay exactly as they are unless you change them.'),
     h(
       'div',
       { class: 'empty-actions' },

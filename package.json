@@ -1,8 +1,8 @@
 {
   "name": "lampnote",
   "productName": "Lampnote",
-  "version": "0.1.1",
-  "description": "A calm, faithful Markdown editor for Windows. It never changes a line you did not touch.",
+  "version": "1.0.0",
+  "description": "A calm, faithful home for text files on Windows: Markdown, tables, data, settings, logs and code. It never changes a line you did not touch.",
   "license": "MIT",
   "homepage": "https://github.com/TEJA4704/lampnote",
   "repository": {
