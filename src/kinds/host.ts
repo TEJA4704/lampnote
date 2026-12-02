@@ -6,6 +6,7 @@
 // every change through it, as the smallest change to the text that does what was asked.
 
 import { emit, on } from '../app/bus';
+import { settings } from '../app/settings';
 import type { Doc } from '../app/docs';
 import { active, docs } from '../app/docs';
 import type { KindId } from './kinds';
@@ -68,7 +69,8 @@ const loaders: Partial<Record<KindId, () => Promise<RichFactory>>> = {
   svg: () => import('./views/pageView').then((m) => m.createSvgView),
   diff: () => import('./views/diffView').then((m) => m.createDiffView),
   picture: () => import('./views/pictureView').then((m) => m.createPictureView),
-  pdf: () => import('./views/pdfView').then((m) => m.createPdfView),
+  // TRIAL: EmbedPDF 3.5's whole viewer when the setting says so.
+  pdf: () => (settings.pdfEngine === 'embedpdf' ? import('./views/pdfViewEmbed').then((m) => m.createEmbedPdfView) : import('./views/pdfView').then((m) => m.createPdfView)),
   book: () => import('./views/bookView').then((m) => m.createBookView),
   comic: () => import('./views/bookView').then((m) => m.createBookView),
 };

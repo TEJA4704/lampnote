@@ -52,6 +52,8 @@ export interface Settings {
   pdfSpread: 'none' | 'odd' | 'even';
   pdfScroll: 'vertical' | 'page' | 'wrapped';
   pdfTint: 'paper' | 'sepia' | 'dark' | 'theme';
+  /** TRIAL (branch embedpdf-trial): which engine shows and changes PDFs. */
+  pdfEngine: 'pdfjs' | 'embedpdf';
   showAuthorship: boolean;
   lineNumbersInSource: boolean;
   defaultEol: 'lf' | 'crlf';
@@ -132,6 +134,7 @@ export const defaults: Settings = {
   pdfSpread: 'none',
   pdfScroll: 'vertical',
   pdfTint: 'paper',
+  pdfEngine: 'pdfjs',
   showAuthorship: true,
   lineNumbersInSource: true,
   defaultEol: 'lf',

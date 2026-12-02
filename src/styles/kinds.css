@@ -1588,3 +1588,15 @@ html.reading-full .app {
 .status-pen:hover {
   text-decoration: line-through;
 }
+
+/* TRIAL (branch embedpdf-trial): EmbedPDF 3.5's viewer fills the PDF's tab. */
+.epdf-view .epdf-host {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+.epdf-view .epdf-host > embedpdf-viewer {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+}
