@@ -49,3 +49,28 @@ Everything switched on and already drawn by its own toolbar: highlight, underlin
 ## Recommendation
 
 Release 1.1 on PDF.js and PDFium as built and checked (1,046 probe checks, pages in the theme's colours, every Lampnote tool). Move to EmbedPDF 3.5 as the one engine in 1.2: wire Lampnote's tools through its plugins, rewrite the reader probes for it (`p25` to `p28`), keep the two fixes above, and give 3.5 a few weeks of fixes. About two working sessions. Opening very large files will stay slower than with PDF.js (about 1.6 s against 0.7 s on a 2,288-page book) unless EmbedPDF adds loading in pieces; it is worth asking its makers for that and for page colours (posting the request is the owner's call).
+
+## Third round: changing EmbedPDF's own code (same night)
+
+The owner's idea: EmbedPDF is open source, so change its code to fix memory and paging.
+
+**The licence allows it.** EmbedPDF 3.5's engine and viewer are Apache-2.0 (45 packages; 3 are MIT, the fonts are OFL-1.1; "Copyright 2026 CloudPDF LTD"; its PDFium runtime notes "Derived from PDFium"). Apache-2.0 lets anyone change the code and ship the changed version, with three conditions: keep its licence and notice files with the app, say plainly which files were changed, and do not use the EmbedPDF name as if they endorse Lampnote. Lampnote's changes would live in one script in its open repository.
+
+**Page Down and Page Up were never slow.** Measured key by key on the book (from the key to every page on screen drawn): median 57 to 64 ms, worst about 0.1 s. Sixty presses in a row take about 2 s because each press waits for its picture; a person does not notice 60 ms. Nothing to fix in its code (the keys themselves were added in the second round).
+
+**Memory: a change to its engine was made and measured, and it did not help.** The idea was that the engine holds the whole file in memory. EmbedPDF's browser engine has the hooks for reading a file a piece at a time (its native build uses them; in the browser build they only threw "only available on the native Node runtime"), and its WebAssembly already contains PDFium's reading-on-demand calls. `scripts/patch-embedpdf.mjs` filled those hooks in: the engine's worker reads 256 KB pieces from Lampnote's own address (`app://bundle/__pdfrange/<token>`, served by the shell from the file on disk) when PDFium asks for them. It worked, and showed the cause is elsewhere:
+
+| On the 2,288-page book | Whole file (EmbedPDF as it is) | A piece at a time (changed) | A piece at a time, pictures as BMP |
+|---|---|---|---|
+| First page | 1.6 s | 5.5 s | 3.9 s |
+| Memory just after opening | 866 MB | 941 MB | 937 MB |
+| Memory after use | 1,693 MB | 1,824 MB | 2,210 MB |
+| Page Down, each (median / worst) | 57 / 107 ms | 64 / 692 ms | 63 / 798 ms |
+| Find, all pages | 11.3 s | 13.1 s | 12.7 s |
+| A mark saved | 2 KB added, every byte kept | the same | the same |
+
+Turning features off (comments, forms, signatures; then almost everything) changed nothing either: about 1.0 GB every time. Measured the same way right after opening, the whole app uses **615 MB with PDF.js and 970 MB with EmbedPDF**, the difference almost all inside EmbedPDF's engine worker. So the memory, and the slower opening, come from what EmbedPDF's engine builds for the whole document when it opens it (it walks every page; reading a piece at a time made that walk fetch nearly the whole file in small pieces, hence slower), not from the file's bytes.
+
+**What a real fix would take.** Profiling EmbedPDF's engine while it opens a document, finding which per-page work it does up front and keeps, and changing that in its engine code (TypeScript, in its open-source repository `embedpdf/embed-pdf-viewer`), perhaps also in its PDFium build (C++ compiled to WebAssembly with Emscripten, a heavy tool chain). Then carrying that change through every EmbedPDF release, in a project that ships often. Estimate: a working session to find the cause with certainty, then one to three to change it, with no promise of the outcome; and a standing cost after.
+
+**Recommendation.** Do not fork EmbedPDF's engine. Use EmbedPDF 3.5 as it is, with Lampnote's own fixes around it (Page Down; the theme's colours on pages), and accept about +0.35 GB and about 1 s more to open on a book of 2,000 pages (ordinary PDFs are not affected in any way a person notices). Send EmbedPDF's makers these measurements and ask for lazy page preparation on large documents (posting that is the owner's call). The piece-at-a-time change stays on this branch as a recorded experiment, switched off (`window.__lampnoteEmbedLazy`).
