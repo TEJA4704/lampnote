@@ -19,6 +19,8 @@ const before = fs.readFileSync(path.join(work, 'big.pdf'));
 const out = {};
 const h = await launch({ files: { 'note.md': '# n\n' }, work, userData, open: 'note.md', scale: 1.25, settings: { autosave: false, pdfEngine: 'embedpdf', sidebar: false } });
 const L = (fn, a) => h.page.evaluate(fn, a);
+const memoryByType = async () => h.app.evaluate(({ app }) => { const o = {}; for (const m of app.getAppMetrics()) o[m.type] = (o[m.type] ?? 0) + Math.round((m.memory?.workingSetSize ?? 0) / 1024); return o; });
+const jsHeap = () => L(() => Math.round((performance.memory?.usedJSHeapSize ?? 0) / 1048576));
 const memoryMB = async () => Math.round((await h.app.evaluate(({ app }) => app.getAppMetrics().reduce((s, m) => s + (m.memory?.workingSetSize ?? 0), 0))) / 1024);
 async function until(fn, limit) {
   const t0 = Date.now();
@@ -34,6 +36,16 @@ const pictures = () => L(() => [...(document.querySelector('.editor-host.active 
 const stage = (method, arg) => L(([method, arg]) => document.querySelector('.editor-host.active embedpdf-viewer').viewer.get('stage')[method](arg), [method, arg]);
 const pageNow = () => L(() => document.querySelector('.editor-host.active embedpdf-viewer')?.viewer?.get('stage').getCurrentPageIndex() ?? -1);
 
+// Which way to open (MODE=bytes: the whole file, as EmbedPDF does on its own; otherwise a piece at
+// a time, Lampnote's change) and how pages are pictured (FORMAT=bmp: no encoding).
+await L(([bytes, format, features]) => {
+  if (!bytes) window.__lampnoteEmbedLazy = true;
+  if (format) window.__lampnoteRenderFormat = format;
+  if (features) window.__lampnoteFeatures = features;
+}, [process.env.MODE !== 'lazy', process.env.FORMAT || null, process.env.FEATURES ? JSON.parse(process.env.FEATURES) : null]);
+out.features = process.env.FEATURES || 'all';
+out.mode = process.env.MODE === 'lazy' ? 'a piece at a time' : 'whole file';
+out.format = process.env.FORMAT || 'png';
 // Everything that leaves the computer, as the shell sees it.
 await h.app.evaluate(({ session }) => {
   globalThis.__net = [];
@@ -53,6 +65,9 @@ try {
   out.status = await L(() => window.__lampnote.places.richViewOf(window.__lampnote.active())?.status?.());
   await wait(1500);
   out.memoryOpen = await memoryMB();
+  out.memoryOpenByType = await memoryByType();
+  out.pageJsHeapMB = await jsHeap();
+  if (process.env.QUICK) throw new Error('QUICK: stopped after opening');
   await h.shot('epdf-trial-dsa-paper');
 
   // A far page.
@@ -85,6 +100,25 @@ try {
   for (let i = 0; i < 60; i++) await h.page.keyboard.press('PageDown');
   await until(async () => (await pictures()) > 0, 10000);
   out.pageDowns60 = { ms: Date.now() - t, from: 101, to: (await pageNow()) + 1 };
+  // Page Down one at a time: from the key to the moment every page on screen is drawn.
+  const settledNow = () => L(() => {
+    const v = document.querySelector('.editor-host.active embedpdf-viewer');
+    const sr = v.shadowRoot;
+    if (sr.querySelectorAll('[part~="page-loading"]').length) return false;
+    const box = v.getBoundingClientRect();
+    const shown = [...sr.querySelectorAll('img[src^="blob:"]')].filter((i) => { const r = i.getBoundingClientRect(); return r.bottom > box.top && r.top < box.bottom && r.width > 200; });
+    return shown.length > 0 && shown.every((i) => i.complete && i.naturalWidth > 0);
+  });
+  const each = [];
+  for (let i = 0; i < 20; i++) {
+    const t1 = Date.now();
+    await h.page.keyboard.press('PageDown');
+    await wait(20);
+    await until(settledNow, 5000);
+    each.push(Date.now() - t1);
+  }
+  each.sort((x, y) => x - y);
+  out.pageDownEach = { medianMs: each[10], worstMs: each[19], toPage: (await pageNow()) + 1 };
   // The wheel: 60 notches of a mouse, as a person scrolls, then until the pages there are drawn.
   await h.page.mouse.move(box.x, box.y);
   t = Date.now();

@@ -48,6 +48,19 @@ export function createEmbedPdfView(doc: Doc): RichView {
     return { preference: dark ? 'dark' : 'light', accent: t.accent, [dark ? 'dark' : 'light']: t } as any;
   }
 
+  /**
+   * What the engine opens: the whole file's bytes, as EmbedPDF does on its own. The experiment of
+   * reading it a piece at a time (Lampnote's change to EmbedPDF, scripts/patch-embedpdf.mjs; set
+   * window.__lampnoteEmbedLazy) worked, but opened the 2,288-page book in 3.9 to 5.5 s instead of
+   * 1.6 s and used no less memory: EmbedPDF's engine walks every page when it opens a document.
+   */
+  async function sourceOf(): Promise<any> {
+    if (!(window as any).__lampnoteEmbedLazy) return bytesOf();
+    const st = await backend().readerOpen(path);
+    fileState = { size: st.size, mtime: st.mtime };
+    return { kind: 'layerFile', basePath: await (backend() as any).pdfRangeUrl(path) };
+  }
+
   async function bytesOf(): Promise<Uint8Array> {
     const st = await backend().readerOpen(path);
     fileState = { size: st.size, mtime: st.mtime };
@@ -95,7 +108,7 @@ export function createEmbedPdfView(doc: Doc): RichView {
   async function reopen() {
     const at = page;
     pendingPage = at;
-    element.src = new File([(await bytesOf()) as BlobPart], doc.title, { type: 'application/pdf' });
+    element.src = await sourceOf();
   }
 
   function screen(v: any, dir: 1 | -1) {
@@ -144,16 +157,19 @@ export function createEmbedPdfView(doc: Doc): RichView {
     const { default: EmbedPDF } = await import('@embedpdf/viewer');
     if (destroyed) return;
     // The bytes go to the engine's worker as they are (transferred, not copied).
-    const src = await bytesOf();
+    const src = await sourceOf();
     (window as any).__epdfTrial.bytesRead = Math.round(performance.now() - t0);
     element = EmbedPDF.init({
       target: host,
       src,
       theme: themeOf(),
-      features: { measurement: true, redaction: true, snapshots: true },
+      // (For finding where memory goes: window.__lampnoteFeatures overrides features.)
+      features: { measurement: true, redaction: true, snapshots: true, ...((window as any).__lampnoteFeatures ?? {}) },
       warnBeforeLeaving: false,
       plugins: {
         stage: { scrollChaining: false },
+        // For comparing: how page pictures are made ('png' by default; 'bmp' needs no encoding).
+        ...((window as any).__lampnoteRenderFormat ? { render: { format: (window as any).__lampnoteRenderFormat } } : {}),
         // A PDF's own scripts never run in Lampnote (they are off by default; said here too).
         actions: { javascript: { enabled: false } },
       },

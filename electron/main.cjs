@@ -106,6 +106,8 @@ function applyOverlay() {
 let allowClose = false;
 let closeAskedAt = 0;
 const allowedRoots = new Set();
+// TRIAL: PDFs EmbedPDF's engine may read a piece at a time, by random token (see pdfRangeUrl).
+const pdfRangeFiles = new Map();
 const userData = () => app.getPath('userData');
 
 // ---------------------------------------------------------------- helpers
@@ -630,6 +632,13 @@ const api = {
     const after = await fsp.stat(file);
     return { size: after.size, mtime: after.mtimeMs, kept: fwd(kept) };
   },
+  // TRIAL: an address from which EmbedPDF's engine reads this PDF a piece at a time.
+  async pdfRangeUrl(file) {
+    if (!/\.pdf$/i.test(file)) throw new Error('Only PDFs are read this way.');
+    const token = crypto.randomBytes(16).toString('hex');
+    pdfRangeFiles.set(token, path.resolve(file));
+    return `app://bundle/__pdfrange/${token}`;
+  },
   async pickPdf(title) {
     const r = await dialog.showOpenDialog(win, { title: title || 'Choose a PDF', properties: ['openFile'], filters: [{ name: 'PDF', extensions: ['pdf'] }] });
     if (r.canceled || !r.filePaths || !r.filePaths[0]) return null;
@@ -1014,9 +1023,31 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
 
-    protocol.handle('app', (req) => {
+    protocol.handle('app', async (req) => {
       const url = new URL(req.url);
       let rel = decodeURIComponent(url.pathname);
+      // TRIAL: a PDF read a piece at a time by EmbedPDF's engine (its worker asks for byte ranges
+      // as PDFium needs them). Only a file handed out with pdfRangeUrl, by its random token.
+      if (rel.startsWith('/__pdfrange/')) {
+        const file = pdfRangeFiles.get(rel.slice('/__pdfrange/'.length));
+        if (!file) return new Response('Not found', { status: 404 });
+        const st = await fsp.stat(file).catch(() => null);
+        if (!st) return new Response('Not found', { status: 404 });
+        const head = { 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' };
+        if (req.method === 'HEAD') return new Response(null, { status: 200, headers: { ...head, 'Content-Length': String(st.size) } });
+        const m = /bytes=(\d+)-(\d*)/.exec(req.headers.get('range') || '');
+        const from = m ? Number(m[1]) : 0;
+        const to = m && m[2] ? Math.min(Number(m[2]), st.size - 1) : st.size - 1;
+        if (from > to || from >= st.size) return new Response(null, { status: 416, headers: { ...head, 'Content-Range': `bytes */${st.size}` } });
+        const fh = await fsp.open(file, 'r');
+        try {
+          const buf = Buffer.alloc(to - from + 1);
+          const { bytesRead } = await fh.read(buf, 0, buf.length, from);
+          return new Response(buf.subarray(0, bytesRead), { status: m ? 206 : 200, headers: { ...head, 'Content-Length': String(bytesRead), 'Content-Range': `bytes ${from}-${from + bytesRead - 1}/${st.size}`, 'Content-Type': 'application/pdf' } });
+        } finally {
+          await fh.close();
+        }
+      }
       if (rel === '/' || rel === '') rel = '/index.html';
       const plug = rel.startsWith('/__plugins/');
       const base = plug ? path.join(userData(), 'plugins') : DIST;
