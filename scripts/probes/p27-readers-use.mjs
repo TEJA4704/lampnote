@@ -352,6 +352,7 @@ try {
   await h.page.mouse.click(map60.x, map60.y);
   await wait(900);
   r.note('info: the long book is left at', null, await st());
+  fs.writeFileSync(path.join(userData, 'probe-left-at.txt'), String(await pct()));
   r.note('the window answers after all of this', await alive());
   const errs = h.errors.filter((e) => !/Content Security Policy|frame is sandboxed/.test(e));
   r.note('no errors in the page', errs.length === 0, errs.slice(0, 4));
@@ -373,7 +374,9 @@ try {
   await h.open('long.epub');
   await ready();
   await wait(1200);
-  r.note('the long book opens where it was left (60%), though the app was closed a second after the last move', Math.abs((await pct()) - 60) <= 2, await st());
+  // (Where the map click left it: about 60%, a few points either way with other fonts.)
+  const leftAt = Number(fs.readFileSync(path.join(userData, 'probe-left-at.txt'), 'utf8'));
+  r.note(`the long book opens where it was left (${leftAt}%), though the app was closed a second after the last move`, Math.abs(leftAt - 60) <= 6 && Math.abs((await pct()) - leftAt) <= 1, await st());
   r.note('…and its pin is still there', (await L(() => window.__lampnote.places.placesOf(window.__lampnote.active()).pins.length)) === 1);
   const changed = ['long.epub', 'comic.cbz', 'pics/b.png', 'pics/c.png'].filter((n) => Buffer.compare(fs.readFileSync(path.join(work, n)), files[n]) !== 0);
   r.note('no book, comic or picture was ever written by the app', changed.length === 0, changed);
