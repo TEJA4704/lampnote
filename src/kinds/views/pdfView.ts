@@ -60,6 +60,30 @@ async function setEarlier(path: string, list: Earlier[]) {
   if (keys.length > 300) keys.slice(0, keys.length - 300).forEach((k) => delete all[k]);
   await backend().storeSet('pdfSaves', all).catch(() => {});
 }
+// How each PDF was last looked at (zoom, one page or two, scrolling or page by page, turned, and
+// the place), kept beside the app, never in the PDF; and the layout chosen last, for a PDF opened
+// for the first time.
+interface StoredViews {
+  last?: Record<string, unknown>;
+  files: Record<string, { state: any; at: number }>;
+}
+const LAYOUT_KEYS = ['flow', 'layout', 'spread'] as const;
+async function viewsNow(): Promise<StoredViews> {
+  const got = await backend().storeGet<StoredViews>('pdfViews').catch(() => null);
+  const files = got && typeof got === 'object' && got.files && typeof got.files === 'object' && !Array.isArray(got.files) ? got.files : {};
+  const last = got && typeof got === 'object' && got.last && typeof got.last === 'object' && !Array.isArray(got.last) ? got.last : undefined;
+  return { last, files };
+}
+async function rememberView(path: string, state: any) {
+  if (!state || typeof state !== 'object') return;
+  const all = await viewsNow();
+  all.files[norm(path).toLowerCase()] = { state, at: Date.now() };
+  all.last = Object.fromEntries(LAYOUT_KEYS.filter((k) => state[k] !== undefined).map((k) => [k, state[k]]));
+  const keys = Object.keys(all.files);
+  if (keys.length > 200) keys.sort((a, b) => (all.files[a].at ?? 0) - (all.files[b].at ?? 0)).slice(0, keys.length - 200).forEach((k) => delete all.files[k]);
+  await backend().storeSet('pdfViews', all).catch(() => {});
+}
+
 function plainError(err: unknown): string {
   return String((err as Error)?.message ?? err).replace(/^Error invoking remote method '[^']*':\s*(Error:\s*)?/, '');
 }
@@ -125,6 +149,23 @@ export function createPdfView(doc: Doc): RichView {
   let pendingView: any = null;
   let stops: (() => void)[] = [];
   let reads = 0;
+  // How this PDF was looked at last time, read once as the view starts.
+  let stored: { state?: any; last?: Record<string, unknown> } = {};
+  let viewTimer = 0;
+  const viewChanged = () => {
+    window.clearTimeout(viewTimer);
+    viewTimer = window.setTimeout(saveViewNow, 900);
+  };
+  function saveViewNow() {
+    window.clearTimeout(viewTimer);
+    if (!docId || destroyed) return;
+    try {
+      const state = stage()?.getViewState?.();
+      if (state) void rememberView(path, JSON.parse(JSON.stringify(state)));
+    } catch {
+      /* no document just now */
+    }
+  }
   // While the viewer hands over the file for a save it calls the document saved; it is saved
   // only once the shell has written it. Its "no unsaved changes" is not taken then.
   let handingOver = false;
@@ -593,13 +634,26 @@ export function createPdfView(doc: Doc): RichView {
         pageCount = v.documents.listPages(documentId).length;
         // The view as it was (zoom, layout, turning), then the place: once the pages are laid
         // out, and once more if the first landing was moved by a late layout.
-        if (s && pendingView) {
+        const was = pendingView ?? (stored.state && Number(stored.state.pageIndex) < pageCount ? stored.state : null);
+        if (s && was) {
           try {
-            s.applyViewState(pendingView);
+            s.applyViewState(was);
           } catch {
             /* a view from before the pages changed: the first page */
           }
+        } else if (s && stored.last) {
+          // A PDF opened for the first time: the layout chosen last (two pages, page by page…).
+          try {
+            s.updateSettings(stored.last);
+          } catch {
+            /* a layout this version does not know */
+          }
         }
+        stored = {};
+        keep(s?.onSettingsChanged?.(viewChanged));
+        keep(s?.onZoomChanged?.(viewChanged));
+        keep(s?.onMotionEnded?.(viewChanged));
+        keep(s?.onPageChanged?.(viewChanged));
         if (pendingPlace !== null) {
           const at = pendingPlace;
           const land = () => !destroyed && docId === documentId && Math.abs(hereNow() - at) > 3 && revealAt(at);
@@ -734,6 +788,8 @@ export function createPdfView(doc: Doc): RichView {
     } catch (err) {
       return showProblem(plainError(err));
     }
+    const views = await viewsNow();
+    stored = { state: views.files[norm(path).toLowerCase()]?.state, last: views.last };
     // Printing: the viewer hands a PDF to the browser's own PDF viewer where the browser says it
     // has one, and prints pictures of the pages elsewhere. Lampnote's window has no PDF viewer
     // of the browser's (its plug-ins are off), though it says it has: so it is told the truth
@@ -769,7 +825,22 @@ export function createPdfView(doc: Doc): RichView {
   host.addEventListener(
     'keydown',
     (e) => {
-      if (e.key === 'Escape' && isFull()) {
+      if (e.key !== 'Escape') return;
+      // Esc in the find box closes it, as it does in every reader (the viewer leaves it open).
+      const inFind = (() => {
+        const a = element?.shadowRoot?.activeElement as HTMLInputElement | null;
+        return !!a && a.tagName === 'INPUT' && /search/i.test(a.placeholder || a.getAttribute('aria-label') || '');
+      })();
+      if (inFind) {
+        const shell = viewer?.tryGet?.('shell');
+        if (shell?.isOpen?.('search')) shell.close('search');
+        viewer?.tryGet?.('search')?.clear?.();
+        focusViewer();
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (isFull()) {
         fullScreen(false);
         e.preventDefault();
       }
@@ -842,6 +913,8 @@ export function createPdfView(doc: Doc): RichView {
       return outline.map((o) => ({ label: o.label, level: o.level, at: o.at }));
     },
     destroy() {
+      saveViewNow();
+      window.clearTimeout(viewTimer);
       destroyed = true;
       password = undefined;
       offs.forEach((f) => f());

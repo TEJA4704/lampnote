@@ -214,7 +214,11 @@ export function initRichViews() {
       const nowhere = !a || a === document.body;
       if (!nowhere && !doc.host.contains(a)) return; // the sidebar, a dialog, the AI helper
       if (document.querySelector('.modal, .palette, .menu')) return;
-      const typing = !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable);
+      // The box being typed in may sit inside a view's own shadow root (the PDF viewer's find
+      // box, a text box on a page, a form field): there the document only names the viewer.
+      let deep: HTMLElement | null = a;
+      while (deep?.shadowRoot?.activeElement) deep = deep.shadowRoot.activeElement as HTMLElement;
+      const typing = !!deep && (deep.tagName === 'INPUT' || deep.tagName === 'TEXTAREA' || deep.tagName === 'SELECT' || deep.isContentEditable);
       const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
       const key = e.key.toLowerCase();
       if (mod && !e.shiftKey && key === 'f') {
