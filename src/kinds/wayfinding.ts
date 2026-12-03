@@ -526,6 +526,19 @@ function keepPlace(doc: Doc) {
   addStop(doc, placeAt(doc, at), near(doc));
 }
 
+/**
+ * The reader is about to be taken somewhere else in the same file (a link inside a book or a PDF
+ * was clicked): where they are now is a step for Back at once, without waiting for them to have
+ * stopped there for a while.
+ */
+export function jumpingFrom(doc: Doc) {
+  if (!ways.get(doc)) return;
+  const at = hereOf(doc);
+  if (at === null || at === undefined) return;
+  addStop(doc, placeAt(doc, at), near(doc));
+  trailHook?.(doc, at);
+}
+
 /** Before the window closes: the place in the view shown now is kept, and written to disk. */
 export async function keepPlacesBeforeClose() {
   const d = active();

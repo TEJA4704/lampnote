@@ -21,6 +21,7 @@ import { emit, on } from '../../app/bus';
 import { backend } from '../../backend/api';
 import { isDark, settings, setSetting } from '../../app/settings';
 import { basename, dirname, norm } from '../../core/path';
+import { jumpingFrom } from '../wayfinding';
 import { h } from '../../ui/dom';
 import { confirmDialog, openMenu, openPalette, toast } from '../../ui/overlays';
 import type { Crumb, RichView } from '../host';
@@ -880,7 +881,12 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       const a = first?.closest?.('a[href]') as HTMLAnchorElement | null;
       if (!a) return;
       const href = a.getAttribute('href') ?? '';
-      if (!href || href.startsWith('#') || href.startsWith('blob:')) return;
+      if (href.startsWith('#')) {
+        // A link to another page of the PDF: where the reader is becomes a step for Back.
+        jumpingFrom(doc);
+        return;
+      }
+      if (!href || href.startsWith('blob:')) return;
       e.preventDefault();
       e.stopPropagation();
       if (!/^(https?:|mailto:)/i.test(href)) return toast('This link leads to something Lampnote does not open.');

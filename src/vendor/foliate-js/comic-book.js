@@ -17,9 +17,18 @@ export const makeComicBook = ({ entries, loadBlob, getSize }, file) => {
     }
 
     const exts = ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.svg', '.jxl', '.avif']
+    // (Lampnote) A page is a picture whatever the capitals of its ending (.JPG, .PNG from cameras
+    // and Windows), and the files macOS leaves in archives are not pages: everything under
+    // __MACOSX/, and names that begin with a dot (._page.png, .DS_Store).
+    const isPage = name => {
+        const base = name.split('/').pop() ?? ''
+        if (!base || base.startsWith('.') || /(^|\/)__MACOSX\//.test(name)) return false
+        const lower = base.toLowerCase()
+        return exts.some(ext => lower.endsWith(ext))
+    }
     const files = entries
         .map(entry => entry.filename)
-        .filter(name => exts.some(ext => name.endsWith(ext)))
+        .filter(isPage)
         .sort(new Intl.Collator([], { numeric: true }).compare)
     if (!files.length) throw new Error('No supported image files in archive')
 

@@ -131,10 +131,17 @@ export function createPictureView(doc: Doc): RichView {
   });
 
   async function step(by: number) {
-    siblings ??= await backend().readerSiblings(path).catch(() => [path]);
-    const i = siblings.findIndex((p) => p.toLowerCase() === path.toLowerCase());
+    // The folder is read each time: pictures are added and deleted beside the one shown.
+    siblings = await backend().readerSiblings(path).catch(() => siblings ?? [path]);
+    if (!siblings.length) return;
+    let i = siblings.findIndex((p) => p.toLowerCase() === path.toLowerCase());
+    if (i < 0) {
+      // The picture shown is no longer in its folder: go on from where it would stand.
+      const after = siblings.findIndex((p) => p.toLowerCase() > path.toLowerCase());
+      i = by > 0 ? (after < 0 ? siblings.length : after) - 1 : after < 0 ? siblings.length : after;
+    }
     const next = siblings[(i + by + siblings.length) % siblings.length];
-    if (!next || next === path) return;
+    if (!next || next === path) return paintCount();
     if (!(await repointReader(doc, next))) {
       // Already open in another tab: go there.
       import('../../app/docs').then(({ openFile }) => openFile(next));

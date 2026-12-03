@@ -17,6 +17,7 @@ import type { Crumb, RichView } from '../host';
 import { mapStrip, type MapBand } from './mapStrip';
 import { pens, wayMarks } from '../places';
 import { openSearchBar, closeFindBar } from '../findBar';
+import { jumpingFrom } from '../wayfinding';
 import { PEN_STYLES } from '../highlightStyles';
 import { formatBytes } from './pictureView';
 
@@ -48,7 +49,11 @@ export function createBookView(doc: Doc): RichView {
   let view: any = null; // Foliate.js's <foliate-view>
   let book: any = null;
   let toc: TocItem[] = [];
-  let here = 0; // fraction × SCALE
+  let here = 0; // fraction × SCALE: how far through the book the reader is (the end of the page shown)
+  // The page shown, as a place to come back to (Back, a pin, opening again). Not `here`: that is
+  // the END of the page, and going to it lands on the page after (always so at the end of a
+  // chapter). This is a spot the book's own "go to" brings back to this very page.
+  let place = 0;
   let loc: any = null; // Foliate.js's last "relocate"
   let ready = false;
   let failed = '';
@@ -208,6 +213,8 @@ export function createBookView(doc: Doc): RichView {
       stage.replaceChildren(view);
       view.addEventListener('relocate', (e: CustomEvent) => relocated(e.detail));
       view.addEventListener('load', (e: CustomEvent) => loaded(e.detail.doc));
+      // A link to another place in the book: where the reader is becomes a step for Back.
+      view.addEventListener('link', () => jumpingFrom(doc));
       view.addEventListener('external-link', (e: CustomEvent) => {
         e.preventDefault();
         outside(e.detail.href_ ?? e.detail.href);
@@ -272,6 +279,24 @@ export function createBookView(doc: Doc): RichView {
   function relocated(d: any) {
     loc = d;
     here = Math.round((d.fraction ?? 0) * SCALE);
+    place = here;
+    try {
+      const rd = view?.renderer;
+      const i = Number(d.section?.current ?? d.index);
+      const starts: number[] = view?.getSectionFractions?.() ?? [];
+      if (!comic && rd && rd.scrolled === false && Number.isFinite(i) && starts[i] !== undefined) {
+        const pages = Number(rd.pages) - 2; // (the first and the last are its own empty ones)
+        const j = Number(rd.page) - 1;
+        if (pages >= 1 && j >= 0 && j < pages) {
+          // The book goes to "a share of a chapter" by rounding it onto its pages, the first at
+          // 0 and the last at 1: this is the share that rounds to page j.
+          const share = pages === 1 ? 0 : Math.min(j / (pages - 1), 1 - 1 / (4 * (pages - 1)));
+          place = Math.round((starts[i] + ((starts[i + 1] ?? 1) - starts[i]) * share) * SCALE);
+        }
+      }
+    } catch {
+      /* the place stays the plain one */
+    }
     const chapter = d.tocItem?.label ? String(d.tocItem.label).trim() : '';
     where.textContent = comic ? (d.section ? `Page ${d.section.current + 1} of ${d.section.total}` : '') : chapter.slice(0, 80);
     paintMap();
@@ -463,7 +488,7 @@ export function createBookView(doc: Doc): RichView {
       }
       if (k === 'comicSpread' && comic) {
         paintFlow();
-        opening = open(here);
+        opening = open(place);
       }
     }),
     on('theme', () => applyStyles()),
@@ -475,7 +500,7 @@ export function createBookView(doc: Doc): RichView {
     on('reader:changed', (d: Doc) => {
       if (d !== doc) return;
       toast(`${doc.title} was changed on disk and has been read again.`);
-      opening = open(here);
+      opening = open(place);
     }),
   ];
 
@@ -499,7 +524,7 @@ export function createBookView(doc: Doc): RichView {
       }
       closeArchive?.();
     },
-    here: () => (ready ? here : null) as number,
+    here: () => (ready ? place : null) as number,
     async reveal(at: number) {
       await opening;
       const t = toc.find((x) => x.at === at);

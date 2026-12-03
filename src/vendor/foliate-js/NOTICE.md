@@ -25,5 +25,9 @@
 2. `epub.js`: a book whose text or pictures are locked with an unknown key (DRM, such as Adobe's)
    stops with "protected against copying" instead of showing scrambled pages. Upstream warns in
    the console and shows the locked bytes as they are.
+3. `comic-book.js`: a comic's pages are found whatever the capitals of their endings (`.JPG`,
+   `.PNG`), and what macOS leaves in archives (`__MACOSX/`, names beginning with a dot) is not
+   counted as pages. Upstream matches lower-case endings only and counts `__MACOSX/._page.png`
+   (`scripts/probes/p36-books-comics-pictures.mjs` checks it).
 
 To update: take a newer commit the same way, compare, and carry the changes above over.
