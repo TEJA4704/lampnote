@@ -122,7 +122,12 @@ function ownDownloads() {
   );
 }
 
-export function createPdfView(doc: Doc): RichView {
+/**
+ * `second`: the second view of a PDF shown twice, side by side. It is for reading (the viewer's
+ * own read-only mode): two views that could both change one file would each save over what the
+ * other holds. It reads the file again when the first view saves.
+ */
+export function createPdfView(doc: Doc, second = false): RichView {
   ownDownloads();
   const path = doc.path!;
   const host = h('div', { class: 'epdf-host', 'data-own-zoom': '' });
@@ -158,7 +163,7 @@ export function createPdfView(doc: Doc): RichView {
   };
   function saveViewNow() {
     window.clearTimeout(viewTimer);
-    if (!docId || destroyed) return;
+    if (!docId || destroyed || second) return;
     try {
       const state = stage()?.getViewState?.();
       if (state) void rememberView(path, JSON.parse(JSON.stringify(state)));
@@ -270,7 +275,7 @@ export function createPdfView(doc: Doc): RichView {
   }
 
   function setChanged(next: boolean) {
-    if (changed === next) return;
+    if (second || changed === next) return;
     changed = next;
     doc.dirty = next;
     emit('docs:changed');
@@ -348,6 +353,11 @@ export function createPdfView(doc: Doc): RichView {
   // ---- saving ----
   let saving = false;
   /** Read the file again (after a save, a change on disk, going back), at the same view. */
+  /** After this view wrote the file: read it again, and tell a second view of it to do the same. */
+  async function reread() {
+    await reopen();
+    emit('pdf:saved', doc);
+  }
   async function reopen() {
     if (!element || destroyed) return;
     try {
@@ -387,7 +397,7 @@ export function createPdfView(doc: Doc): RichView {
       setChanged(false);
       // The viewer holds the file as it opened it, with the changes beside it: the next save
       // would be built on the old file. So it reads the file as it is now.
-      await reopen();
+      await reread();
       return true;
     } catch (err) {
       const m = plainError(err);
@@ -399,7 +409,7 @@ export function createPdfView(doc: Doc): RichView {
         );
         if (!yes || !(await saveNew(bytes, 'with my changes'))) return false;
         setChanged(false);
-        await reopen();
+        await reread();
         return true;
       }
       if (/EPERM|EACCES|read-only/i.test(m)) toast(`${doc.title} is read-only, so nothing was written. Use "Save a clean copy" in the document menu for a new PDF.`);
@@ -456,7 +466,7 @@ export function createPdfView(doc: Doc): RichView {
         const bytes = await download('rewrite');
         if (!bytes || !(await saveNew(bytes, 'blacked out'))) return false;
         setChanged(false);
-        await reopen();
+        await reread();
         return true;
       }
       const bytes = await download('incremental');
@@ -530,7 +540,7 @@ export function createPdfView(doc: Doc): RichView {
       fileState = { size: r.size, mtime: r.mtime };
       await setEarlier(path, (await earlierOf(path)).filter((x) => x.size < e.size));
       setChanged(false);
-      await reopen();
+      await reread();
       toast(`Back to before: ${e.what}.`);
     } catch (err) {
       toast('It could not go back: ' + plainError(err));
@@ -584,6 +594,7 @@ export function createPdfView(doc: Doc): RichView {
       // opened in Lampnote, each in a tab of Lampnote's.
       features: { measurement: true, redaction: true, snapshots: true, 'forms.building': true, 'documents.open': false, 'documents.tabs': false, ...((window as any).__lampnoteFeatures ?? {}) },
       warnBeforeLeaving: false,
+      ...(second ? { readOnly: true } : {}),
       locale: 'en',
       engine: { memory: (window as any).__lampnoteEngineMemory ?? ENGINE_MEMORY, ...(colours ? { pageColors: colours } : {}) },
       plugins: {
@@ -863,8 +874,12 @@ export function createPdfView(doc: Doc): RichView {
         toast(`${doc.title} was changed on disk. Your unsaved changes are kept here; saving them will make a new PDF.`, undefined, 8000);
         return;
       }
-      toast(`${doc.title} was changed on disk and has been read again.`);
+      if (!second) toast(`${doc.title} was changed on disk and has been read again.`);
       void reopen();
+    }),
+    // The first view saved: the second one reads the file as it is now.
+    on('pdf:saved', (d: Doc) => {
+      if (second && d === doc && element) void reopen();
     }),
   ];
   void start();
@@ -881,7 +896,14 @@ export function createPdfView(doc: Doc): RichView {
     el,
     refresh() {},
     focus() {
-      requestAnimationFrame(() => focusViewer());
+      // (A frame later, when the viewer is laid out. If something else took the keyboard in
+      // that time, a palette or a box opened at the same moment, it keeps it.)
+      const before = document.activeElement;
+      requestAnimationFrame(() => {
+        const now = document.activeElement;
+        if (now && now !== before && now !== document.body && !el.contains(now)) return;
+        focusViewer();
+      });
     },
     find() {
       if (!viewer || !docId) return true;

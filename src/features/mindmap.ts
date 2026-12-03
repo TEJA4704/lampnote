@@ -6,6 +6,7 @@ import { register } from '../app/commands';
 import { active, goTo, type Doc } from '../app/docs';
 import { chartPalette, sanitizeHtml } from '../render/blocks';
 import { splitFrontMatter } from '../render/markdown';
+import { isReader } from '../kinds/kinds';
 import { h } from '../ui/dom';
 import { registerRightPanel, toggleRight } from '../ui/shell';
 
@@ -114,8 +115,16 @@ function panel(el: HTMLElement) {
     const text = doc.view.state.doc.toString();
     const { front, body } = splitFrontMatter(text);
     offset = front ? text.slice(0, text.length - body.length).split('\n').length - 1 : 0;
+    const outline = outlineOnly(body);
+    if (!outline.trim()) {
+      // Nothing to draw: an empty map has no size, and fitting it to the panel makes numbers
+      // that are not numbers (errors in the window).
+      box.textContent = '';
+      box.append(h('div', { class: 'side-empty', style: { padding: '14px' } }, isReader(doc) ? `A mind map is drawn from the headings of a document that is written here. ${doc.title} is only read.` : 'This document has no headings yet to draw a map from.'));
+      return;
+    }
     try {
-      map = await renderMarkmapInto(box, outlineOnly(body), (line) => goTo(doc, { line: line + offset + 1 }), Math.max(360, el.clientHeight));
+      map = await renderMarkmapInto(box, outline, (line) => goTo(doc, { line: line + offset + 1 }), Math.max(360, el.clientHeight));
     } catch (err: any) {
       box.textContent = 'Could not draw the mind map: ' + (err?.message ?? err);
     }

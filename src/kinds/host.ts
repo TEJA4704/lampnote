@@ -58,7 +58,8 @@ export interface Crumb {
   at?: number;
 }
 
-export type RichFactory = (doc: Doc) => RichView;
+/** `second`: a second view of a file already shown (side by side). A view that can change the file is then for reading only. */
+export type RichFactory = (doc: Doc, second?: boolean) => RichView;
 
 const loaders: Partial<Record<KindId, () => Promise<RichFactory>>> = {
   table: () => import('./views/tableView').then((m) => m.createTableView),
@@ -160,7 +161,7 @@ function factoryFor(doc: Doc): () => Promise<RichFactory> {
 /** A second view of the same document, for side by side. It reads and changes the same text. */
 export async function makeRichView(doc: Doc): Promise<RichView> {
   const make = await factoryFor(doc)();
-  return make(doc);
+  return make(doc, true);
 }
 
 /** Put the keyboard in the document: in its rich view when one is shown, else in the text. */

@@ -568,7 +568,7 @@ export function setReplaceOpenPrompt(fn: typeof askReplaceOpen) {
 
 export async function saveDocAs(doc: Doc): Promise<boolean> {
   if (isReader(doc)) {
-    emit('toast', doc.kind.id === 'pdf' ? `To make a new PDF from ${doc.title}, use Edit → More (a clean copy, or a copy with a password) or Pages → Copy pages.` : `${doc.title} is only read in Lampnote. To keep a copy, copy the file in Explorer.`);
+    emit('toast', doc.kind.id === 'pdf' ? `To make a new PDF from ${doc.title}, use the PDF's own menu (Save a clean copy, or Protect a copy with a password), or Extract Pages in its thumbnails panel.` : `${doc.title} is only read in Lampnote. To keep a copy, copy the file in Explorer.`);
     return false;
   }
   if (isLarge(doc)) {

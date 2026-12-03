@@ -74,7 +74,11 @@ export function overlayOpen(): boolean {
 
 function mount(overlay: HTMLElement, onClose?: () => void): () => void {
   closeCurrent?.();
-  const prev = document.activeElement as HTMLElement | null;
+  // What had the keyboard, looked for inside a view that keeps its parts in a shadow root (a PDF):
+  // the element that holds such a root can not take the keyboard itself, so giving it back there
+  // would leave the keys with nothing, and the first key after Esc would be lost.
+  let prev = document.activeElement as HTMLElement | null;
+  while (prev?.shadowRoot?.activeElement) prev = prev.shadowRoot.activeElement as HTMLElement;
   host.appendChild(overlay);
   const close = () => {
     if (closeCurrent !== close) return;
