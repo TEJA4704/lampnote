@@ -33,6 +33,7 @@ const book = pdf({
     { title: 'Two', page: 4 },
     { title: 'Three', page: 9 },
   ],
+  pictures: [{ page: 0, rect: [380, 420, 120, 80], rgb: [200, 30, 30] }],
 });
 // Lines at y = 740, 718, 696, 674, 652 (PDF units, from the bottom).
 const linkLine = (k) => [68, 740 - k * 22 - 5, 420, 740 - k * 22 + 15];
@@ -263,21 +264,47 @@ try {
   await wait(900);
   const dark = await themed();
   r.note('the viewer\'s bars are in the theme\'s colours, and follow a change of theme', near(light.bar, light.app) && near(dark.bar, dark.app) && light.bar !== dark.bar, { light, dark });
-  const pageBox = await E.onScreen(0, { x: 400, y: 300, width: 4, height: 4 });
-  const paper = await E.pixel(pageBox.x, pageBox.y);
-  r.note('"Pages as printed": the page stays white in a dark theme', paper === '255,255,255', paper);
+  // Page 1 has a picture of one colour (200, 30, 30) at 380..500 x 292..372 from its top-left.
+  const PICTURE = '200,30,30';
+  await view('v.reveal(260)');
+  await wait(500);
+  const spots = async () => {
+    // (While the viewer is being made again there is no page to ask about: not yet, then.)
+    try {
+      const paper = await E.onScreen(0, { x: 545, y: 330, width: 2, height: 2 });
+      const picture = await E.onScreen(0, { x: 440, y: 330, width: 2, height: 2 });
+      if (!paper || !picture) return { paper: 'none', picture: 'none' };
+      return { paper: await E.pixel(paper.x, paper.y), picture: await E.pixel(picture.x, picture.y) };
+    } catch {
+      return { paper: 'none', picture: 'none' };
+    }
+  };
+  /** The page drawn again in other colours: until the paper has the colour wanted. */
+  const pagesIn = async (want) => {
+    let now = await spots();
+    await until(async () => near((now = await spots()).paper, want), 12000, 250);
+    return now;
+  };
+  let seen = await spots();
+  r.note('"Pages as printed": the page stays white in a dark theme, its picture in its own colour', seen.paper === '255,255,255' && near(seen.picture, PICTURE), seen);
+  const placeThen = await E.here();
   await L(() => window.__lampnote.setSetting('pdfTint', 'theme'));
-  await wait(700);
-  const tinted = await E.pixel(pageBox.x, pageBox.y);
-  const bg = await L(() => {
-    const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(getComputedStyle(document.querySelector('.app')).backgroundColor);
-    return m ? `${m[1]},${m[2]},${m[3]}` : '';
-  });
-  r.note('"Pages in the theme\'s colours": the page takes the theme\'s background', near(tinted, bg), `${tinted} (theme ${bg})`);
+  const bg = rgbOf(await L(() => getComputedStyle(document.querySelector('.app')).backgroundColor));
+  seen = await pagesIn(bg);
+  r.note('"Pages in the theme\'s colours": the page takes the theme\'s background', near(seen.paper, bg), `${seen.paper} (theme ${bg})`);
+  r.note('…and the picture on it keeps its own colours', near(seen.picture, PICTURE), seen.picture);
+  r.note('…at the place being read', Math.abs((await E.here()) - placeThen) <= 5 && /^Page 1 of 12/.test(await status()), `${placeThen} → ${await E.here()}`);
+  await L(() => window.__lampnote.setSetting('pdfTint', 'sepia'));
+  seen = await pagesIn('244,236,216');
+  r.note('"Warm pages": a warm paper, the picture as it is', near(seen.paper, '244,236,216') && near(seen.picture, PICTURE), seen);
+  await L(() => window.__lampnote.setSetting('pdfTint', 'dark'));
+  seen = await pagesIn('24,24,26');
+  r.note('"Dark pages": dark paper, the picture as it is (not turned round)', near(seen.paper, '24,24,26') && near(seen.picture, PICTURE), seen);
   await L(() => window.__lampnote.setSetting('pdfTint', 'paper'));
   await L(() => window.__lampnote.setSetting('appearance', 'light'));
-  await wait(700);
-  r.note('…and goes back to white with "Pages as printed"', (await E.pixel(pageBox.x, pageBox.y)) === '255,255,255');
+  seen = await pagesIn('255,255,255');
+  r.note('…and goes back to white with "Pages as printed"', seen.paper === '255,255,255' && near(seen.picture, PICTURE), seen);
+  r.note('the contents and the Outline are still there after the pages were drawn again', ((await view('return v.outline()')) ?? []).length === 3);
 
   // ================= full screen
   await view('v.focus()');

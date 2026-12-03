@@ -267,117 +267,24 @@ index d53852a..06bd25a 100644
 +    });
 +  });
  });
-diff --git a/packages/engine/main/src/index.ts b/packages/engine/main/src/index.ts
-index 4fd6f88..b24bf51 100644
---- a/packages/engine/main/src/index.ts
-+++ b/packages/engine/main/src/index.ts
-@@ -47,7 +47,7 @@ import {
-   type WasmSourceOptions,
-   type WorkerSource,
- } from './wasm-source';
--import type { EngineWorkerInit } from './worker/bootstrap';
-+import type { EngineMemoryOptions, EngineWorkerInit } from './worker/bootstrap';
- import { nextJobId } from './worker/jobIds';
- import type { JobId } from './worker/protocol';
- import { findEngineWorkerFile, prebundledDevWasm } from './worker-files';
-@@ -63,7 +63,7 @@ export type { Transport } from './transport/Transport';
- export { BrowserWorkerTransport } from './transport/BrowserWorkerTransport';
- export { LazyTransport } from './transport/LazyTransport';
- export type { WorkerRequest, WorkerResponse } from './worker/protocol';
--export type { EngineWorkerInit } from './worker/bootstrap';
-+export type { EngineMemoryOptions, EngineWorkerInit } from './worker/bootstrap';
- export { LocalDocumentAnnotationsService } from './document/LocalDocumentAnnotationsService';
- export { LocalDocumentPagesService } from './document/LocalDocumentPagesService';
- export { BrowserImageEncoder } from './render/BrowserImageEncoder';
-@@ -154,6 +154,7 @@ export function createLocalEngineWithWorker(
- function workerBoot(
-   delivery: WorkerSource | undefined,
-   wasmOptions: WasmSourceOptions,
-+  memory?: EngineMemoryOptions,
- ): {
-   spawn: () => Promise<Transport>;
-   lazyOptions: LazyTransportOptions;
-@@ -170,7 +171,7 @@ function workerBoot(
-       !wasmOptions.wasmBinary
-     ) {
-       const ready = resolveWasmSourceAsync(wasmOptions).then((wasm) => {
--        postWorkerInit(delivery, wasm);
-+        postWorkerInit(delivery, wasm, memory);
-         return watchWorkerReady(delivery);
-       });
-       void ready.catch(() => {});
-@@ -179,7 +180,7 @@ function workerBoot(
-         lazyOptions: { onAbandon: () => delivery.terminate() },
-       };
-     }
--    postWorkerInit(delivery, resolveWasmSource(wasmOptions));
-+    postWorkerInit(delivery, resolveWasmSource(wasmOptions), memory);
-     const ready = watchWorkerReady(delivery);
-     // A dormant engine must not surface an unhandled rejection if the worker
-     // init-errors before anything boots; spawn() re-awaits the original.
-@@ -208,7 +209,7 @@ function workerBoot(
-             ? await resolveWasmSourceAsync(wasmOptions)
-             : resolveWasmSource(wasmOptions);
-       const spawned = await createEngineWorker(delivery, configuredUrl);
--      postWorkerInit(spawned.worker, wasm);
-+      postWorkerInit(spawned.worker, wasm, memory);
-       try {
-         const transport = await BrowserWorkerTransport.spawn(spawned.worker);
-         spawned.destroy();
-@@ -242,9 +243,14 @@ function workerBoot(
-   };
- }
- 
--function postWorkerInit(worker: Worker, wasm: ResolvedWasmSource): void {
-+function postWorkerInit(
-+  worker: Worker,
-+  wasm: ResolvedWasmSource,
-+  memory?: EngineMemoryOptions,
-+): void {
-   const init: EngineWorkerInit = { kind: 'init', wasmUrl: wasm.wasmUrl };
-   if (wasm.wasmBinary) init.wasmBinary = wasm.wasmBinary;
-+  if (memory) init.memory = memory;
-   worker.postMessage(init, wasm.wasmBinary ? [wasm.wasmBinary] : []);
- }
- 
-@@ -380,6 +386,15 @@ export interface LocalEngineRecipeOptions extends WasmSourceOptions {
-   defaultFallbackFonts?: boolean;
-   /** WorkerQueue concurrency (default 1). */
-   concurrency?: number;
-+  /**
-+   * What the engine keeps in its memory between jobs: parsed pages (384 MB by
-+   * default) and decoded images (128 MB). The worker's WebAssembly memory grows
-+   * to hold them and is not given back while the worker lives, so an app that
-+   * reads documents of thousands of pages can set them lower, for a smaller
-+   * worker and a little more parsing when a page is come back to. For the
-+   * engine in a worker; an engine in this thread keeps the defaults.
-+   */
-+  memory?: EngineMemoryOptions;
-   /** Custom raster encoder (thumbnails / image export). */
-   imageEncoder?: LocalImageEncoder;
-   /**
-@@ -431,7 +446,7 @@ export interface LocalEngineRecipeOptions extends WasmSourceOptions {
- export function localEngine(options: LocalEngineRecipeOptions = {}): LocalEngine {
-   const boot = runsInThisThread(options)
-     ? { spawn: () => startInlineTransport(options.runtime, options), lazyOptions: {} }
--    : workerBoot(options.worker, options);
-+    : workerBoot(options.worker, options, options.memory);
-   const transport = new LazyTransport(async () => {
-     // Spawn and font fetches run in parallel; nothing queued by the caller can
-     // reach the worker until this factory resolves.
-diff --git a/packages/engine/main/src/worker/bootstrap.ts b/packages/engine/main/src/worker/bootstrap.ts
-index 7e43b2a..8669639 100644
---- a/packages/engine/main/src/worker/bootstrap.ts
-+++ b/packages/engine/main/src/worker/bootstrap.ts
-@@ -25,6 +25,19 @@ import { createPdfRuntime } from '@embedpdf/engine-runtime';
- 
- import type { WorkerRequest } from './protocol';
- 
+diff --git a/packages/engine/main/src/engine-options.ts b/packages/engine/main/src/engine-options.ts
+new file mode 100644
+index 0000000..e1771bf
+--- /dev/null
++++ b/packages/engine/main/src/engine-options.ts
+@@ -0,0 +1,54 @@
++/**
++ * What an embedder may set about the engine host itself, wherever it runs (a worker, or this
++ * thread): how much it keeps in memory between jobs, and the colours it draws pages in. This
++ * module holds only the option types and their mapping onto the host's own options, so the
++ * main thread of a page whose engine runs in a worker imports nothing of the host.
++ */
++
 +/**
 + * How much the engine keeps in its memory between jobs, so that the next job
 + * on the same page is fast. Its WebAssembly memory grows to hold it and is
-+ * never given back while the worker lives, so on documents of thousands of
-+ * pages these set how large the worker gets.
++ * never given back while the engine lives, so on documents of thousands of
++ * pages these set how large it gets.
 + */
 +export interface EngineMemoryOptions {
 +  /** Bytes of parsed pages kept between jobs. Default: 384 MB; 0 keeps none. */
@@ -386,19 +293,270 @@ index 7e43b2a..8669639 100644
 +  decodedImagesBytes?: number;
 +}
 +
++/**
++ * The colours pages are drawn in for the screen, for a dark or a tinted theme: every pixel's
++ * lightness is mapped between `foreground` (what black becomes) and `background` (what white
++ * becomes), each `[red, green, blue]` from 0 to 255. The page's pictures are left exactly as
++ * they are, and a print picture is never recoloured.
++ */
++export interface EnginePageColors {
++  readonly background: readonly [number, number, number];
++  readonly foreground: readonly [number, number, number];
++}
++
++/** The engine host's settings an embedder gives with the engine. */
++export interface EngineHostSettings {
++  memory?: EngineMemoryOptions;
++  pageColors?: EnginePageColors;
++}
++
++/** The engine host's own options for those settings; one left out keeps the host's default. */
++export function hostOptionsOf(settings: EngineHostSettings | undefined): {
++  parsedPageBudgetBytes?: number;
++  decodedImageBudgetBytes?: number;
++  pageColors?: EnginePageColors;
++} {
++  const memory = settings?.memory;
++  return {
++    ...(memory?.parsedPagesBytes !== undefined
++      ? { parsedPageBudgetBytes: memory.parsedPagesBytes }
++      : {}),
++    ...(memory?.decodedImagesBytes !== undefined
++      ? { decodedImageBudgetBytes: memory.decodedImagesBytes }
++      : {}),
++    ...(settings?.pageColors ? { pageColors: settings.pageColors } : {}),
++  };
++}
+diff --git a/packages/engine/main/src/index.ts b/packages/engine/main/src/index.ts
+index 4fd6f88..09f59ad 100644
+--- a/packages/engine/main/src/index.ts
++++ b/packages/engine/main/src/index.ts
+@@ -47,6 +47,7 @@ import {
+   type WasmSourceOptions,
+   type WorkerSource,
+ } from './wasm-source';
++import type { EngineHostSettings, EngineMemoryOptions, EnginePageColors } from './engine-options';
+ import type { EngineWorkerInit } from './worker/bootstrap';
+ import { nextJobId } from './worker/jobIds';
+ import type { JobId } from './worker/protocol';
+@@ -63,6 +64,7 @@ export type { Transport } from './transport/Transport';
+ export { BrowserWorkerTransport } from './transport/BrowserWorkerTransport';
+ export { LazyTransport } from './transport/LazyTransport';
+ export type { WorkerRequest, WorkerResponse } from './worker/protocol';
++export type { EngineHostSettings, EngineMemoryOptions, EnginePageColors } from './engine-options';
+ export type { EngineWorkerInit } from './worker/bootstrap';
+ export { LocalDocumentAnnotationsService } from './document/LocalDocumentAnnotationsService';
+ export { LocalDocumentPagesService } from './document/LocalDocumentPagesService';
+@@ -80,6 +82,10 @@ export type { ResolvedWasmSource, WasmSourceOptions, WorkerSource } from './wasm
+ export interface CreateLocalEngineOptions extends Omit<LocalEngineOptions, 'transport'> {
+   /** Forwarded to @embedpdf/engine-runtime when the runtime is created. */
+   runtime?: CreatePdfRuntimeOptions;
++  /** What the engine keeps in its memory between jobs. See {@link EngineMemoryOptions}. */
++  memory?: EngineMemoryOptions;
++  /** The colours pages are drawn in for the screen. See {@link EnginePageColors}. */
++  pageColors?: EnginePageColors;
+ }
+ 
+ /**
+@@ -90,7 +96,7 @@ export interface CreateLocalEngineOptions extends Omit<LocalEngineOptions, 'tran
+  * first operation, inside the engine's {@link LazyTransport}.
+  */
+ export function createLocalEngine(options: CreateLocalEngineOptions = {}): LocalEngine {
+-  const transport = new LazyTransport(() => startInlineTransport(options.runtime));
++  const transport = new LazyTransport(() => startInlineTransport(options.runtime, {}, options));
+   return LocalEngine.fromTransport({
+     transport,
+     concurrency: options.concurrency,
+@@ -154,6 +160,8 @@ export function createLocalEngineWithWorker(
+ function workerBoot(
+   delivery: WorkerSource | undefined,
+   wasmOptions: WasmSourceOptions,
++  memory?: EngineMemoryOptions,
++  pageColors?: EnginePageColors,
+ ): {
+   spawn: () => Promise<Transport>;
+   lazyOptions: LazyTransportOptions;
+@@ -170,7 +178,7 @@ function workerBoot(
+       !wasmOptions.wasmBinary
+     ) {
+       const ready = resolveWasmSourceAsync(wasmOptions).then((wasm) => {
+-        postWorkerInit(delivery, wasm);
++        postWorkerInit(delivery, wasm, memory, pageColors);
+         return watchWorkerReady(delivery);
+       });
+       void ready.catch(() => {});
+@@ -179,7 +187,7 @@ function workerBoot(
+         lazyOptions: { onAbandon: () => delivery.terminate() },
+       };
+     }
+-    postWorkerInit(delivery, resolveWasmSource(wasmOptions));
++    postWorkerInit(delivery, resolveWasmSource(wasmOptions), memory, pageColors);
+     const ready = watchWorkerReady(delivery);
+     // A dormant engine must not surface an unhandled rejection if the worker
+     // init-errors before anything boots; spawn() re-awaits the original.
+@@ -208,7 +216,7 @@ function workerBoot(
+             ? await resolveWasmSourceAsync(wasmOptions)
+             : resolveWasmSource(wasmOptions);
+       const spawned = await createEngineWorker(delivery, configuredUrl);
+-      postWorkerInit(spawned.worker, wasm);
++      postWorkerInit(spawned.worker, wasm, memory, pageColors);
+       try {
+         const transport = await BrowserWorkerTransport.spawn(spawned.worker);
+         spawned.destroy();
+@@ -242,9 +250,16 @@ function workerBoot(
+   };
+ }
+ 
+-function postWorkerInit(worker: Worker, wasm: ResolvedWasmSource): void {
++function postWorkerInit(
++  worker: Worker,
++  wasm: ResolvedWasmSource,
++  memory?: EngineMemoryOptions,
++  pageColors?: EnginePageColors,
++): void {
+   const init: EngineWorkerInit = { kind: 'init', wasmUrl: wasm.wasmUrl };
+   if (wasm.wasmBinary) init.wasmBinary = wasm.wasmBinary;
++  if (memory) init.memory = memory;
++  if (pageColors) init.pageColors = pageColors;
+   worker.postMessage(init, wasm.wasmBinary ? [wasm.wasmBinary] : []);
+ }
+ 
+@@ -380,6 +395,21 @@ export interface LocalEngineRecipeOptions extends WasmSourceOptions {
+   defaultFallbackFonts?: boolean;
+   /** WorkerQueue concurrency (default 1). */
+   concurrency?: number;
++  /**
++   * What the engine keeps in its memory between jobs: parsed pages (384 MB by
++   * default) and decoded images (128 MB). The worker's WebAssembly memory grows
++   * to hold them and is not given back while the worker lives, so an app that
++   * reads documents of thousands of pages can set them lower, for a smaller
++   * worker and a little more parsing when a page is come back to.
++   */
++  memory?: EngineMemoryOptions;
++  /**
++   * The colours pages are drawn in for the screen, for a dark or a tinted theme: every pixel's
++   * lightness mapped between a foreground and a background colour, the page's pictures left as
++   * they are, print pictures never recoloured. An engine draws in the colours it was made
++   * with: for other colours, make another.
++   */
++  pageColors?: EnginePageColors;
+   /** Custom raster encoder (thumbnails / image export). */
+   imageEncoder?: LocalImageEncoder;
+   /**
+@@ -430,8 +460,8 @@ export interface LocalEngineRecipeOptions extends WasmSourceOptions {
+  */
+ export function localEngine(options: LocalEngineRecipeOptions = {}): LocalEngine {
+   const boot = runsInThisThread(options)
+-    ? { spawn: () => startInlineTransport(options.runtime, options), lazyOptions: {} }
+-    : workerBoot(options.worker, options);
++    ? { spawn: () => startInlineTransport(options.runtime, options, options), lazyOptions: {} }
++    : workerBoot(options.worker, options, options.memory, options.pageColors);
+   const transport = new LazyTransport(async () => {
+     // Spawn and font fetches run in parallel; nothing queued by the caller can
+     // reach the worker until this factory resolves.
+@@ -480,9 +510,13 @@ export function localEngine(options: LocalEngineRecipeOptions = {}): LocalEngine
+ async function startInlineTransport(
+   runtime: CreatePdfRuntimeOptions = {},
+   wasm: WasmSourceOptions = {},
++  host: EngineHostSettings = {},
+ ): Promise<Transport> {
+   const { createInlineTransport } = await import('#inline-transport');
+-  return createInlineTransport(runtime, () => resolveDefaultWasmSource(wasm));
++  return createInlineTransport(runtime, () => resolveDefaultWasmSource(wasm), {
++    memory: host.memory,
++    pageColors: host.pageColors,
++  });
+ }
+ 
+ /**
+diff --git a/packages/engine/main/src/transport/InlineTransport.ts b/packages/engine/main/src/transport/InlineTransport.ts
+index 2287cce..e457b8f 100644
+--- a/packages/engine/main/src/transport/InlineTransport.ts
++++ b/packages/engine/main/src/transport/InlineTransport.ts
+@@ -7,6 +7,7 @@ import {
+ import { WorkerHost } from '@embedpdf/engine-services';
+ 
+ import type { Transport } from './Transport';
++import { hostOptionsOf, type EngineHostSettings } from '../engine-options';
+ import type { ResolvedWasmSource } from '../wasm-source';
+ 
+ /**
+@@ -19,8 +20,9 @@ import type { ResolvedWasmSource } from '../wasm-source';
+ export async function createInlineTransport(
+   options: CreatePdfRuntimeOptions = {},
+   _defaultWasm?: () => Promise<ResolvedWasmSource>,
++  host?: EngineHostSettings,
+ ): Promise<InlineTransport> {
+-  return new InlineTransport(await createPdfRuntime(options));
++  return new InlineTransport(await createPdfRuntime(options), host);
+ }
+ 
+ /**
+@@ -38,11 +40,11 @@ export class InlineTransport implements Transport {
+   private readonly listeners = new Set<(msg: WorkerResponse) => void>();
+   private destroyed = false;
+ 
+-  constructor(runtime: PdfRuntimeModule) {
++  constructor(runtime: PdfRuntimeModule, host?: EngineHostSettings) {
+     // Inline transport has no thread boundary, so the response pack's
+     // `transfer` array is meaningless — we just forward the payload. The
+     // host still produces a WirePack for API parity with the worker entries.
+-    this.host = new WorkerHost(runtime, (pack) => this.deliver(pack.payload));
++    this.host = new WorkerHost(runtime, (pack) => this.deliver(pack.payload), hostOptionsOf(host));
+   }
+ 
+   send(pack: WirePack<WorkerRequest>): void {
+diff --git a/packages/engine/main/src/transport/inline-browser.ts b/packages/engine/main/src/transport/inline-browser.ts
+index ad49473..ade7ef6 100644
+--- a/packages/engine/main/src/transport/inline-browser.ts
++++ b/packages/engine/main/src/transport/inline-browser.ts
+@@ -14,6 +14,7 @@
+ import { createPdfRuntime, type CreatePdfRuntimeOptions } from '@embedpdf/engine-runtime';
+ 
+ import { InlineTransport } from './InlineTransport';
++import type { EngineHostSettings } from '../engine-options';
+ import type { ResolvedWasmSource } from '../wasm-source';
+ 
+ /**
+@@ -27,11 +28,12 @@ declare const loadNodeBuild: () => Promise<typeof import('./InlineTransport')>;
+ export async function createInlineTransport(
+   options: CreatePdfRuntimeOptions = {},
+   defaultWasm?: () => Promise<ResolvedWasmSource>,
++  host?: EngineHostSettings,
+ ): Promise<InlineTransport> {
+-  if (inNode()) return (await loadNodeBuild()).createInlineTransport(options);
++  if (inNode()) return (await loadNodeBuild()).createInlineTransport(options, undefined, host);
+   const located =
+     hasWasm(options) || !defaultWasm ? options : { ...options, ...(await defaultWasm()) };
+-  return new InlineTransport(await createPdfRuntime(located));
++  return new InlineTransport(await createPdfRuntime(located), host);
+ }
+ 
+ /** Whether the options say where the wasm comes from. */
+diff --git a/packages/engine/main/src/worker/bootstrap.ts b/packages/engine/main/src/worker/bootstrap.ts
+index 7e43b2a..589e60a 100644
+--- a/packages/engine/main/src/worker/bootstrap.ts
++++ b/packages/engine/main/src/worker/bootstrap.ts
+@@ -23,6 +23,7 @@ import type { WirePack, WorkerResponse } from '@embedpdf/engine-core/runtime';
+ import { WorkerHost } from '@embedpdf/engine-services';
+ import { createPdfRuntime } from '@embedpdf/engine-runtime';
+ 
++import { hostOptionsOf, type EngineMemoryOptions, type EnginePageColors } from '../engine-options';
+ import type { WorkerRequest } from './protocol';
+ 
  /** The first message every engine worker expects. */
- export interface EngineWorkerInit {
-   kind: 'init';
-@@ -33,6 +46,8 @@ export interface EngineWorkerInit {
+@@ -33,6 +34,10 @@ export interface EngineWorkerInit {
    wasmUrl?: string;
    /** Pre-fetched `embedpdf.wasm` bytes (transferred) — wins over `wasmUrl`. */
    wasmBinary?: ArrayBuffer;
 +  /** What the engine keeps in memory between jobs. Omitted = the defaults. */
 +  memory?: EngineMemoryOptions;
++  /** The colours pages are drawn in for the screen. Omitted = as they are. */
++  pageColors?: EnginePageColors;
  }
  
  /**
-@@ -60,9 +75,13 @@ function boot(scope: DedicatedWorkerGlobalScope, init: EngineWorkerInit): void {
+@@ -60,9 +65,13 @@ function boot(scope: DedicatedWorkerGlobalScope, init: EngineWorkerInit): void {
      // transfer manifest the producing handler declared. We forward both
      // straight to `postMessage`'s second argument so any declared buffers
      // move zero-copy back to the main thread.
@@ -410,33 +568,586 @@ index 7e43b2a..8669639 100644
 +      (pack: WirePack<WorkerResponse>) => {
 +        scope.postMessage(pack.payload, pack.transfer as Transferable[]);
 +      },
-+      hostMemoryOptions(init.memory),
++      hostOptionsOf(init),
 +    );
  
      scope.onmessage = (event: MessageEvent<WorkerRequest>) => {
        host.receive(event.data);
-@@ -74,6 +93,21 @@ function boot(scope: DedicatedWorkerGlobalScope, init: EngineWorkerInit): void {
-   });
- }
- 
-+/** The engine host's options for what `memory` asks; a left-out one keeps the host's default. */
-+export function hostMemoryOptions(memory: EngineMemoryOptions | undefined): {
-+  parsedPageBudgetBytes?: number;
-+  decodedImageBudgetBytes?: number;
-+} {
-+  return {
-+    ...(memory?.parsedPagesBytes !== undefined
-+      ? { parsedPageBudgetBytes: memory.parsedPagesBytes }
-+      : {}),
-+    ...(memory?.decodedImagesBytes !== undefined
-+      ? { decodedImageBudgetBytes: memory.decodedImagesBytes }
-+      : {}),
-+  };
+diff --git a/packages/engine/main/test/page-colors.test.ts b/packages/engine/main/test/page-colors.test.ts
+new file mode 100644
+index 0000000..f13afcc
+--- /dev/null
++++ b/packages/engine/main/test/page-colors.test.ts
+@@ -0,0 +1,193 @@
++/**
++ * Page colours: an engine made with `pageColors` draws every page for the screen in two
++ * colours of the reader's choosing, and leaves the page's pictures exactly as they are.
++ *
++ * Mock-free: the real wasm runtime, pixels read from the rasters. The page has a black and a
++ * grey rectangle, a red picture, and the same picture inside a form; a second page is the
++ * same, turned a quarter (`/Rotate 90`).
++ */
++import { describe, expect, test } from 'vitest';
++import { createLocalEngine } from '../src/index';
++import { pdf } from './helpers/miniPdf';
++
++const stream = (dict: string, body: string) =>
++  `<< ${dict} /Length ${body.length} >>\nstream\n${body}\nendstream`;
++
++// Page space is 200 x 200 points. In PDF coordinates (y up):
++//   black 20..60 x 150..180, grey 80..120 x 150..180,
++//   the picture 20..60 x 60..100, the picture in the form 120..160 x 60..100.
++const CONTENT = [
++  '0 g 20 150 40 30 re f',
++  '0.5 g 80 150 40 30 re f',
++  'q 40 0 0 40 20 60 cm /Im Do Q',
++  'q 1 0 0 1 100 0 cm /Fm Do Q',
++].join('\n');
++const RESOURCES = '/Resources << /XObject << /Im 5 0 R /Fm 6 0 R >> >>';
++const DOCUMENT = pdf({
++  1: '<< /Type /Catalog /Pages 2 0 R >>',
++  2: '<< /Type /Pages /Kids [3 0 R 7 0 R] /Count 2 >>',
++  3: `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] ${RESOURCES} /Contents 4 0 R >>`,
++  4: stream('', CONTENT),
++  5: stream(
++    '/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8',
++    '\xff\x00\x00',
++  ),
++  6: stream(
++    '/Type /XObject /Subtype /Form /BBox [0 0 200 200] /Resources << /XObject << /Im 5 0 R >> >>',
++    'q 40 0 0 40 20 60 cm /Im Do Q',
++  ),
++  7: `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Rotate 90 ${RESOURCES} /Contents 4 0 R >>`,
++});
++
++const BACKGROUND = [16, 24, 40] as const;
++const FOREGROUND = [220, 230, 240] as const;
++const RED = [255, 0, 0] as const;
++const SCALE = 2;
++
++interface Raster {
++  width: number;
++  height: number;
++  data: ArrayBuffer;
++  transform: { pageToPixels(point: { x: number; y: number }): { x: number; y: number } };
 +}
 +
- /**
-  * What `createPdfRuntime` receives: exactly what the main thread decided —
-  * a URL (the Emscripten glue fetches and compiles it streaming) or bytes.
++const pixelAt = (raster: Raster, point: { x: number; y: number }): number[] => {
++  const { x, y } = raster.transform.pageToPixels(point);
++  const at = (Math.floor(y) * raster.width + Math.floor(x)) * 4;
++  return [...new Uint8Array(raster.data, at, 3)];
++};
++const near = (pixel: readonly number[], color: readonly number[], by = 2): boolean =>
++  pixel.every((part, i) => Math.abs(part - color[i]!) <= by);
++const count = (raster: Raster, color: readonly number[], by = 0): number => {
++  const data = new Uint8Array(raster.data);
++  let found = 0;
++  for (let at = 0; at < data.length; at += 4) {
++    if (
++      Math.abs(data[at]! - color[0]!) <= by &&
++      Math.abs(data[at + 1]! - color[1]!) <= by &&
++      Math.abs(data[at + 2]! - color[2]!) <= by
++    ) {
++      found++;
++    }
++  }
++  return found;
++};
++
++async function withDocument<T>(
++  pageColors: { background: readonly number[]; foreground: readonly number[] } | undefined,
++  run: (pages: { render: { raw(options?: object): Promise<Raster> } }[]) => Promise<T>,
++): Promise<T> {
++  const engine = createLocalEngine({
++    runtime: { prefer: 'wasm' },
++    ...(pageColors
++      ? {
++          pageColors: pageColors as {
++            background: readonly [number, number, number];
++            foreground: readonly [number, number, number];
++          },
++        }
++      : {}),
++  });
++  try {
++    const doc = await engine.open({ kind: 'bytes', id: 'page-colors', bytes: DOCUMENT.slice() });
++    const { pages } = await doc.pages.list();
++    const result = await run(
++      pages.map((page) => doc.page(page.ref) as unknown as { render: { raw(): Promise<Raster> } }),
++    );
++    await doc.close();
++    return result;
++  } finally {
++    await engine.destroy();
++  }
++}
++
++/** Display space is from the top-left corner, y down: PDF y 150..180 is display y 20..50. */
++const SPOTS = {
++  paper: { x: 180, y: 180 },
++  black: { x: 40, y: 35 },
++  grey: { x: 100, y: 35 },
++  picture: { x: 40, y: 120 },
++  pictureInForm: { x: 140, y: 120 },
++};
++const viewport = { kind: 'scale', scale: SCALE } as const;
++/** Two pictures of 40 x 40 points. */
++const PICTURE_PIXELS = 2 * 40 * 40 * SCALE * SCALE;
++
++describe('page colours', () => {
++  test('without them a page is drawn as it is', async () => {
++    await withDocument(undefined, async ([page]) => {
++      const raster = await page!.render.raw({ viewport });
++      expect(pixelAt(raster, SPOTS.paper)).toEqual([255, 255, 255]);
++      expect(pixelAt(raster, SPOTS.black)).toEqual([0, 0, 0]);
++      expect(near(pixelAt(raster, SPOTS.picture), RED)).toBe(true);
++    });
++  });
++
++  test('white becomes the background, black the foreground, grey what lies between', async () => {
++    await withDocument({ background: BACKGROUND, foreground: FOREGROUND }, async ([page]) => {
++      const raster = await page!.render.raw({ viewport });
++      expect(pixelAt(raster, SPOTS.paper)).toEqual([...BACKGROUND]);
++      expect(pixelAt(raster, SPOTS.black)).toEqual([...FOREGROUND]);
++      const middle = FOREGROUND.map((from, i) => from + ((BACKGROUND[i]! - from) * 128) / 255);
++      expect(near(pixelAt(raster, SPOTS.grey), middle, 3)).toBe(true);
++      expect(count(raster, [255, 255, 255])).toBe(0);
++    });
++  });
++
++  test("the page's pictures are left as they are, the one inside a form too", async () => {
++    await withDocument({ background: BACKGROUND, foreground: FOREGROUND }, async ([page]) => {
++      const raster = await page!.render.raw({ viewport });
++      expect(near(pixelAt(raster, SPOTS.picture), RED)).toBe(true);
++      expect(near(pixelAt(raster, SPOTS.pictureInForm), RED)).toBe(true);
++      const red = count(raster, RED, 2);
++      expect(red).toBeGreaterThan(PICTURE_PIXELS * 0.95);
++      expect(red).toBeLessThan(PICTURE_PIXELS * 1.05);
++    });
++  });
++
++  test('on a page turned in the file, and in a view turned by the reader, the same holds', async () => {
++    await withDocument(
++      { background: BACKGROUND, foreground: FOREGROUND },
++      async ([page, turned]) => {
++        for (const raster of [
++          await turned!.render.raw({ viewport }),
++          await page!.render.raw({ viewport, rotation: 90 }),
++          await turned!.render.raw({ viewport, rotation: 270 }),
++        ]) {
++          const red = count(raster, RED, 2);
++          expect(red).toBeGreaterThan(PICTURE_PIXELS * 0.95);
++          expect(red).toBeLessThan(PICTURE_PIXELS * 1.05);
++          expect(count(raster, [255, 255, 255])).toBe(0);
++          expect(count(raster, BACKGROUND)).toBeGreaterThan(raster.width * raster.height * 0.7);
++          expect(count(raster, FOREGROUND)).toBeGreaterThan(40 * 30 * SCALE * SCALE * 0.9);
++        }
++      },
++    );
++  });
++
++  test('a tile of the page keeps the part of a picture it shows', async () => {
++    await withDocument({ background: BACKGROUND, foreground: FOREGROUND }, async ([page]) => {
++      // Display x 30..90, y 90..150: the right three quarters of the first picture (30..60 x 100..140).
++      const raster = await page!.render.raw({
++        viewport: { kind: 'scale', scale: 3 },
++        target: { kind: 'rect', rect: { x: 30, y: 90, width: 60, height: 60 } },
++      });
++      const expected = 30 * 40 * 3 * 3;
++      const red = count(raster, RED, 2);
++      expect(red).toBeGreaterThan(expected * 0.95);
++      expect(red).toBeLessThan(expected * 1.05);
++      expect(count(raster, [255, 255, 255])).toBe(0);
++    });
++  });
++
++  test('a print picture is the page as printed', async () => {
++    await withDocument({ background: BACKGROUND, foreground: FOREGROUND }, async ([page]) => {
++      const raster = await page!.render.raw({
++        usage: 'print',
++        viewport: { kind: 'dpi', dpi: 150 },
++      });
++      expect(count(raster, [255, 255, 255])).toBeGreaterThan(raster.width * raster.height * 0.7);
++      expect(count(raster, BACKGROUND)).toBe(0);
++    });
++  });
++});
+diff --git a/packages/engine/services/src/features/render/PageRenderReader.ts b/packages/engine/services/src/features/render/PageRenderReader.ts
+index 44ac364..ce7f3f9 100644
+--- a/packages/engine/services/src/features/render/PageRenderReader.ts
++++ b/packages/engine/services/src/features/render/PageRenderReader.ts
+@@ -15,7 +15,8 @@ import {
+ } from '@embedpdf/engine-core/runtime';
+ import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
+ 
+-import { FPDF_REVERSE_BYTE_ORDER, rasterizeAsync, readPageBox } from './deviceRaster';
++import { FPDF_REVERSE_BYTE_ORDER, rasterMatrix, rasterizeAsync, readPageBox } from './deviceRaster';
++import { picturesOf, recolorRaster, type PageColors } from './pageColors';
+ import type { DocumentSession } from '../../document-session/DocumentSession';
+ import { throwIfAborted } from '../../shared/abort';
+ import type { Slices } from '../../shared/slices';
+@@ -36,6 +37,8 @@ export class PageRenderReader {
+   constructor(
+     private readonly runtime: PdfRuntimeModule,
+     private readonly session: DocumentSession,
++    /** The colours pages are shown in (see {@link PageColors}); `null` draws them as they are. */
++    private readonly colors: PageColors | null = null,
+   ) {}
+ 
+   /**
+@@ -115,6 +118,16 @@ export class PageRenderReader {
+           `failed to render page object ${pageObjectNumber}`,
+         );
+       }
++      // In the reader's colours, the page's pictures left as they are. A print picture is the
++      // page as printed, and a transparent one is laid over something else: neither is touched.
++      if (this.colors && !print && options.background !== 'transparent') {
++        recolorRaster(
++          raster,
++          this.colors,
++          rasterMatrix(target, page, rotation, raster.width, raster.height),
++          picturesOf(this.runtime, this.session, pageObjectNumber, pagePtr),
++        );
++      }
+       return { raster, area: target };
+     } finally {
+       pool.release(pageObjectNumber);
+diff --git a/packages/engine/services/src/features/render/deviceRaster.ts b/packages/engine/services/src/features/render/deviceRaster.ts
+index 4c39730..2bfd1a3 100644
+--- a/packages/engine/services/src/features/render/deviceRaster.ts
++++ b/packages/engine/services/src/features/render/deviceRaster.ts
+@@ -217,6 +217,25 @@ function allocateRaster(
+  * in PDF user space, as annotation rects and render targets are, is placed
+  * relative to it.
+  */
++/**
++ * The matrix a raster of `rect` was drawn with: the page's display space (points from the page
++ * box's top-left corner, y down) to the raster's pixels. What {@link rasterize} gives PDFium.
++ */
++export function rasterMatrix(
++  rect: PdfRect,
++  page: PdfRect,
++  rotation: PdfRotation,
++  width: number,
++  height: number,
++): PageRenderMatrix {
++  return renderMatrix(
++    pageBoxOfDisplayRect(pdfRectToDisplayRect(rect, page)),
++    rotation,
++    width,
++    height,
++  );
++}
++
+ export function readPageBox(runtime: PdfRuntimeModule, pagePtr: Ptr): PdfRect {
+   const { fn, mem } = runtime;
+   const box = withScratch(mem, 16, (ptr) =>
+diff --git a/packages/engine/services/src/features/render/index.ts b/packages/engine/services/src/features/render/index.ts
+index 94ad730..843dae7 100644
+--- a/packages/engine/services/src/features/render/index.ts
++++ b/packages/engine/services/src/features/render/index.ts
+@@ -1,4 +1,6 @@
+ export { PageRenderReader } from './PageRenderReader';
++export { isPageColors, picturesOf, recolorRaster } from './pageColors';
++export type { PageColors, PictureQuad } from './pageColors';
+ 
+ // Temporary compatibility alias while downstream code moves to the clearer name.
+ export { PageRenderReader as PageRasterReader } from './PageRenderReader';
+diff --git a/packages/engine/services/src/features/render/pageColors.ts b/packages/engine/services/src/features/render/pageColors.ts
+new file mode 100644
+index 0000000..82ad5fb
+--- /dev/null
++++ b/packages/engine/services/src/features/render/pageColors.ts
+@@ -0,0 +1,240 @@
++import type { PageRaster, PageRenderMatrix } from '@embedpdf/engine-core/runtime';
++import type { PdfRuntimeModule, Ptr } from '@embedpdf/engine-runtime';
++
++import { withScratchN } from '../../runtime/memory/scratch';
++import { F32_BYTES, I32_BYTES, MATRIXF_BYTES } from '../../runtime/memory/structs';
++
++/**
++ * Page colours: a page drawn in two colours of the reader's choosing, for a
++ * dark or a tinted theme. Every pixel's lightness is mapped onto the line
++ * from `foreground` (what black becomes) to `background` (what white
++ * becomes), so text, lines and fills keep their contrast with each other.
++ * The page's pictures (its image objects) are left exactly as they are: a
++ * photograph in two colours is no longer the photograph.
++ *
++ * It is done on the picture's pixels, after PDFium has drawn them, in the
++ * thread that drew them: nothing in the PDF is changed, and a print picture
++ * is never recoloured.
++ */
++export interface PageColors {
++  /** What white becomes: red, green and blue, each 0 to 255. */
++  readonly background: readonly [number, number, number];
++  /** What black becomes: red, green and blue, each 0 to 255. */
++  readonly foreground: readonly [number, number, number];
++}
++
++/** A picture's four corners in the page's display space: points from the page box's top-left corner, y down. */
++export type PictureQuad = readonly [number, number, number, number, number, number, number, number];
++
++const FPDF_PAGEOBJ_IMAGE = 3;
++const FPDF_PAGEOBJ_FORM = 5;
++/** Forms inside forms are followed this deep; a picture deeper than that is recoloured with the rest. */
++const MAX_FORM_DEPTH = 6;
++/** Objects looked at on one page; a page with more keeps the pictures found until then. */
++const MAX_OBJECTS = 250_000;
++/**
++ * `FPDF_PageToDevice` answers in whole device units. The page is mapped onto
++ * a box this many times its size, so a corner is known to a 32nd of a point.
++ */
++const DEVICE_UNITS_PER_POINT = 32;
++
++type Matrix = readonly [number, number, number, number, number, number];
++const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
++
++/** `outer` after `inner`: a point goes through `inner` first. */
++const concat = (inner: Matrix, outer: Matrix): Matrix => [
++  inner[0] * outer[0] + inner[1] * outer[2],
++  inner[0] * outer[1] + inner[1] * outer[3],
++  inner[2] * outer[0] + inner[3] * outer[2],
++  inner[2] * outer[1] + inner[3] * outer[3],
++  inner[4] * outer[0] + inner[5] * outer[2] + outer[4],
++  inner[4] * outer[1] + inner[5] * outer[3] + outer[5],
++];
++
++interface PagePictures {
++  readonly pagePtr: Ptr;
++  readonly objectCount: number;
++  readonly quads: readonly PictureQuad[];
++}
++
++/**
++ * Per owner (a document session), per page: its pictures as last read. A
++ * page is drawn many times (tiles, zoom levels), and its pictures are the
++ * same until the page is parsed again, which gives it a new pointer.
++ */
++const cache = new WeakMap<object, Map<number, PagePictures>>();
++
++/**
++ * Where the pictures of a parsed page are, in its display space. `owner` and
++ * `pageObjectNumber` key what is remembered between pictures of the same page.
++ */
++export function picturesOf(
++  runtime: PdfRuntimeModule,
++  owner: object,
++  pageObjectNumber: number,
++  pagePtr: Ptr,
++): readonly PictureQuad[] {
++  const { fn } = runtime;
++  const objectCount = fn.FPDFPage_CountObjects(pagePtr);
++  let pages = cache.get(owner);
++  if (!pages) cache.set(owner, (pages = new Map()));
++  const known = pages.get(pageObjectNumber);
++  if (known && known.pagePtr === pagePtr && known.objectCount === objectCount) return known.quads;
++  const quads = readPictures(runtime, pagePtr, objectCount);
++  pages.set(pageObjectNumber, { pagePtr, objectCount, quads });
++  return quads;
++}
++
++function readPictures(
++  runtime: PdfRuntimeModule,
++  pagePtr: Ptr,
++  objectCount: number,
++): readonly PictureQuad[] {
++  const { fn, mem } = runtime;
++  const quads: PictureQuad[] = [];
++  if (objectCount <= 0) return quads;
++  const width = Math.max(1, Math.round(fn.FPDF_GetPageWidthF(pagePtr) * DEVICE_UNITS_PER_POINT));
++  const height = Math.max(1, Math.round(fn.FPDF_GetPageHeightF(pagePtr) * DEVICE_UNITS_PER_POINT));
++  let seen = 0;
++
++  withScratchN(
++    mem,
++    [F32_BYTES, F32_BYTES, F32_BYTES, F32_BYTES, MATRIXF_BYTES, I32_BYTES, I32_BYTES],
++    ([leftPtr, bottomPtr, rightPtr, topPtr, matrixPtr, xPtr, yPtr]) => {
++      /** A point of the page's own space, in its display space. */
++      const toDisplay = (x: number, y: number): [number, number] | null => {
++        if (!fn.FPDF_PageToDevice(pagePtr, 0, 0, width, height, 0, x, y, xPtr, yPtr)) return null;
++        return [
++          Number(mem.peek(xPtr, 'i32')) / DEVICE_UNITS_PER_POINT,
++          Number(mem.peek(yPtr, 'i32')) / DEVICE_UNITS_PER_POINT,
++        ];
++      };
++      const matrixOf = (objectPtr: Ptr): Matrix | null => {
++        if (!fn.FPDFPageObj_GetMatrix(objectPtr, matrixPtr)) return null;
++        return [0, 1, 2, 3, 4, 5].map((i) =>
++          Number(mem.peek(matrixPtr, 'f32', i * F32_BYTES)),
++        ) as unknown as Matrix;
++      };
++      /** An object's box, which is in the space of what holds it, as a quad of the page's display space. */
++      const quadOf = (objectPtr: Ptr, toPage: Matrix): PictureQuad | null => {
++        if (!fn.FPDFPageObj_GetBounds(objectPtr, leftPtr, bottomPtr, rightPtr, topPtr)) return null;
++        const left = Number(mem.peek(leftPtr, 'f32'));
++        const bottom = Number(mem.peek(bottomPtr, 'f32'));
++        const right = Number(mem.peek(rightPtr, 'f32'));
++        const top = Number(mem.peek(topPtr, 'f32'));
++        const quad: number[] = [];
++        for (const [x, y] of [
++          [left, bottom],
++          [right, bottom],
++          [right, top],
++          [left, top],
++        ] as const) {
++          const point = toDisplay(
++            x * toPage[0] + y * toPage[2] + toPage[4],
++            x * toPage[1] + y * toPage[3] + toPage[5],
++          );
++          if (!point) return null;
++          quad.push(point[0], point[1]);
++        }
++        return quad as unknown as PictureQuad;
++      };
++      const visit = (objectPtr: Ptr, toPage: Matrix, depth: number): void => {
++        if (!objectPtr || seen++ >= MAX_OBJECTS) return;
++        const type = fn.FPDFPageObj_GetType(objectPtr);
++        if (type === FPDF_PAGEOBJ_IMAGE) {
++          const quad = quadOf(objectPtr, toPage);
++          if (quad) quads.push(quad);
++          return;
++        }
++        if (type !== FPDF_PAGEOBJ_FORM || depth >= MAX_FORM_DEPTH) return;
++        const own = matrixOf(objectPtr);
++        if (!own) return;
++        const inner = concat(own, toPage);
++        const count = fn.FPDFFormObj_CountObjects(objectPtr);
++        for (let i = 0; i < count && seen < MAX_OBJECTS; i++) {
++          visit(fn.FPDFFormObj_GetObject(objectPtr, i), inner, depth + 1);
++        }
++      };
++      for (let i = 0; i < objectCount && seen < MAX_OBJECTS; i++) {
++        visit(fn.FPDFPage_GetObject(pagePtr, i), IDENTITY, 0);
++      }
++    },
++  );
++  return quads;
++}
++
++/**
++ * Recolour a picture of a page in place, leaving the page's pictures as they
++ * are. `matrix` is the one the picture was drawn with (display space to
++ * pixels), `quads` the page's pictures in display space.
++ */
++export function recolorRaster(
++  raster: PageRaster,
++  colors: PageColors,
++  matrix: PageRenderMatrix,
++  quads: readonly PictureQuad[],
++): void {
++  const { width, height, stride } = raster;
++  const data = new Uint8Array(raster.data);
++
++  // The pictures' boxes on this raster: 1 where a pixel stays as drawn.
++  let keep: Uint8Array | null = null;
++  for (const quad of quads) {
++    let left = Infinity;
++    let top = Infinity;
++    let right = -Infinity;
++    let bottom = -Infinity;
++    for (let i = 0; i < 8; i += 2) {
++      const x = quad[i] * matrix[0] + quad[i + 1] * matrix[2] + matrix[4];
++      const y = quad[i] * matrix[1] + quad[i + 1] * matrix[3] + matrix[5];
++      left = Math.min(left, x);
++      right = Math.max(right, x);
++      top = Math.min(top, y);
++      bottom = Math.max(bottom, y);
++    }
++    const x0 = Math.max(0, Math.floor(left));
++    const y0 = Math.max(0, Math.floor(top));
++    const x1 = Math.min(width, Math.ceil(right));
++    const y1 = Math.min(height, Math.ceil(bottom));
++    if (!(x1 > x0 && y1 > y0)) continue;
++    keep ??= new Uint8Array(width * height);
++    for (let y = y0; y < y1; y++) keep.fill(1, y * width + x0, y * width + x1);
++  }
++
++  // Lightness (0 to 255) to each channel of the line from foreground to background.
++  const tables = [0, 1, 2].map((channel) => {
++    const table = new Uint8Array(256);
++    const from = clampByte(colors.foreground[channel]);
++    const to = clampByte(colors.background[channel]);
++    for (let light = 0; light < 256; light++) {
++      table[light] = Math.round(from + ((to - from) * light) / 255);
++    }
++    return table;
++  });
++  const [red, green, blue] = tables;
++
++  for (let y = 0; y < height; y++) {
++    let at = y * stride;
++    const row = y * width;
++    for (let x = 0; x < width; x++, at += 4) {
++      if (keep !== null && keep[row + x] === 1) continue;
++      // Rec. 709 weights, as 8-bit fractions that add up to 256.
++      const light = (data[at] * 54 + data[at + 1] * 183 + data[at + 2] * 19) >> 8;
++      data[at] = red[light];
++      data[at + 1] = green[light];
++      data[at + 2] = blue[light];
++    }
++  }
++}
++
++const clampByte = (value: number): number =>
++  Number.isFinite(value) ? Math.max(0, Math.min(255, Math.round(value))) : 0;
++
++/** Whether `value` is usable page colours: two colours of three numbers each. */
++export function isPageColors(value: unknown): value is PageColors {
++  const isColor = (color: unknown): boolean =>
++    Array.isArray(color) && color.length === 3 && color.every((part) => Number.isFinite(part));
++  if (typeof value !== 'object' || value === null) return false;
++  const colors = value as { background?: unknown; foreground?: unknown };
++  return isColor(colors.background) && isColor(colors.foreground);
++}
+diff --git a/packages/engine/services/src/worker-host/WorkerHost.ts b/packages/engine/services/src/worker-host/WorkerHost.ts
+index ab27d4d..010d44f 100644
+--- a/packages/engine/services/src/worker-host/WorkerHost.ts
++++ b/packages/engine/services/src/worker-host/WorkerHost.ts
+@@ -193,7 +193,7 @@ import {
+ } from '../features/pages';
+ import { PieceInfoAccessor } from '../features/pieceinfo';
+ import { RedactionApplier } from '../features/redaction';
+-import { PageRenderReader } from '../features/render';
++import { PageRenderReader, type PageColors } from '../features/render';
+ import { DocumentSaver } from '../features/save';
+ import { SearchReader } from '../features/search';
+ import { SecurityReader } from '../features/security';
+@@ -254,6 +254,13 @@ export interface WorkerHostOptions {
+    * {@link DEFAULT_PAGE_RESIDENCY_POLICY}'s; 0 keeps none.
+    */
+   parsedPageBudgetBytes?: number;
++  /**
++   * The colours pages are drawn in for the screen: each pixel's lightness mapped between a
++   * foreground and a background colour, the page's pictures left as they are (see
++   * {@link PageColors}). Print pictures are never recoloured. Left out, pages are drawn as
++   * they are.
++   */
++  pageColors?: PageColors | null;
+   /**
+    * Milliseconds a job's PDFium work runs (a page render, a page load, a loop
+    * over glyphs or annotations) before it lets this thread receive messages,
+@@ -1964,7 +1971,7 @@ export class WorkerHost {
+     signal: AbortSignal,
+   ): Promise<WirePack<WorkerResultPayload<PdfCoordinates>>> {
+     const session = this.requireSession(req);
+-    const reader = new PageRenderReader(this.runtime, session);
++    const reader = new PageRenderReader(this.runtime, session, this.options.pageColors ?? null);
+     const { raster, area } = await reader.render(
+       session.resolvePageRef(req.page).pageObjectNumber,
+       req.options ?? {},
+@@ -2274,7 +2281,11 @@ export class WorkerHost {
+       }
+       // No session carried this document to the boundary, so the target
+       // converts here, on the page it opened.
+-      const { raster } = await new PageRenderReader(this.runtime, session).render(
++      const { raster } = await new PageRenderReader(
++        this.runtime,
++        session,
++        this.options.pageColors ?? null,
++      ).render(
+         page.ref.objectNumber,
+         renderOptionsInFileSpace(req.options ?? {}, () => page.pdfCropBox),
+         signal,
 diff --git a/packages/framework/angular/selection/src/selection-layer.ts b/packages/framework/angular/selection/src/selection-layer.ts
 index a39d95b..aa23849 100644
 --- a/packages/framework/angular/selection/src/selection-layer.ts

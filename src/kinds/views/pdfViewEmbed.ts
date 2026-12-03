@@ -115,29 +115,33 @@ export function createEmbedPdfView(doc: Doc): RichView {
   }
 
   // The page's colours, from Lampnote's own choice (pdfTint): as printed, warm, dark, or the
-  // theme's two colours. The page pictures are coloured after they are drawn, by a filter put
-  // inside the viewer's own (open) shadow root: "the theme's colours" maps the page's lightness
-  // onto the theme's text colour (dark parts) and background (light parts).
-  function applyPageColours() {
-    const sr: ShadowRoot | null = element?.shadowRoot ?? null;
-    if (!sr) return;
-    sr.querySelector('#lampnote-page-colours')?.remove();
+  // theme's two colours. The engine draws them (Lampnote's change to EmbedPDF: `pageColors`):
+  // the lightness of the page is mapped between a text colour and a background, and the page's
+  // pictures are left exactly as they are. An engine draws in the colours it was made with, so
+  // other colours mean the viewer is made again, at the same place.
+  type Rgb = [number, number, number];
+  function pageColoursNow(): { background: Rgb; foreground: Rgb } | null {
     const tint = settings.pdfTint;
-    if (tint === 'paper') return;
+    if (tint === 'paper') return null;
+    if (tint === 'dark') return { background: [24, 24, 26], foreground: [232, 232, 232] };
+    if (tint === 'sepia') return { background: [244, 236, 216], foreground: [62, 47, 33] };
     const c = probeColours({ fg: '--text', bg: '--bg' });
-    const rgb = (s: string) => (/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)/.exec(s)?.slice(1, 4).map((v) => Number(v) / 255) ?? [0, 0, 0]) as number[];
-    const fg = rgb(c.fg);
-    const bg = rgb(c.bg);
-    const css = tint === 'theme' ? 'filter: url(#lampnote-duotone);' : tint === 'dark' ? 'filter: invert(0.9) hue-rotate(180deg);' : 'filter: sepia(0.35) brightness(0.97);';
-    const box = document.createElement('div');
-    box.id = 'lampnote-page-colours';
-    box.innerHTML =
-      `<style>img[src^="blob:"] { ${css} }</style>` +
-      `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="lampnote-duotone" color-interpolation-filters="sRGB">` +
-      `<feColorMatrix type="matrix" values="0.2126 0.7152 0.0722 0 0 0.2126 0.7152 0.0722 0 0 0.2126 0.7152 0.0722 0 0 0 0 0 1 0"/>` +
-      `<feComponentTransfer><feFuncR type="table" tableValues="${fg[0]} ${bg[0]}"/><feFuncG type="table" tableValues="${fg[1]} ${bg[1]}"/><feFuncB type="table" tableValues="${fg[2]} ${bg[2]}"/></feComponentTransfer>` +
-      `</filter></svg>`;
-    sr.append(box);
+    const rgb = (s: string) => (/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)/.exec(s)?.slice(1, 4).map((v) => Math.round(Number(v))) ?? [0, 0, 0]) as Rgb;
+    return { background: rgb(c.bg), foreground: rgb(c.fg) };
+  }
+  const keyOf = (c: ReturnType<typeof pageColoursNow>) => (c ? c.background.join(',') + '/' + c.foreground.join(',') : '');
+  let shownColours = ''; // the colours the engine now running draws in
+  /** The pages in the colours now chosen, if they are not already. */
+  function applyPageColours() {
+    if (!element || destroyed) return;
+    if (keyOf(pageColoursNow()) === shownColours) return;
+    // Changes not saved yet live in the viewer that would be made again: they are kept, and
+    // the pages take the colours when they are saved (see reopen()).
+    if (changed) {
+      toast('The pages take the new colours once your changes are saved (or undone).');
+      return;
+    }
+    void reopen();
   }
   function coloursMenu() {
     const r = host.getBoundingClientRect();
@@ -278,8 +282,15 @@ export function createEmbedPdfView(doc: Doc): RichView {
     pendingPlace = hereNow();
     blackedOut = false;
     try {
-      // The viewer closes the document it has and opens this one, in the same engine.
-      element.src = await sourceOf();
+      const src = await sourceOf();
+      if (keyOf(pageColoursNow()) !== shownColours) {
+        // Other page colours: the viewer is made again, with an engine that draws in them.
+        docId = null;
+        element.config = { ...baseConfig(), src, onReady: wire };
+      } else {
+        // The viewer closes the document it has and opens this one, in the same engine.
+        element.src = src;
+      }
     } catch (err) {
       showProblem(plainError(err));
     }
@@ -488,6 +499,9 @@ export function createEmbedPdfView(doc: Doc): RichView {
 
   // ---- the viewer ----
   function baseConfig(): any {
+    // (What the engine about to be made draws in is noted as it is made.)
+    const colours = pageColoursNow();
+    shownColours = keyOf(colours);
     return {
       theme: themeOf(),
       // Everything EmbedPDF can do is on. Its own Open and its own tabs are off: files are
@@ -495,7 +509,7 @@ export function createEmbedPdfView(doc: Doc): RichView {
       features: { measurement: true, redaction: true, snapshots: true, 'forms.building': true, 'documents.open': false, 'documents.tabs': false, ...((window as any).__lampnoteFeatures ?? {}) },
       warnBeforeLeaving: false,
       locale: 'en',
-      engine: { memory: (window as any).__lampnoteEngineMemory ?? ENGINE_MEMORY },
+      engine: { memory: (window as any).__lampnoteEngineMemory ?? ENGINE_MEMORY, ...(colours ? { pageColors: colours } : {}) },
       plugins: {
         stage: { scrollChaining: false },
         // A PDF's own scripts never run in Lampnote (they are off by default; said here too).
@@ -534,7 +548,6 @@ export function createEmbedPdfView(doc: Doc): RichView {
     stops.forEach((f) => f());
     stops = [];
     const keep = (f: unknown) => typeof f === 'function' && stops.push(f as () => void);
-    applyPageColours();
     keep(
       v.documents.onOpened(({ documentId }: any) => {
         docId = documentId;

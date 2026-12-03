@@ -145,7 +145,9 @@ export function cb7(pages, dir) {
  * `openJs`: a script to run on opening (it must never run). `fields`: text fields to fill in,
  * [{ page, name, rect, value }], with a script on each that must never run either.
  */
-export function pdf({ pages, outline = [], links = [], openJs = null, fields = [] }) {
+// `pictures`: [{ page, rect: [x, y, width, height], rgb: [r, g, b] }], each a picture of one
+// colour (an image of one pixel, stretched), in PDF units from the bottom-left corner.
+export function pdf({ pages, outline = [], links = [], openJs = null, fields = [], pictures = [] }) {
   const objs = [];
   const add = (s) => (objs.push(s), objs.length);
   const catalog = add('');
@@ -155,7 +157,11 @@ export function pdf({ pages, outline = [], links = [], openJs = null, fields = [
   const fieldIds = [];
   pages.forEach((lines, i) => {
     const text = lines.map((l, k) => `BT /F1 14 Tf 72 ${740 - k * 22} Td (${l.replace(/[()\\]/g, (m) => '\\' + m)}) Tj ET`).join('\n');
-    const content = add(`<< /Length ${Buffer.byteLength(text)} >>\nstream\n${text}\nendstream`);
+    const pics = pictures
+      .filter((p) => p.page === i)
+      .map((p) => ({ ...p, id: add(`<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length 7 >>\nstream\n${p.rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}>\nendstream`) }));
+    const drawn = [text, ...pics.map((p, k) => `q ${p.rect[2]} 0 0 ${p.rect[3]} ${p.rect[0]} ${p.rect[1]} cm /Im${k} Do Q`)].join('\n');
+    const content = add(`<< /Length ${Buffer.byteLength(drawn)} >>\nstream\n${drawn}\nendstream`);
     const annots = links
       .filter((l) => l.page === i)
       .map((l) => {
@@ -168,7 +174,7 @@ export function pdf({ pages, outline = [], links = [], openJs = null, fields = [
       annots.push(w);
       fieldIds.push(w);
     }
-    const id = add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${content} 0 R${annots.length ? ` /Annots [${annots.map((a) => `${a} 0 R`).join(' ')}]` : ''} >>`);
+    const id = add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${font} 0 R >>${pics.length ? ` /XObject << ${pics.map((p, k) => `/Im${k} ${p.id} 0 R`).join(' ')} >>` : ''} >> /Contents ${content} 0 R${annots.length ? ` /Annots [${annots.map((a) => `${a} 0 R`).join(' ')}]` : ''} >>`);
     pageIds.push(id);
   });
   let outlinesRef = '';
