@@ -458,6 +458,23 @@ const api = {
     });
     return r.canceled ? null : r.filePaths.map(fwd);
   },
+  // A file the PDF viewer hands over (a page saved as a picture, pages copied out, a file that
+  // was attached to the PDF): Windows' Save box, in the folder of the PDF, then the file written.
+  // It never takes the place of the PDF it came from.
+  async saveBytesAs(defaultPath, bytes, source) {
+    const wanted = String(defaultPath || 'file');
+    const name = path.basename(wanted).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 180) || 'file';
+    const dir = path.isAbsolute(wanted) && isAllowed(path.dirname(wanted)) ? path.dirname(wanted) : app.getPath('downloads');
+    const ext = path.extname(name).slice(1);
+    const r = await dialog.showSaveDialog(win, { defaultPath: path.join(dir, name), filters: ext ? [{ name: ext.toUpperCase(), extensions: [ext] }] : [] });
+    if (r.canceled || !r.filePath) return null;
+    if (source && path.resolve(r.filePath).toLowerCase() === path.resolve(source).toLowerCase()) {
+      throw Object.assign(new Error('ESAME: the file cannot take the place of the PDF it came from. Choose another name.'), { code: 'ESAME' });
+    }
+    await atomicWrite(r.filePath, Buffer.from(bytes));
+    return fwd(r.filePath);
+  },
+
   async pickSave(defaultPath, filters) {
     const r = await dialog.showSaveDialog(win, { defaultPath: defaultPath ? path.resolve(defaultPath) : undefined, filters });
     return r.canceled || !r.filePath ? null : fwd(r.filePath);

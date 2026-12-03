@@ -64,7 +64,42 @@ function plainError(err: unknown): string {
   return String((err as Error)?.message ?? err).replace(/^Error invoking remote method '[^']*':\s*(Error:\s*)?/, '');
 }
 
+// The viewer hands a file over (a page saved as a picture, pages copied out, a file that was
+// attached to the PDF) the way a web page does: as a download. Lampnote has no downloads: it
+// asks where the file goes, in the folder of the PDF, writes it, and says so.
+let downloadsOwned = false;
+function ownDownloads() {
+  if (downloadsOwned) return;
+  downloadsOwned = true;
+  document.addEventListener(
+    'click',
+    (e) => {
+      const a = e.target as HTMLAnchorElement | null;
+      if (!(a instanceof HTMLAnchorElement) || !a.hasAttribute('download') || !a.href.startsWith('blob:')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const name = a.download || 'file';
+      // (Its address is good for a second: it is read at once.)
+      const reading = fetch(a.href).then((r) => r.arrayBuffer());
+      void (async () => {
+        try {
+          const bytes = new Uint8Array(await reading);
+          const { active } = await import('../../app/docs');
+          const from = active()?.path ?? null;
+          const saved = await backend().saveBytesAs(from ? `${dirname(from)}/${name}` : name, bytes, from);
+          if (saved) toast(`${basename(saved)} is saved.`);
+        } catch (err) {
+          const m = plainError(err);
+          toast(/ESAME/.test(m) ? 'It needs a name of its own: it cannot take the place of the PDF it came from.' : 'The file could not be saved: ' + m);
+        }
+      })();
+    },
+    true,
+  );
+}
+
 export function createPdfView(doc: Doc): RichView {
+  ownDownloads();
   const path = doc.path!;
   const host = h('div', { class: 'epdf-host', 'data-own-zoom': '' });
   const problem = h('div', { class: 'tree-problem', hidden: true });

@@ -206,6 +206,12 @@ export interface Backend {
    * disk by the shell. Rejects where there is no shell (the browser preview): the bytes then.
    */
   pdfRangeUrl(path: string): Promise<string>;
+  /**
+   * A file a view hands over (a page saved as a picture, pages copied out of a PDF, a file that
+   * was attached to it): the Save box, then the file written. The path it was saved at, or null
+   * when the box was closed. Never onto `source` ("ESAME").
+   */
+  saveBytesAs(defaultPath: string, bytes: Uint8Array, source?: string | null): Promise<string | null>;
   /** Windows' Open dialog for one PDF. */
   pickPdf(title?: string): Promise<string | null>;
   /** A comic packed with 7-Zip (.cb7): its pictures, decoded once by the native core. */

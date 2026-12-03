@@ -66,7 +66,24 @@ export function epdf(h) {
       let p = null;
       await until(async () => (p = await control(label)) !== null, 2500);
       if (!p) return false;
-      await h.page.mouse.click(p.x, p.y);
+      // A panel that is still sliding in moves its buttons: wait until this one stands still.
+      for (let i = 0; i < 12; i++) {
+        await wait(90);
+        const q = await control(label);
+        if (!q) return false;
+        const still = Math.abs(q.x - p.x) < 0.5 && Math.abs(q.y - p.y) < 0.5;
+        p = q;
+        if (still) break;
+      }
+      // As a hand does it: the pointer travels there, rests, presses, lets go. (A pointer that
+      // jumps and clicks in the same instant is not what the viewer's lists are made for: a tool
+      // pressed that way after a thumbnail acted on another page.)
+      await h.page.mouse.move(p.x - 24, p.y - 12, { steps: 3 });
+      await h.page.mouse.move(p.x, p.y, { steps: 4 });
+      await wait(70);
+      await h.page.mouse.down();
+      await wait(50);
+      await h.page.mouse.up();
       await wait(settle);
       return true;
     },
