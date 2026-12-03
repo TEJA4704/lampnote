@@ -9,3 +9,4 @@ e1d7f88e Core: ctx.isLive(); the interaction hub asks it before a late cursor up
 67068386 Engine: page colours, with the page's pictures left as they are
 ad00530d web: arrows leave a text field in a toolbar once its caret is at the edge
 ed682da4 core: a page that is turned prints as it is seen
+4082eff7 Engine: page colours reach a picture that is mostly see-through
