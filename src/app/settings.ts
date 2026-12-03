@@ -49,14 +49,7 @@ export interface Settings {
   bookFlow: 'paginated' | 'scrolled';
   comicSpread: 'one' | 'two';
   /** PDFs: how pages are laid out, and their tint. */
-  pdfSpread: 'none' | 'odd' | 'even';
-  pdfScroll: 'vertical' | 'page' | 'wrapped';
   pdfTint: 'paper' | 'sepia' | 'dark' | 'theme';
-  /**
-   * Which engine shows and changes PDFs: EmbedPDF's viewer (Lampnote's fork, from 1.1.1), or
-   * the PDF.js view of 1.1.0, kept for going back to (set "pdfEngine": "pdfjs" in settings.json).
-   */
-  pdfEngine: 'pdfjs' | 'embedpdf';
   showAuthorship: boolean;
   lineNumbersInSource: boolean;
   defaultEol: 'lf' | 'crlf';
@@ -134,10 +127,7 @@ export const defaults: Settings = {
   bookTextSize: 100,
   bookFlow: 'paginated',
   comicSpread: 'one',
-  pdfSpread: 'none',
-  pdfScroll: 'vertical',
   pdfTint: 'paper',
-  pdfEngine: 'embedpdf',
   showAuthorship: true,
   lineNumbersInSource: true,
   defaultEol: 'lf',

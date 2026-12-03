@@ -1,646 +1,728 @@
-// PDFs, to read: Mozilla's PDF.js draws the pages (src/kinds/views/pdfView.ts holds everything
-// around them). Chosen over EmbedPDF on 2 Dec 2026 after measuring both on a 2,288-page book
-// (scripts/bench-pdf): as fast, the same to the eye, and PDF.js reads only the parts of the file
-// it needs and gives real text, so selecting, copying, find and the marker pens work on it.
+// PDFs, shown and changed by EmbedPDF's whole viewer: one engine (PDFium, in a worker) for
+// reading, marking, forms, signing, blacking out and the pages. Lampnote runs its own fork of
+// EmbedPDF 3.5.0 (Apache-2.0; ../embedpdf-fork, packed into vendor/embedpdf, the whole
+// difference in vendor/embedpdf/lampnote.patch): it lets go of the text layout of pages no
+// longer on screen, takes a budget for the engine's memory, and has Page Down, Page Up and Space.
 //
-// Sumatra's tools: pages one after another, one at a time, or two side by side; fit width, fit
-// page, any zoom; turning; contents (the Outline panel); find; select and copy; links; go to a
-// page; full screen; print; the same place next time; read again when the file changes; paper,
-// sepia or dark pages. Lampnote's on top: the map with the chapters, "you are here", the trail,
-// pins, "Where was that?", marker pens, the same PDF side by side.
-//
-// Nothing in a PDF runs (no scripts), nothing is fetched from the internet, and a link leaves
-// Lampnote only when asked with Ctrl+click. Forms can be filled in, and Edit marks and changes
-// the PDF (./pdfEdit.ts): always by adding to the end of the file, never by rewriting it.
+// EmbedPDF draws its own toolbars and panels. Lampnote keeps what is its own around them:
+//  - Saving. A PDF is only ever changed by adding to its end (EmbedPDF saves that way, and the
+//    shell checks every byte before it writes: backend pdfAppend). What cannot be added to the
+//    end (blacking out, which must take the words out of the file; a password; a clean copy) is
+//    written as a new PDF, and the one open stays as it is. Earlier saves can be gone back to.
+//  - Nothing in a PDF runs, nothing is fetched from the internet, and a link leaves Lampnote
+//    only with Ctrl+click.
+//  - The tab's unsaved mark, the status bar, the Outline panel, "you are here", the trail and
+//    pins, find, the passage for the AI helper, full screen, the theme's colours.
 //
 // A place in a PDF is (page − 1) × 1000 + how far down the page, in thousandths.
 
 import type { Doc } from '../../app/docs';
 import { emit, on } from '../../app/bus';
-import { settings, setSetting } from '../../app/settings';
 import { backend } from '../../backend/api';
-import { h, icon } from '../../ui/dom';
-import { openMenu, toast } from '../../ui/overlays';
+import { isDark, settings, setSetting } from '../../app/settings';
+import { basename, dirname, norm } from '../../core/path';
+import { h } from '../../ui/dom';
+import { confirmDialog, openMenu, openPalette, toast } from '../../ui/overlays';
 import type { Crumb, RichView } from '../host';
-import { mapStrip, type MapBand } from './mapStrip';
-import { wayMarks } from '../places';
-import { closeFindBar, openSearchBar } from '../findBar';
-import { askPassword } from './readerDialogs';
-import { HIGHLIGHT_COLORS, pdfEditing } from './pdfEdit';
-import * as pdfjs from 'pdfjs-dist';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { EventBus, FindState, LinkTarget, PDFFindController, PDFLinkService, PDFViewer, ScrollMode, SpreadMode } from 'pdfjs-dist/web/pdf_viewer.mjs';
-import 'pdfjs-dist/web/pdf_viewer.css';
-
-pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+import { askNewPassword, askPassword } from './readerDialogs';
 
 const PER_PAGE = 1000;
-const CHUNK = 1024 * 1024;
-const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+const MB = 1024 * 1024;
+// What the engine keeps in its memory between jobs (the fork's setting). EmbedPDF's defaults
+// (384 MB of parsed pages, 128 MB of decoded pictures) suit a server; on a 2,288-page book they
+// let the engine grow to 685 MB. With these it stays under 250 MB, and a page come back to is
+// parsed again in a few milliseconds.
+const ENGINE_MEMORY = { parsedPagesBytes: 64 * MB, decodedImagesBytes: 32 * MB };
 
-interface OutlineItem {
+interface OutlineEntry {
   label: string;
   level: number;
-  dest: unknown;
-  page: number; // 1-based, 0 when not known
+  page: number; // 0-based
   at: number;
 }
+interface Earlier {
+  size: number;
+  at: number;
+  what: string;
+}
 
-/** The file read a piece at a time: PDF.js asks for the bytes it needs, and only those are read. */
-class FileRange extends pdfjs.PDFDataRangeTransport {
-  constructor(
-    private path: string,
-    length: number,
-    initial: Uint8Array,
-  ) {
-    super(length, initial);
-  }
-  requestDataRange(begin: number, end: number) {
-    backend()
-      .readBytes(this.path, begin, end - begin)
-      .then((chunk) => this.onDataRange(begin, chunk))
-      .catch((err) => console.warn('reading part of the PDF failed', err));
-  }
+async function earlierOf(path: string): Promise<Earlier[]> {
+  const all = (await backend().storeGet<Record<string, Earlier[]>>('pdfSaves').catch(() => null)) ?? {};
+  const list = all[norm(path).toLowerCase()];
+  return Array.isArray(list) ? list.filter((e) => e && typeof e.size === 'number') : [];
+}
+async function setEarlier(path: string, list: Earlier[]) {
+  const all = (await backend().storeGet<Record<string, Earlier[]>>('pdfSaves').catch(() => null)) ?? {};
+  const key = norm(path).toLowerCase();
+  if (list.length) all[key] = list.slice(-50);
+  else delete all[key];
+  const keys = Object.keys(all);
+  if (keys.length > 300) keys.slice(0, keys.length - 300).forEach((k) => delete all[k]);
+  await backend().storeSet('pdfSaves', all).catch(() => {});
+}
+function plainError(err: unknown): string {
+  return String((err as Error)?.message ?? err).replace(/^Error invoking remote method '[^']*':\s*(Error:\s*)?/, '');
 }
 
 export function createPdfView(doc: Doc): RichView {
   const path = doc.path!;
-  let pdf: pdfjs.PDFDocumentProxy | null = null;
-  let task: pdfjs.PDFDocumentLoadingTask | null = null;
-  let oldTask: pdfjs.PDFDocumentLoadingTask | null = null; // the one whose document is shown
-  let pageCount = 0;
-  let labels: string[] | null = null;
-  let outline: OutlineItem[] = [];
-  let ready = false;
-  let failed = '';
-  let opened: Promise<void> = Promise.resolve();
-  let destroyed = false;
-  // The password it was opened with: in memory only, while this tab is open (the page tools read
-  // the file again with it). Never written anywhere.
-  let password: string | undefined;
-  // The file as read for the document on screen: a change is added only to exactly this file.
-  let fileState = { size: 0, mtime: 0 };
-
-  // ---- layout ----
-  const pageBox = h('input', { class: 'pdf-page', type: 'text', inputmode: 'numeric', 'aria-label': 'Page', title: 'Type a page number and press Enter (Ctrl+G)' }) as HTMLInputElement;
-  const pageOf = h('span', { class: 'tv-status pdf-of' });
-  const zoomBtn = h('button', { class: 'btn small pdf-zoom', title: 'Zoom: click for fit width, fit page and sizes (Ctrl + wheel)' }, '');
-  const btn = (iconName: string | null, label: string, tip: string, run: (e: MouseEvent) => void) => h('button', { class: 'btn small', title: tip, onclick: run }, iconName ? icon(iconName, 13) : null, label);
-  const bar = h(
-    'div',
-    { class: 'tv-bar' },
-    icon('book', 14),
-    btn('chevUp', '', 'The page before (Page Up)', () => goPage(current() - 1)),
-    pageBox,
-    pageOf,
-    btn('chevDown', '', 'The next page (Page Down)', () => goPage(current() + 1)),
-    h('span', { class: 'grow' }),
-    btn(null, '−', 'Smaller (Ctrl + wheel)', () => zoomBy(1 / 1.2)),
-    zoomBtn,
-    btn(null, '+', 'Larger (Ctrl + wheel)', () => zoomBy(1.2)),
-    btn('columns', '', 'How the pages are laid out: one after another, one at a time, two side by side', (e) => layoutMenu(e)),
-    btn('refresh', '', 'Turn the pages a quarter to the right', () => turn()),
-    btn('eye', '', 'Paper, sepia or dark pages', (e) => tintMenu(e)),
-    btn(null, 'Print', 'Print pages of this PDF', () => print()),
-    btn(null, 'Full screen', 'Read in full screen (F11; Esc leaves)', () => fullScreen(true)),
-  );
-  const printBtn = bar.children[bar.children.length - 2];
+  const host = h('div', { class: 'epdf-host', 'data-own-zoom': '' });
   const problem = h('div', { class: 'tree-problem', hidden: true });
-  const viewerDiv = h('div', { class: 'pdfViewer' });
-  const container = h('div', { class: 'pdf-container', tabindex: '0', 'data-own-zoom': '', role: 'document', 'aria-label': 'PDF pages' }, viewerDiv);
-  const stage = h('div', { class: 'pdf-stage' }, container);
-  const map = mapStrip({
-    onSeek: (f) => (container.scrollTop = f * (container.scrollHeight - container.clientHeight)),
-    label: (f) => labelOf(Math.floor(f * pageCount) * PER_PAGE),
-  });
-  const body = h('div', { class: 'tv-body' }, stage, map.el);
-  const el = h('div', { class: 'tv pdf-view' }, bar, problem, body);
+  const el = h('div', { class: 'tv pdf-view epdf-view' }, problem, host);
+  let element: any = null;
+  let viewer: any = null;
+  let docId: string | null = null;
+  let pageCount = 0;
+  let page = 0;
+  let zoom = 1;
+  let fileState = { size: 0, mtime: 0 };
+  let changed = false;
+  let blackedOut = false; // words were taken out since the last save: the save is a new PDF
+  let destroyed = false;
+  let failed = '';
+  let outline: OutlineEntry[] = [];
+  let selected = '';
+  // The password it was opened with: in memory only, while this tab is open (after a save the
+  // file is read again with it). Never written anywhere.
+  let password: string | undefined;
+  // Where to land once the document has opened (a pin, the trail, the place before a save).
+  let pendingPlace: number | null = null;
+  let pendingView: any = null;
+  let stops: (() => void)[] = [];
+  let reads = 0;
+  // While the viewer hands over the file for a save it calls the document saved; it is saved
+  // only once the shell has written it. Its "no unsaved changes" is not taken then.
+  let handingOver = false;
+  const t0 = performance.now();
+  const timing = ((window as any).__lampnotePdfTiming = { source: '', opened: 0 });
 
-  // ---- PDF.js's viewer ----
-  const eventBus = new EventBus();
-  const linkService = new PDFLinkService({ eventBus, externalLinkTarget: LinkTarget.NONE, externalLinkRel: 'noopener noreferrer nofollow', ignoreDestinationZoom: true });
-  const findController = new PDFFindController({ eventBus, linkService });
-  const viewer = new PDFViewer({
-    container: container as HTMLDivElement,
-    viewer: viewerDiv as HTMLDivElement,
-    eventBus,
-    linkService,
-    findController,
-    textLayerMode: 1,
-    // Links, annotations and form fields that can be filled in; no scripts (none is ever run).
-    annotationMode: pdfjs.AnnotationMode.ENABLE_FORMS,
-    // The editor is ready but off until a tool is picked under Edit.
-    annotationEditorMode: pdfjs.AnnotationEditorType.NONE,
-    annotationEditorHighlightColors: HIGHLIGHT_COLORS,
-    // Selecting words shows a small "Highlight" button beside them.
-    enableHighlightFloatingButton: true,
-    removePageBorders: false,
-    maxCanvasPixels: 2 ** 25,
-  } as any);
-  linkService.setViewer(viewer);
-  const editing = pdfEditing({
-    doc,
-    container,
-    viewer,
-    eventBus,
-    pdf: () => pdf,
-    pageCount: () => pageCount,
-    current: () => current(),
-    password: () => password,
-    file: () => fileState,
-    setFile: (f) => (fileState = { size: f.size, mtime: f.mtime }),
-    reopen: async () => {
-      const at = hereNow();
-      opened = open(at);
-      await opened;
-    },
-  });
-  bar.insertBefore(editing.toggle, printBtn);
-  el.insertBefore(editing.row, problem);
-
-  // ---- opening ----
-  async function open(place: number | null) {
-    opening = true;
-    try {
-      await openNow(place);
-    } finally {
-      opening = false;
-      // The theme changed while it was opening: draw it again in the new colours.
-      if (coloursDue && !destroyed) {
-        coloursDue = false;
-        applyPageColors(true);
-      }
-    }
-  }
-  async function openNow(place: number | null) {
-    failed = '';
-    problem.hidden = true;
-    ready = false;
-    try {
-      const st = await backend().readerOpen(path);
-      fileState = { size: st.size, mtime: st.mtime };
-      if (!st.size) {
-        failed = 'This file is empty (0 bytes): there is nothing in it to show.';
-        throw new Error(failed);
-      }
-      const initial = await backend().readBytes(path, 0, Math.min(st.size, CHUNK));
-      const range = new FileRange(path, st.size, initial);
-      const base = new URL('./', location.href).href;
-      task = pdfjs.getDocument({
-        range,
-        length: st.size,
-        // Opened again after a change was saved: the password typed before still opens it.
-        ...(password ? { password } : {}),
-        rangeChunkSize: CHUNK,
-        disableAutoFetch: true,
-        disableStream: true,
-        isEvalSupported: false,
-        enableXfa: false,
-        cMapUrl: base + 'pdfjs/cmaps/',
-        cMapPacked: true,
-        standardFontDataUrl: base + 'pdfjs/standard_fonts/',
-      } as any);
-      task.onPassword = (update: (pw: string) => void, reason: number) => {
-        askPassword(doc.title, reason === pdfjs.PasswordResponses.INCORRECT_PASSWORD).then((pw) => {
-          if (pw === null) {
-            failed = `${doc.title} is protected with a password. Open it again to type the password.`;
-            showProblem();
-            task?.destroy();
-          } else {
-            password = pw;
-            update(pw);
-          }
-        });
-      };
-      const mine = task;
-      const loaded = await mine.promise;
-      if (destroyed) return void mine.destroy();
-      oldTask?.destroy();
-      oldTask = mine;
-      pdf = loaded;
-      pageCount = pdf.numPages;
-      viewer.setDocument(pdf);
-      linkService.setDocument(pdf, null);
-      applyLayout();
-      await new Promise<void>((ok) => eventBus.on('pagesinit', () => ok(), { once: true }));
-      // In a hidden tab (restored in the background) the size is set once it is shown.
-      if (container.offsetParent) {
-        if (typeof zoomChoice === 'number') viewer.currentScale = zoomChoice;
-        else viewer.currentScaleValue = zoomChoice;
-      }
-      lastWidth = container.offsetParent ? container.clientWidth : 0;
-      labels = await pdf.getPageLabels().catch(() => null);
-      outline = await readOutline();
-      editing.attach(pdf);
-      ready = true;
-      if (place !== null) revealAt(place);
-      paintBar();
-      emit('reader:outline', doc);
-      emit('rich:where', doc);
-    } catch (err) {
-      if (destroyed) return;
-      if (!failed) failed = plain(err);
-      // A copy shown before (the file changed on disk and the new one cannot be read): its pages
-      // not yet drawn would now be read from the new file, so it goes too.
-      if (oldTask) {
-        try {
-          viewer.setDocument(null as any);
-          linkService.setDocument(null, null);
-        } catch {
-          /* already gone */
-        }
-        oldTask.destroy();
-        oldTask = null;
-        pdf = null;
-        pageCount = 0;
-        outline = [];
-        emit('reader:outline', doc);
-      }
-      showProblem();
-    }
-  }
-  function showProblem() {
-    problem.hidden = false;
-    problem.replaceChildren(icon('shield', 15), h('span', null, failed));
-    emit('rich:where', doc);
-  }
-  function plain(err: unknown): string {
-    const name = (err as any)?.name ?? '';
-    const m = String((err as Error)?.message ?? err).replace(/^Error invoking remote method '[^']*':\s*(Error:\s*)?/, '');
-    if (name === 'InvalidPDFException' || /Invalid PDF/i.test(m)) return 'This file is not a PDF Lampnote can read (it may be damaged, or cut short).';
-    if (name === 'PasswordException') return `${doc.title} is protected with a password.`;
-    return 'This PDF could not be opened: ' + m;
-  }
-
-  async function readOutline(): Promise<OutlineItem[]> {
-    const raw = (await pdf!.getOutline().catch(() => null)) ?? [];
-    const out: OutlineItem[] = [];
-    const walk = (items: any[], level: number) => {
-      for (const it of items) {
-        if (out.length >= 5000) return;
-        out.push({ label: String(it.title ?? '').trim().replace(/\s+/g, ' ').slice(0, 160) || '(untitled)', level, dest: it.dest, page: 0, at: 0 });
-        if (it.items?.length) walk(it.items, level + 1);
-      }
-    };
-    walk(raw, 1);
-    // Where each entry leads (a page), worked out once.
-    await Promise.all(
-      out.map(async (o) => {
-        try {
-          const dest = typeof o.dest === 'string' ? await pdf!.getDestination(o.dest) : (o.dest as any[]);
-          if (!Array.isArray(dest)) return;
-          const ref = dest[0];
-          const index = typeof ref === 'number' ? ref : await pdf!.getPageIndex(ref);
-          o.page = index + 1;
-          o.at = index * PER_PAGE;
-        } catch {
-          /* leads nowhere known */
-        }
-      }),
-    );
-    return out;
-  }
-
-  // ---- where the reader is ----
-  function current(): number {
-    return viewer.currentPageNumber || 1;
-  }
-  function pageDiv(n: number): HTMLElement | null {
-    return (viewer.getPageView(n - 1) as any)?.div ?? null;
-  }
-  /** The place at a third of the way down the window. */
-  function hereNow(): number | null {
-    if (!ready) return null;
-    const y = container.scrollTop + Math.min(120, container.clientHeight / 4);
-    let n = current();
-    for (let k = Math.max(1, n - 2); k <= Math.min(pageCount, n + 2); k++) {
-      const d = pageDiv(k);
-      if (d && d.offsetTop <= y && y < d.offsetTop + d.offsetHeight) n = k;
-    }
-    const d = pageDiv(n);
-    const frac = d ? Math.max(0, Math.min(0.999, (y - d.offsetTop) / Math.max(1, d.offsetHeight))) : 0;
-    return (n - 1) * PER_PAGE + Math.floor(frac * PER_PAGE);
-  }
-  /** A place asked for while the tab is hidden (a tab restored in the background): shown once it can be. */
-  let pendingAt: number | null = null;
-  function revealAt(at: number) {
-    if (!container.offsetParent) {
-      pendingAt = at;
-      return;
-    }
-    pendingAt = null;
-    const n = Math.max(1, Math.min(pageCount, Math.floor(at / PER_PAGE) + 1));
-    const frac = (at % PER_PAGE) / PER_PAGE;
-    viewer.currentPageNumber = n;
-    const d = pageDiv(n);
-    if (d) container.scrollTop = d.offsetTop + frac * d.offsetHeight - Math.min(120, container.clientHeight / 4);
-  }
-  function pageName(n: number): string {
-    const l = labels?.[n - 1];
-    return l && l !== String(n) ? `Page ${l} (${n})` : `Page ${n}`;
-  }
-  function chapterAt(page: number): OutlineItem | null {
-    let best: OutlineItem | null = null;
-    for (const o of outline) if (o.page && o.page <= page && (!best || o.page >= best.page)) best = o;
-    return best;
-  }
-  function labelOf(at: number): string {
-    const n = Math.floor(at / PER_PAGE) + 1;
-    const ch = chapterAt(n);
-    return ch ? `${pageName(n)} · ${ch.label}` : pageName(n);
-  }
-  function goPage(n: number) {
-    if (!ready) return;
-    if (!container.offsetParent) return void (pendingAt = (Math.max(1, Math.min(pageCount, n)) - 1) * PER_PAGE);
-    viewer.currentPageNumber = Math.max(1, Math.min(pageCount, n));
-  }
-
-  // ---- zoom, layout, turning, tint ----
-  // "auto": the page's width, but no larger than 125% (a page blown up to a wide screen reads badly).
-  let zoomChoice: string | number = 'auto';
-  function zoomBy(f: number) {
-    if (!ready) return;
-    const next = Math.max(0.1, Math.min(8, viewer.currentScale * f));
-    zoomChoice = next;
-    viewer.currentScale = next;
-  }
-  function setZoom(z: string | number) {
-    zoomChoice = z;
-    if (!ready) return;
-    if (typeof z === 'number') viewer.currentScale = z;
-    else viewer.currentScaleValue = z;
-  }
-  zoomBtn.addEventListener('click', (e) => {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    openMenu(r.left, r.bottom + 2, [
-      { label: 'Fit the width (no larger than 125%)', run: () => setZoom('auto') },
-      { label: 'Fit the width, however large', run: () => setZoom('page-width') },
-      { label: 'Fit the whole page', run: () => setZoom('page-fit') },
-      { label: 'Actual size', run: () => setZoom(1) },
-      'sep',
-      ...ZOOMS.map((z) => ({ label: `${Math.round(z * 100)}%`, run: () => setZoom(z) })),
-    ] as any);
-  });
-  function applyLayout() {
-    viewer.scrollMode = settings.pdfScroll === 'page' ? ScrollMode.PAGE : settings.pdfScroll === 'wrapped' ? ScrollMode.WRAPPED : ScrollMode.VERTICAL;
-    viewer.spreadMode = settings.pdfSpread === 'odd' ? SpreadMode.ODD : settings.pdfSpread === 'even' ? SpreadMode.EVEN : SpreadMode.NONE;
-  }
-  function layoutMenu(e: MouseEvent) {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const tick = (on: boolean) => (on ? 'check' : undefined);
-    openMenu(r.left, r.bottom + 2, [
-      { label: 'Pages one after another', icon: tick(settings.pdfScroll === 'vertical' && settings.pdfSpread === 'none'), run: () => setLayout('vertical', 'none') },
-      { label: 'One page at a time', icon: tick(settings.pdfScroll === 'page' && settings.pdfSpread === 'none'), run: () => setLayout('page', 'none') },
-      { label: 'Two pages side by side (a book)', icon: tick(settings.pdfSpread === 'odd'), run: () => setLayout(settings.pdfScroll === 'wrapped' ? 'vertical' : settings.pdfScroll, 'odd') },
-      { label: 'Two pages side by side, cover alone', icon: tick(settings.pdfSpread === 'even'), run: () => setLayout(settings.pdfScroll === 'wrapped' ? 'vertical' : settings.pdfScroll, 'even') },
-      { label: 'As many as fit across', icon: tick(settings.pdfScroll === 'wrapped'), run: () => setLayout('wrapped', 'none') },
-    ] as any);
-  }
-  function setLayout(scroll: 'vertical' | 'page' | 'wrapped', spread: 'none' | 'odd' | 'even') {
-    const at = hereNow();
-    setSetting('pdfScroll', scroll);
-    setSetting('pdfSpread', spread);
-    applyLayout();
-    if (at !== null) requestAnimationFrame(() => revealAt(at));
-  }
-  function turn() {
-    if (!ready) return;
-    viewer.pagesRotation = (viewer.pagesRotation + 90) % 360;
-  }
-  function tintMenu(e: MouseEvent) {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const pick = (t: typeof settings.pdfTint, label: string) => ({ label, icon: settings.pdfTint === t ? 'check' : undefined, run: () => setSetting('pdfTint', t) });
-    openMenu(r.left, r.bottom + 2, [pick('paper', 'Pages as printed'), pick('sepia', 'Warm (sepia) pages'), pick('dark', 'Dark pages (colours turned round)'), pick('theme', "Pages in the theme's colours")] as any);
-  }
-  function applyTint() {
-    container.classList.toggle('tint-dark', settings.pdfTint === 'dark');
-    container.classList.toggle('tint-sepia', settings.pdfTint === 'sepia');
-    applyPageColors(true);
-  }
-  // "Pages in the theme's colours": PDF.js draws the page on the theme's background and its text
-  // and lines in the theme's text colour (its "page colours", made for high-contrast reading);
-  // pictures keep their own colours. The viewer takes the colours up when a document is set, so a
-  // change of theme reads the PDF again, at the same place.
-  let shownColours = '';
-  let opening = false;
-  let coloursDue = false;
-  function themeColours(): { background: string; foreground: string } {
-    const probe = h('span', { style: { position: 'absolute', visibility: 'hidden', color: 'var(--text)', background: 'var(--bg)' } });
+  // ---- the theme ----
+  function probeColours(vars: Record<string, string>): Record<string, string> {
+    const probe = h('span', { style: { position: 'absolute', visibility: 'hidden' } });
     (document.querySelector('.app') ?? document.body).append(probe);
-    const cs = getComputedStyle(probe);
-    const hex = (c: string) => {
-      const m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)/.exec(c);
-      return m ? '#' + [m[1], m[2], m[3]].map((v) => Math.round(Number(v)).toString(16).padStart(2, '0')).join('') : c;
-    };
-    const out = { background: hex(cs.backgroundColor), foreground: hex(cs.color) };
+    const out: Record<string, string> = {};
+    for (const [name, v] of Object.entries(vars)) {
+      probe.style.color = `var(${v})`;
+      out[name] = getComputedStyle(probe).color;
+    }
     probe.remove();
     return out;
   }
-  function applyPageColors(reopen: boolean) {
-    const want = settings.pdfTint === 'theme' ? themeColours() : null;
-    const key = want ? `${want.background}/${want.foreground}` : '';
-    if (key === shownColours) return;
-    // While the PDF is being opened (or opened again), the colours are taken up when it is open.
-    if (opening) {
-      coloursDue = true;
-      return;
-    }
-    if (ready && editing.dirty()) {
-      toast('The pages take the new colours once your marks are saved (or undone).');
-      return;
-    }
-    shownColours = key;
-    (viewer as any).pageColors = want;
-    if (!want) viewerDiv.style.removeProperty('--page-bg-color');
-    if (ready && reopen) opened = open(hereNow());
+  function themeOf() {
+    const t = probeColours({ accent: '--accent', background: '--bg', surface: '--bg', 'surface-raised': '--surface', text: '--text', 'text-muted': '--muted', border: '--border', hover: '--surface', canvas: '--surface' });
+    const dark = isDark();
+    return { preference: dark ? 'dark' : 'light', accent: t.accent, [dark ? 'dark' : 'light']: t } as any;
   }
 
-  // ---- full screen ----
-  function fullScreen(on: boolean) {
-    document.documentElement.classList.toggle('reading-full', on);
-    backend().setWindow({ fullscreen: on }).catch(() => {});
-    if (on) {
-      if (!ready) return;
-      const at = hereNow();
-      setTimeout(() => {
-        setZoom('page-fit');
-        if (at !== null) revealAt(at);
-        container.focus();
-      }, 250);
-      toast('Full screen. Esc leaves it.');
+  // The page's colours, from Lampnote's own choice (pdfTint): as printed, warm, dark, or the
+  // theme's two colours. The engine draws them (Lampnote's change to EmbedPDF: `pageColors`):
+  // the lightness of the page is mapped between a text colour and a background, and the page's
+  // pictures are left exactly as they are. An engine draws in the colours it was made with, so
+  // other colours mean the viewer is made again, at the same place.
+  type Rgb = [number, number, number];
+  function pageColoursNow(): { background: Rgb; foreground: Rgb } | null {
+    const tint = settings.pdfTint;
+    if (tint === 'paper') return null;
+    if (tint === 'dark') return { background: [24, 24, 26], foreground: [232, 232, 232] };
+    if (tint === 'sepia') return { background: [244, 236, 216], foreground: [62, 47, 33] };
+    const c = probeColours({ fg: '--text', bg: '--bg' });
+    const rgb = (s: string) => (/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)/.exec(s)?.slice(1, 4).map((v) => Math.round(Number(v))) ?? [0, 0, 0]) as Rgb;
+    return { background: rgb(c.bg), foreground: rgb(c.fg) };
+  }
+  const keyOf = (c: ReturnType<typeof pageColoursNow>) => (c ? c.background.join(',') + '/' + c.foreground.join(',') : '');
+  let shownColours = ''; // the colours the engine now running draws in
+  /** The pages in the colours now chosen, if they are not already. */
+  function applyPageColours() {
+    if (!element || destroyed) return;
+    if (keyOf(pageColoursNow()) === shownColours) return;
+    // Changes not saved yet live in the viewer that would be made again: they are kept, and
+    // the pages take the colours when they are saved (see reopen()).
+    if (changed) {
+      toast('The pages take the new colours once your changes are saved (or undone).');
+      return;
     }
+    void reopen();
+  }
+  function coloursMenu() {
+    const r = host.getBoundingClientRect();
+    const pick = (t: typeof settings.pdfTint, label: string) => ({ label, icon: settings.pdfTint === t ? 'check' : undefined, run: () => setSetting('pdfTint', t) });
+    openMenu(r.right - 280, r.top + 44, [pick('paper', 'Pages as printed'), pick('sepia', 'Warm (sepia) pages'), pick('dark', 'Dark pages (colours turned round)'), pick('theme', "Pages in the theme's colours")] as any);
   }
 
-  // ---- print: the pages asked for, drawn for paper, then the Windows print dialog ----
-  async function print() {
-    if (!ready || !pdf) return;
-    const { promptDialog } = await import('../../ui/overlays');
-    const n = current();
-    const asked = await promptDialog('Print pages', `Which pages? For example "${n}", "1-20" or "3, 7, 10-12". This PDF has ${pageCount.toLocaleString()} pages.`, pageCount <= 30 ? `1-${pageCount}` : String(n), 'Print');
-    if (asked === null) return;
-    const pages = parsePages(asked, pageCount);
-    if (!pages.length) return toast('No pages were named.');
-    if (pages.length > 400) return toast(`${pages.length} pages is more than Lampnote prints in one go (400). Print them in parts.`);
-    const holder = h('div', { class: 'pdf-print' });
-    document.body.append(holder);
-    document.body.classList.add('printing-pdf');
-    try {
-      toast(`Preparing ${pages.length} page${pages.length === 1 ? '' : 's'} for printing…`);
-      for (const p of pages) {
-        const page = await pdf.getPage(p);
-        const vp = page.getViewport({ scale: 150 / 72 });
-        const c = document.createElement('canvas');
-        c.width = Math.floor(vp.width);
-        c.height = Math.floor(vp.height);
-        // As printed: filled-in fields and marks (saved or not) are on the paper too.
-        await page.render({ canvas: c, viewport: vp, intent: 'print', annotationMode: pdfjs.AnnotationMode.ENABLE_STORAGE } as any).promise;
-        const img = new Image();
-        img.src = c.toDataURL('image/png');
-        img.className = 'pdf-print-page';
-        await img.decode().catch(() => {});
-        holder.append(img);
+  // ---- the file ----
+  /**
+   * What the viewer opens: an address of the app's own, from which it fetches the file while the
+   * shell streams it from the disk (no copies through the message channel: about 0.3 s sooner
+   * and 220 MB less passing memory on a 64 MB book). Where the shell has no such address (the
+   * browser preview), the bytes.
+   */
+  async function sourceOf(): Promise<string | Uint8Array> {
+    const st = await backend().readerOpen(path);
+    fileState = { size: st.size, mtime: st.mtime };
+    if (!st.size) throw new Error('This file is empty (0 bytes): there is nothing in it to show.');
+    const want = (window as any).__lampnotePdfSource as string | undefined;
+    if (want !== 'bytes') {
+      try {
+        const url = await backend().pdfRangeUrl(path);
+        timing.source = 'url';
+        // A new address for each read: the viewer opens it again even when the file is the same
+        // (after "save as a new PDF", this tab goes back to the file as it is on disk).
+        return `${url}?v=${Math.round(st.mtime)}-${st.size}-${++reads}`;
+      } catch {
+        /* no such address here: the bytes */
       }
-      window.print();
-    } catch (err) {
-      toast('Printing failed: ' + String((err as Error)?.message ?? err));
-    } finally {
-      document.body.classList.remove('printing-pdf');
-      holder.remove();
+    }
+    timing.source = 'bytes';
+    const out = new Uint8Array(st.size);
+    const piece = 64 * MB;
+    for (let at = 0; at < st.size; at += piece) out.set(await backend().readBytes(path, at, Math.min(piece, st.size - at)), at);
+    return out;
+  }
+  async function readWhole(): Promise<ArrayBuffer> {
+    const n = fileState.size;
+    const out = new Uint8Array(n);
+    const piece = 64 * MB;
+    for (let at = 0; at < n; at += piece) out.set(await backend().readBytes(path, at, Math.min(piece, n - at)), at);
+    return out.buffer;
+  }
+
+  function showProblem(text: string) {
+    failed = text;
+    problem.textContent = text;
+    problem.hidden = false;
+    emit('rich:where', doc);
+  }
+
+  function setChanged(next: boolean) {
+    if (changed === next) return;
+    changed = next;
+    doc.dirty = next;
+    emit('docs:changed');
+  }
+
+  // ---- places ----
+  const stage = () => viewer?.tryGet?.('stage') ?? null;
+  function hereNow(): number {
+    const s = stage();
+    if (!s) return page * PER_PAGE;
+    try {
+      const a = s.getViewpoint().anchor;
+      return a.pageIndex * PER_PAGE + Math.max(0, Math.min(PER_PAGE - 1, Math.round(a.fractionY * PER_PAGE)));
+    } catch {
+      return page * PER_PAGE;
+    }
+  }
+  function revealAt(at: number) {
+    const s = stage();
+    if (!s) {
+      pendingPlace = at;
+      return;
+    }
+    const p = Math.max(0, Math.min(Math.max(0, pageCount - 1), Math.floor(at / PER_PAGE)));
+    const frac = (at % PER_PAGE) / PER_PAGE;
+    try {
+      const now = s.getViewpoint();
+      s.goToPage(p, { viewpoint: { anchor: { pageIndex: p, fractionX: now.anchor.fractionX, fractionY: frac }, zoom: now.zoom }, behavior: 'instant' });
+    } catch {
+      s.goToPage(p);
+    }
+  }
+  function chapterAt(p: number): OutlineEntry | null {
+    let best: OutlineEntry | null = null;
+    for (const o of outline) if (o.page <= p && (!best || o.page >= best.page)) best = o;
+    return best;
+  }
+  function labelOf(at: number): string {
+    const p = Math.floor(at / PER_PAGE);
+    const ch = chapterAt(p);
+    return ch ? `Page ${p + 1} · ${ch.label}` : `Page ${p + 1}`;
+  }
+
+  async function readOutline(v: any) {
+    try {
+      const o = v.get('outline');
+      await o.ensureLoaded();
+      const items = o.list() as any[];
+      const byRef = new Map<unknown, any>();
+      const keyOf = (ref: any) => (ref && typeof ref === 'object' ? JSON.stringify(ref) : ref);
+      for (const it of items) byRef.set(keyOf(it.ref), it);
+      const depthOf = (it: any) => {
+        let d = 0;
+        for (let p = it.parent; p != null && d < 20; p = byRef.get(keyOf(p))?.parent) d++;
+        return d;
+      };
+      const next: OutlineEntry[] = [];
+      for (const it of items) {
+        const dest = it.target?.kind === 'goto' ? it.target.destination : null;
+        if (!dest?.page) continue;
+        const index = v.documents.getPageIndex(dest.page, docId ?? undefined);
+        if (!(index >= 0)) continue;
+        next.push({ label: String(it.title ?? '').trim() || 'Untitled', level: depthOf(it) + 1, page: index, at: index * PER_PAGE });
+      }
+      outline = next;
+    } catch {
+      outline = [];
+    }
+    if (!destroyed) {
+      emit('reader:outline', doc);
+      emit('rich:where', doc);
     }
   }
 
-  // ---- find through the whole PDF ----
-  let findTotal = 0;
-  let findAt = 0;
-  let finding: ((n: number, done: boolean) => void) | null = null;
-  eventBus.on('updatefindmatchescount', ({ matchesCount }: any) => {
-    findTotal = matchesCount?.total ?? 0;
-    finding?.(findTotal, false);
-  });
-  eventBus.on('updatefindcontrolstate', ({ state, matchesCount }: any) => {
-    findTotal = matchesCount?.total ?? findTotal;
-    if (state === FindState.NOT_FOUND || state === FindState.FOUND || state === FindState.WRAPPED) finding?.(findTotal, state === FindState.NOT_FOUND || (findController as any)._extractTextPromises?.length >= pageCount);
-  });
-  function find(): boolean {
-    if (!ready) {
-      toast('The PDF is still opening.');
-      return true;
+  // ---- saving ----
+  let saving = false;
+  /** Read the file again (after a save, a change on disk, going back), at the same view. */
+  async function reopen() {
+    if (!element || destroyed) return;
+    try {
+      pendingView = stage()?.getViewState?.() ?? null;
+    } catch {
+      pendingView = null;
     }
-    openSearchBar(
-      el,
-      {
-        search(query, found, stop) {
-          findAt = 0;
-          findTotal = 0;
-          return new Promise<number>((done) => {
-            let last = -1;
-            let still = 0;
-            finding = (n, end) => {
-              if (stop()) return done(n);
-              found(n, end);
-            };
-            eventBus.dispatch('find', { source: null, type: '', query, caseSensitive: false, entireWord: false, highlightAll: true, findPrevious: false, matchDiacritics: false });
-            // The count grows as pages are read; it is final when it stops growing.
-            const tick = setInterval(() => {
-              if (stop()) {
-                clearInterval(tick);
-                return done(findTotal);
-              }
-              if (findTotal === last) still++;
-              else still = 0;
-              last = findTotal;
-              if (still >= 6) {
-                clearInterval(tick);
-                found(findTotal, true);
-                done(findTotal);
-              }
-            }, 250);
-          });
-        },
-        show(i) {
-          if (i === findAt) return;
-          const back = i === (findAt - 1 + findTotal) % findTotal;
-          findAt = i;
-          eventBus.dispatch('find', { source: null, type: 'again', query: (findController as any).state?.query ?? '', caseSensitive: false, entireWord: false, highlightAll: true, findPrevious: back, matchDiacritics: false });
-        },
-        clear() {
-          finding = null;
-          eventBus.dispatch('findbarclose', { source: null });
-        },
-      },
-      () => container.focus(),
-      'Find in the whole PDF…',
-    );
+    pendingPlace = hereNow();
+    blackedOut = false;
+    try {
+      const src = await sourceOf();
+      if (keyOf(pageColoursNow()) !== shownColours) {
+        // Other page colours: the viewer is made again, with an engine that draws in them.
+        docId = null;
+        element.config = { ...baseConfig(), src, onReady: wire };
+      } else {
+        // The viewer closes the document it has and opens this one, in the same engine.
+        element.src = src;
+      }
+    } catch (err) {
+      showProblem(plainError(err));
+    }
+  }
+
+  /** Add the changes to the end of the file; then the PDF is read again at the same place. */
+  async function append(bytes: Uint8Array, what: string): Promise<boolean> {
+    const before = fileState;
+    try {
+      const r = await backend().pdfAppend(path, bytes, before);
+      doc.mtime = r.mtime;
+      if (r.size > before.size) {
+        const list = await earlierOf(path);
+        list.push({ size: before.size, at: Date.now(), what });
+        await setEarlier(path, list);
+      }
+      fileState = { size: r.size, mtime: r.mtime };
+      setChanged(false);
+      // The viewer holds the file as it opened it, with the changes beside it: the next save
+      // would be built on the old file. So it reads the file as it is now.
+      await reopen();
+      return true;
+    } catch (err) {
+      const m = plainError(err);
+      if (/ECHANGED|EREWRITE/.test(m)) {
+        const yes = await confirmDialog(
+          'The PDF changed on disk',
+          `${doc.title} was changed by another program after Lampnote read it, so this cannot be added to it without losing that change.\n\nSave a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}?`,
+          'Save as a new PDF…',
+        );
+        if (!yes || !(await saveNew(bytes, 'with my changes'))) return false;
+        setChanged(false);
+        await reopen();
+        return true;
+      }
+      if (/EPERM|EACCES|read-only/i.test(m)) toast(`${doc.title} is read-only, so nothing was written. Use "Save a clean copy" in the document menu for a new PDF.`);
+      else toast('The PDF could not be saved: ' + m);
+      return false;
+    }
+  }
+
+  /** A PDF made from this one, as a new file; opened in a tab of its own. */
+  async function saveNew(bytes: Uint8Array, tag: string): Promise<boolean> {
+    const base = doc.title.replace(/\.pdf$/i, '');
+    const target = await backend().pickSave(`${dirname(path)}/${base} (${tag}).pdf`, [{ name: 'PDF', extensions: ['pdf'] }]);
+    if (!target) return false;
+    try {
+      await backend().pdfWriteNew(target, bytes, path);
+    } catch (err) {
+      const m = plainError(err);
+      toast(/ESAME/.test(m) ? 'The new PDF needs a name of its own: it cannot take the place of the one open.' : 'The new PDF could not be written: ' + m);
+      return false;
+    }
+    const { openFile } = await import('../../app/docs');
+    await openFile(target);
+    toast(`${basename(target)} is ready. ${doc.title} is unchanged.`);
     return true;
   }
 
-  // ---- the map ----
-  function paintMap() {
-    if (!ready) return;
-    const bands: MapBand[] = [];
-    const top = outline.filter((o) => o.level === 1 && o.page);
-    top.forEach((o, i) => bands.push({ from: (o.page - 1) / pageCount, to: ((top[i + 1]?.page ?? pageCount + 1) - 1) / pageCount, tone: i, label: o.label }));
-    const total = Math.max(1, container.scrollHeight);
-    map.update(container.scrollTop / total, container.clientHeight / total, wayMarks(doc, (at) => at / PER_PAGE / pageCount, `${pageCount}:${outline.length}`), bands);
-  }
-  function paintBar() {
-    if (!ready) return;
-    const n = current();
-    if (document.activeElement !== pageBox) pageBox.value = labels?.[n - 1] ?? String(n);
-    pageOf.textContent = `of ${pageCount.toLocaleString()}`;
-    zoomBtn.textContent = `${Math.round(viewer.currentScale * 100)}%`;
+  async function download(mode: 'incremental' | 'rewrite'): Promise<Uint8Array | null> {
+    handingOver = true;
+    try {
+      return new Uint8Array(await viewer.documents.download(docId, { mode }));
+    } catch (err) {
+      toast('The PDF could not be made: ' + plainError(err));
+      return null;
+    } finally {
+      // (Its "saved" arrives with the bytes; a moment later it is listened to again.)
+      setTimeout(() => (handingOver = false), 0);
+    }
   }
 
-  // ---- events ----
-  let lastPage = 0;
-  eventBus.on('pagechanging', ({ pageNumber }: any) => {
-    paintBar();
-    if (pageNumber !== lastPage) {
-      lastPage = pageNumber;
+  async function save(): Promise<boolean> {
+    if (!viewer || !docId || !changed) return true;
+    if (saving) return false;
+    saving = true;
+    try {
+      if (blackedOut) {
+        // Blacked-out words must leave the file, and a file that is only added to still holds
+        // them in its earlier part. So: a new PDF, written afresh, and this one stays as it is.
+        const ok = await confirmDialog(
+          'Blacking out makes a new PDF',
+          `The words you blacked out are taken out of the file itself. That cannot be done by adding to ${doc.title} (they would still be inside it), so a new PDF is written with everything you changed, and ${doc.title} stays as it is.`,
+          'Save the new PDF…',
+        );
+        if (!ok) return false;
+        const bytes = await download('rewrite');
+        if (!bytes || !(await saveNew(bytes, 'blacked out'))) return false;
+        setChanged(false);
+        await reopen();
+        return true;
+      }
+      const bytes = await download('incremental');
+      if (!bytes) return false;
+      return await append(bytes, 'Your changes');
+    } finally {
+      saving = false;
+    }
+  }
+
+  /** Changes not yet saved go in first (the tools below work on the file as it is on disk). */
+  async function savedFirst(): Promise<boolean> {
+    if (!changed) return true;
+    const yes = await confirmDialog('Save your changes first?', `This works on ${doc.title} as it is saved. Your changes are not saved yet: they go in first.`, 'Save them and go on');
+    return yes && (await save()) && !changed;
+  }
+
+  async function cleanCopy() {
+    if (!viewer || !docId) return;
+    const ok = await confirmDialog('A clean copy', `A new PDF with ${doc.title} as it is now, written afresh: earlier saves (and anything hidden in them) are left out, and it is often smaller. ${doc.title} stays as it is.`, 'Make the copy');
+    if (!ok) return;
+    const bytes = await download('rewrite');
+    if (bytes) await saveNew(bytes, 'clean copy');
+  }
+
+  // A password is put on, or taken off, by the PDF tools' own small worker (PDFium, started the
+  // first time): the viewer's engine reads protected PDFs but does not write the protection.
+  async function passwordJob(step: { do: 'protect'; password: string } | { do: 'unprotect' }, what: string, tag: string) {
+    if (!(await savedFirst())) return;
+    const note = setTimeout(() => toast('Working on the PDF…'), 400);
+    try {
+      const { runPdfJob } = await import('../pdfium/tools');
+      const r = await runPdfJob({ bytes: await readWhole(), password, step });
+      clearTimeout(note);
+      await saveNew(r.bytes, tag);
+    } catch (err) {
+      toast(`${what} could not be done: ${plainError(err).replace(/^PASSWORD: /, '')}`);
+    } finally {
+      clearTimeout(note);
+    }
+  }
+  async function protect() {
+    const pw = await askNewPassword(doc.title);
+    if (pw) await passwordJob({ do: 'protect', password: pw }, 'Protecting with a password', 'protected');
+  }
+  async function unprotect() {
+    if (!password) return toast(`${doc.title} has no password to take off.`);
+    await passwordJob({ do: 'unprotect' }, 'Taking the password off', 'no password');
+  }
+
+  async function earlierSaves() {
+    const list = (await earlierOf(path)).filter((e) => e.size < fileState.size).reverse();
+    if (!list.length) return toast(`No earlier saves of ${doc.title} made in Lampnote.`);
+    openPalette({
+      placeholder: 'Go back to the PDF as it was before…',
+      keepOrder: true,
+      items: list.map((e) => ({
+        label: `Before: ${e.what}`,
+        hint: `${new Date(e.at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · ${(e.size / 1048576).toFixed(1)} MB`,
+        run: () => goBack(e),
+      })),
+    } as any);
+  }
+  async function goBack(e: Earlier) {
+    if (changed && !(await confirmDialog('Unsaved changes', 'Your changes that are not saved yet will be left out. Go back anyway?', 'Go back'))) return;
+    const ok = await confirmDialog('Go back to an earlier save', `${doc.title} goes back to how it was before: ${e.what}. Everything saved after that is taken out of it. A copy of the PDF as it is now is kept in Lampnote's data folder.`, 'Go back');
+    if (!ok) return;
+    try {
+      const r = await backend().pdfGoBack(path, e.size, fileState);
+      doc.mtime = r.mtime;
+      fileState = { size: r.size, mtime: r.mtime };
+      await setEarlier(path, (await earlierOf(path)).filter((x) => x.size < e.size));
+      setChanged(false);
+      await reopen();
+      toast(`Back to before: ${e.what}.`);
+    } catch (err) {
+      toast('It could not go back: ' + plainError(err));
+    }
+  }
+
+  // ---- full screen ----
+  const isFull = () => document.documentElement.classList.contains('reading-full');
+  function fullScreen(next: boolean) {
+    document.documentElement.classList.toggle('reading-full', next);
+    backend().setWindow({ fullscreen: next }).catch(() => {});
+    if (next) toast('Full screen. Esc leaves it.');
+    setTimeout(() => focusViewer(), 200);
+  }
+  /** How tall the viewer's own bars are, for what Lampnote floats over the pages ("you are here"). */
+  function measureBars() {
+    const bars = [...(element?.shadowRoot?.querySelectorAll('[role="toolbar"]') ?? [])] as HTMLElement[];
+    const top = host.getBoundingClientRect().top;
+    let bottom = 0;
+    // The bars across the top (not the page number floating at the bottom).
+    for (const b of bars) {
+      const r = b.getBoundingClientRect();
+      if (r.width > host.clientWidth * 0.5 && r.top - top < 140) bottom = Math.max(bottom, r.bottom - top);
+    }
+    const next = String(Math.round(bottom || 56));
+    if (el.dataset.topBar !== next) {
+      el.dataset.topBar = next;
       emit('rich:where', doc);
     }
-  });
-  eventBus.on('scalechanging', () => paintBar());
-  container.addEventListener('scroll', () => requestAnimationFrame(paintMap), { passive: true });
-  // The window or the panels changed size, or a hidden tab is shown: "fit" sizes follow the new
-  // width (the place stays), and a place asked for while hidden is shown now.
-  let lastWidth = -1;
-  new ResizeObserver(() => {
-    if (ready && container.offsetParent) {
-      const w = container.clientWidth;
-      const firstShown = lastWidth <= 0;
-      if (w > 0 && w !== lastWidth && (typeof zoomChoice === 'string' || firstShown)) {
-        const at = pendingAt ?? (firstShown ? null : hereNow());
-        if (typeof zoomChoice === 'string') viewer.currentScaleValue = zoomChoice;
-        else viewer.currentScale = zoomChoice;
-        if (at !== null) revealAt(at);
-      } else if (pendingAt !== null) revealAt(pendingAt);
-      lastWidth = w;
+  }
+  let asking = false; // the password box is up
+  /** Whether the viewer's find box is on screen. */
+  function findOpen(): boolean {
+    const boxes = [...(element?.shadowRoot?.querySelectorAll('input') ?? [])] as HTMLInputElement[];
+    return boxes.some((i) => i.offsetParent !== null && /search/i.test(i.placeholder || i.getAttribute('aria-label') || ''));
+  }
+  function focusViewer() {
+    if (!element) return;
+    const inside = element.shadowRoot?.querySelector('[data-epdf-stage], [tabindex="0"], [tabindex="-1"]') as HTMLElement | null;
+    (inside ?? element).focus?.({ preventScroll: true });
+  }
+
+  // ---- the viewer ----
+  function baseConfig(): any {
+    // (What the engine about to be made draws in is noted as it is made.)
+    const colours = pageColoursNow();
+    shownColours = keyOf(colours);
+    return {
+      theme: themeOf(),
+      // Everything EmbedPDF can do is on. Its own Open and its own tabs are off: files are
+      // opened in Lampnote, each in a tab of Lampnote's.
+      features: { measurement: true, redaction: true, snapshots: true, 'forms.building': true, 'documents.open': false, 'documents.tabs': false, ...((window as any).__lampnoteFeatures ?? {}) },
+      warnBeforeLeaving: false,
+      locale: 'en',
+      engine: { memory: (window as any).__lampnoteEngineMemory ?? ENGINE_MEMORY, ...(colours ? { pageColors: colours } : {}) },
+      plugins: {
+        stage: { scrollChaining: false },
+        // A PDF's own scripts never run in Lampnote (they are off by default; said here too).
+        actions: { javascript: { enabled: false } },
+        ...((window as any).__lampnoteRenderFormat ? { render: { format: (window as any).__lampnoteRenderFormat } } : {}),
+      },
+      commands: [
+        // Its Download becomes Lampnote's Save: the changes added to the end of the file.
+        { id: 'document:download', label: 'Save', shortcut: 'Mod+S', run: () => void save(), enabled: () => changed },
+        // Ctrl+P is Lampnote's "Find a document" everywhere: Print keeps its place in the menu,
+        // without a key that would not reach it.
+        { id: 'document:print', shortcut: [] },
+        { id: 'lampnote:clean-copy', label: 'Save a clean copy…', run: () => void cleanCopy() },
+        { id: 'lampnote:earlier', label: 'Earlier saves…', run: () => void earlierSaves() },
+        { id: 'lampnote:protect', label: 'Protect a copy with a password…', run: () => void protect() },
+        { id: 'lampnote:unprotect', label: 'A copy without the password…', run: () => void unprotect(), visible: () => !!password },
+        { id: 'lampnote:colours', label: 'Page colours…', run: () => coloursMenu() },
+        // Full screen is Lampnote's own (its window goes full screen; F11, Esc leaves), in place
+        // of the viewer's, which asks the browser for it.
+        { id: 'lampnote:fullscreen', label: 'Full screen', icon: 'fullscreen', shortcut: 'F11', run: () => fullScreen(!isFull()), active: () => isFull() },
+      ],
+      layout: (layout: any) =>
+        layout
+          .tabs('never')
+          .replace('view:fullscreen', 'lampnote:fullscreen')
+          .add('lampnote:clean-copy', { to: 'document', after: 'document:download' })
+          .add('lampnote:earlier', { to: 'document', after: 'lampnote:clean-copy' })
+          .add('lampnote:protect', { to: 'document', after: 'lampnote:earlier' })
+          .add('lampnote:unprotect', { to: 'document', after: 'lampnote:protect' })
+          .add('lampnote:colours', { to: 'view' }),
+    };
+  }
+
+  function wire(v: any) {
+    viewer = v;
+    stops.forEach((f) => f());
+    stops = [];
+    const keep = (f: unknown) => typeof f === 'function' && stops.push(f as () => void);
+    keep(
+      v.documents.onOpened(({ documentId }: any) => {
+        docId = documentId;
+        failed = '';
+        problem.hidden = true;
+        timing.opened = Math.round(performance.now() - t0);
+        const s = v.forDocument(documentId).tryGet('stage');
+        pageCount = v.documents.listPages(documentId).length;
+        // The view as it was (zoom, layout, turning), then the place: once the pages are laid
+        // out, and once more if the first landing was moved by a late layout.
+        if (s && pendingView) {
+          try {
+            s.applyViewState(pendingView);
+          } catch {
+            /* a view from before the pages changed: the first page */
+          }
+        }
+        if (pendingPlace !== null) {
+          const at = pendingPlace;
+          const land = () => !destroyed && docId === documentId && Math.abs(hereNow() - at) > 3 && revealAt(at);
+          setTimeout(land, 30);
+          setTimeout(land, 350);
+        }
+        pendingView = null;
+        pendingPlace = null;
+        // Words blacked out leave the file only in a new PDF (see save()).
+        const red = v.forDocument(documentId).tryGet('redaction');
+        keep(red?.onApplied?.(() => (blackedOut = true)));
+        // The passage selected last, kept when the keyboard moves on (to the AI chat, say).
+        const sel = v.forDocument(documentId).tryGet('selection');
+        keep(
+          sel?.onCommitted?.(() => {
+            if (!sel.canCopy()) return;
+            sel
+              .readText()
+              .then((text: string) => {
+                if (text) selected = text;
+              })
+              .catch(() => {});
+          }),
+        );
+        // Find: the viewer lists the matches and waits for a second Enter to go to one. Here the
+        // first match at or after the page being read is shown at once, as in every reader.
+        const search = v.forDocument(documentId).tryGet('search');
+        keep(
+          search?.onCompleted?.(({ hitCount }: any) => {
+            (window as any).__lampnotePdfFind = { hitCount, active: search.getActiveHitIndex(), open: findOpen() };
+            if (!hitCount || !findOpen()) return;
+            if (search.getActiveHitIndex() >= 0) return search.revealActiveHit();
+            const hits = search.listHits() as any[];
+            const from = hits.findIndex((hit) => hit.pageIndex >= page);
+            search.goToHit(from >= 0 ? from : 0);
+          }),
+        );
+        void readOutline(v);
+        emit('rich:where', doc);
+        setTimeout(measureBars, 300);
+      }),
+    );
+    keep(
+      v.documents.onOpenFailed?.((e: any) => {
+        const m = String(e?.error?.message ?? '');
+        // In plain words, without the engine's own (it names addresses and internals).
+        if (/isn't a PDF|not a PDF/i.test(m)) showProblem(`${doc.title} is not a PDF: what is in the file is something else.`);
+        else if (/password|encrypt/i.test(m)) showProblem(`${doc.title} is protected in a way Lampnote cannot open.`);
+        else showProblem(`${doc.title} could not be read: it is damaged or cut short.`);
+      }),
+    );
+    // A protected PDF: Lampnote asks for the password itself, so that it has it (in memory) for
+    // reading the file again after a save. EmbedPDF's own question stays behind it and goes
+    // once the PDF is open.
+    keep(
+      v.documents.onLocked?.(async ({ documentId, passwordProvided }: any) => {
+        // Read again after a save: the password typed before still opens it. (Not from inside
+        // the viewer's own announcement: a moment after it, and once more if it was too soon.)
+        if (password) {
+          for (const pause of [0, 150, 600]) {
+            await new Promise((ok) => setTimeout(ok, pause));
+            if (destroyed) return;
+            try {
+              await v.documents.unlock(documentId, { password });
+              return;
+            } catch {
+              /* asked below, if every try fails */
+            }
+          }
+          password = undefined;
+        }
+        if (asking) return;
+        asking = true;
+        try {
+          let wrong = !!passwordProvided;
+          for (;;) {
+            const pw = await askPassword(doc.title, wrong);
+            if (destroyed) return;
+            if (pw === null) {
+              showProblem(`${doc.title} is protected with a password. Open it again to type the password.`);
+              return;
+            }
+            try {
+              await v.documents.unlock(documentId, { password: pw });
+              password = pw;
+              return;
+            } catch {
+              wrong = true;
+            }
+          }
+        } finally {
+          asking = false;
+        }
+      }),
+    );
+    keep(
+      v.documents.onUnsavedChangesChanged?.(({ hasUnsavedChanges }: any) => {
+        if (!hasUnsavedChanges && (handingOver || saving)) return;
+        setChanged(!!hasUnsavedChanges);
+        // Everything undone: page colours chosen meanwhile can be taken up now.
+        if (!hasUnsavedChanges) applyPageColours();
+      }),
+    );
+    keep(v.documents.onPagesChanged?.(() => (pageCount = v.documents.listPages(docId ?? undefined).length)));
+    keep(
+      v.watch(
+        () => v.tryGet('stage')?.getCurrentPageIndex() ?? 0,
+        (index: number) => {
+          page = index;
+          emit('rich:where', doc);
+          host.dispatchEvent(new Event('scroll'));
+        },
+        { immediate: true },
+      ),
+    );
+    keep(
+      v.watch(
+        () => v.tryGet('stage')?.getZoomLevel() ?? 1,
+        (z: number) => {
+          zoom = z;
+          emit('rich:where', doc);
+        },
+        { immediate: true },
+      ),
+    );
+  }
+
+  async function start() {
+    let src: string | Uint8Array;
+    try {
+      src = await sourceOf();
+    } catch (err) {
+      return showProblem(plainError(err));
     }
-    paintMap();
-  }).observe(container);
-  pageBox.addEventListener('keydown', (e) => {
-    e.stopPropagation();
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      const v = pageBox.value.trim();
-      const byLabel = labels ? labels.indexOf(v) : -1;
-      const n = byLabel >= 0 ? byLabel + 1 : parseInt(v, 10);
-      if (Number.isFinite(n)) goPage(n);
-      container.focus();
-    } else if (e.key === 'Escape') {
-      paintBar();
-      container.focus();
+    // Printing: the viewer hands a PDF to the browser's own PDF viewer where the browser says it
+    // has one, and prints pictures of the pages elsewhere. Lampnote's window has no PDF viewer
+    // of the browser's (its plug-ins are off), though it says it has: so it is told the truth
+    // here, and pages print as pictures, at print quality.
+    try {
+      Object.defineProperty(navigator, 'pdfViewerEnabled', { value: false, configurable: true });
+    } catch {
+      /* it stays as it is */
     }
-  });
-  // Links: inside the PDF they go to their page; a link out of it only with Ctrl+click.
-  container.addEventListener(
+    const { default: EmbedPDF } = await import('@embedpdf/viewer');
+    if (destroyed) return;
+    element = EmbedPDF.init({ target: host, ...baseConfig(), src, onReady: wire } as any);
+  }
+
+  // Links: inside the PDF they go to their page; a link out of it only with Ctrl+click. (The
+  // shell opens no window for a page, so a plain click on a web link would do nothing.)
+  host.addEventListener(
     'click',
     (e) => {
-      const a = (e.target as HTMLElement).closest('a') as HTMLAnchorElement | null;
+      const first = (e.composedPath?.()[0] ?? e.target) as HTMLElement;
+      const a = first?.closest?.('a[href]') as HTMLAnchorElement | null;
       if (!a) return;
       const href = a.getAttribute('href') ?? '';
-      if (!href || href.startsWith('#')) return;
+      if (!href || href.startsWith('#') || href.startsWith('blob:')) return;
       e.preventDefault();
       e.stopPropagation();
       if (!/^(https?:|mailto:)/i.test(href)) return toast('This link leads to something Lampnote does not open.');
@@ -649,141 +731,90 @@ export function createPdfView(doc: Doc): RichView {
     },
     true,
   );
-  // The passage selected last, kept when the keyboard moves on (to the AI chat, say).
-  let selected = '';
-  const onSelection = () => {
-    const s = getSelection();
-    if (s && s.rangeCount && container.contains(s.anchorNode)) selected = s.toString();
-  };
-  document.addEventListener('selectionchange', onSelection);
-  container.addEventListener(
-    'wheel',
+  host.addEventListener(
+    'keydown',
     (e) => {
-      if (!e.ctrlKey) return;
-      e.preventDefault();
-      zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1);
+      if (e.key === 'Escape' && isFull()) {
+        fullScreen(false);
+        e.preventDefault();
+      }
     },
-    { passive: false },
+    true,
   );
-  container.addEventListener('keydown', (e) => {
-    const target = e.target as HTMLElement;
-    // Typing into a form field or a text mark, or moving a mark with the arrows: theirs, not the page's.
-    if (target.closest('input, textarea, select, .annotationEditorLayer') || target.isContentEditable) return;
-    const mod = e.ctrlKey || e.metaKey;
-    let handled = true;
-    if (e.key === 'Escape' && document.documentElement.classList.contains('reading-full')) fullScreen(false);
-    else if (e.key === 'F11') fullScreen(!document.documentElement.classList.contains('reading-full'));
-    else if (mod && e.key.toLowerCase() === 'g') {
-      pageBox.focus();
-      pageBox.select();
-    } else if (mod && e.key.toLowerCase() === 'p') print();
-    else if (mod && e.key === '0') setZoom('auto');
-    else if (!mod && settings.pdfScroll === 'page' && (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' ')) viewer.nextPage();
-    else if (!mod && settings.pdfScroll === 'page' && (e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'PageUp')) viewer.previousPage();
-    else if (!mod && e.key === 'Home' && !e.shiftKey) goPage(1);
-    else if (!mod && e.key === 'End' && !e.shiftKey) goPage(pageCount);
-    else handled = false;
-    if (handled) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-  });
+
   const offs = [
-    on('settings', (k: string) => {
-      // (A new theme arrives as the 'theme' event, once its colours are in place.)
-      if (k === 'pdfTint') applyTint();
-      if ((k === 'pdfScroll' || k === 'pdfSpread') && ready) applyLayout();
+    on('theme', () => {
+      if (!element) return;
+      element.theme = themeOf();
+      applyPageColours();
     }),
-    on('theme', applyTint),
-    on('places:changed', (d: Doc) => d === doc && paintMap()),
+    on('settings', (k: string) => k === 'pdfTint' && applyPageColours()),
     on('reader:changed', (d: Doc) => {
-      if (d !== doc) return;
-      // Marks not saved yet are not thrown away: they stay on screen, and saving them offers a
-      // new PDF (they cannot be added to a file that is no longer the one they were made on).
-      if (editing.dirty()) {
-        toast(`${doc.title} was changed on disk. Your unsaved marks are kept here; saving them will make a new PDF.`, undefined, 8000);
+      if (d !== doc || !element) return;
+      // Changes not saved yet are not thrown away: they stay on screen, and saving them offers
+      // a new PDF (they cannot be added to a file that is no longer the one they were made on).
+      if (changed) {
+        toast(`${doc.title} was changed on disk. Your unsaved changes are kept here; saving them will make a new PDF.`, undefined, 8000);
         return;
       }
-      const at = hereNow();
       toast(`${doc.title} was changed on disk and has been read again.`);
-      opened = open(at);
+      void reopen();
     }),
   ];
-  applyTint();
-  opened = open(null);
+  void start();
+
+  const run = (id: string) => {
+    try {
+      void viewer?.commands?.execute(id)?.catch?.(() => {});
+    } catch {
+      /* no document yet */
+    }
+  };
 
   return {
     el,
     refresh() {},
     focus() {
-      requestAnimationFrame(() => container.focus());
+      requestAnimationFrame(() => focusViewer());
     },
-    find,
-    selectAll() {
-      // The text of the pages drawn now (a PDF of 2,000 pages is not all drawn at once).
-      const layers = viewerDiv.querySelectorAll('.textLayer');
-      if (!layers.length) return;
-      const s = getSelection();
-      const r = document.createRange();
-      r.setStartBefore(layers[0]);
-      r.setEndAfter(layers[layers.length - 1]);
-      s?.removeAllRanges();
-      s?.addRange(r);
+    find() {
+      if (!viewer || !docId) return true;
+      run('search:find');
+      return true;
     },
     selectedText: () => selected,
-    save: () => editing.save(),
-    undo: () => editing.undo(),
-    redo: () => editing.redo(),
-    destroy() {
-      destroyed = true;
-      editing.destroy();
-      password = undefined;
-      document.removeEventListener('selectionchange', onSelection);
-      offs.forEach((f) => f());
-      closeFindBar(el);
-      if (document.documentElement.classList.contains('reading-full')) fullScreen(false);
-      try {
-        viewer.setDocument(null as any);
-        linkService.setDocument(null, null);
-      } catch {
-        /* already gone */
-      }
-      task?.destroy();
-      oldTask?.destroy();
-    },
-    here: () => hereNow() as number,
-    async reveal(at: number) {
-      await opened;
-      if (ready) revealAt(at);
+    save,
+    fullScreen: () => fullScreen(!isFull()),
+    undo: () => run('history:undo'),
+    redo: () => run('history:redo'),
+    here: () => hereNow(),
+    reveal(at: number) {
+      revealAt(at);
     },
     where(): Crumb[] {
-      if (!ready) return [];
-      const ch = chapterAt(current());
+      if (!docId) return [];
+      const ch = chapterAt(page);
       return ch ? [{ label: ch.label, at: ch.at }] : [];
     },
     placeLabel: (at: number) => labelOf(at),
     near: (a: number, b: number) => Math.abs(a - b) < PER_PAGE * 0.6,
     status() {
       if (failed) return 'Could not be read';
-      if (!ready) return 'Opening…';
-      const n = current();
-      return `${pageName(n)} of ${pageCount.toLocaleString()} · ${Math.round(viewer.currentScale * 100)}%`;
+      if (!docId) return 'Opening…';
+      return `Page ${(page + 1).toLocaleString()} of ${pageCount.toLocaleString()} · ${Math.round(zoom * 100)}%${changed ? ' · Unsaved changes' : ''}`;
     },
     outline() {
-      return outline.filter((o) => o.page).map((o) => ({ label: o.label, level: o.level, at: o.at }));
+      return outline.map((o) => ({ label: o.label, level: o.level, at: o.at }));
+    },
+    destroy() {
+      destroyed = true;
+      password = undefined;
+      offs.forEach((f) => f());
+      stops.forEach((f) => f());
+      if (isFull()) fullScreen(false);
+      element?.remove();
+      element = null;
+      viewer = null;
     },
   } as RichView;
-}
-
-/** "3, 7, 10-12" → [3, 7, 10, 11, 12], within 1..max, in order, each once. */
-export function parsePages(text: string, max: number): number[] {
-  const out = new Set<number>();
-  for (const part of text.replace(/\s*[-–]\s*/g, '-').split(/[,;\s]+/)) {
-    const m = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(part.trim());
-    if (!m) continue;
-    const a = Math.max(1, Math.min(max, +m[1]));
-    const b = Math.max(1, Math.min(max, m[2] ? +m[2] : +m[1]));
-    for (let i = Math.min(a, b); i <= Math.max(a, b) && out.size <= 2000; i++) out.add(i);
-  }
-  return [...out].sort((x, y) => x - y);
 }

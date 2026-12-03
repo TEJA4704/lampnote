@@ -119,7 +119,7 @@ const files = {
   ...(madeCb7 ? { 'fine.cb7': madeCb7 } : {}),
   ...(locked ? { 'locked.pdf': locked } : {}),
 };
-const h = await launch({ files, open: 'note.md', scale: 1.25, settings: { autosave: false, pdfEngine: 'pdfjs' } });
+const h = await launch({ files, open: 'note.md', scale: 1.25, settings: { autosave: false } });
 const L = (fn, a) => h.page.evaluate(fn, a);
 const alive = async (ms = 15000) => Promise.race([h.page.evaluate(() => 1 + 1).then(() => true), wait(ms).then(() => false)]);
 await h.app.evaluate(({ shell }) => {
@@ -240,41 +240,7 @@ try {
   await wait(800);
   r.note('turning pages keeps every frame sealed', (await bookFrames()).every((f) => f.sandbox === 'allow-same-origin' && f.pwned === null));
 
-  // ---------------- a hostile PDF
-  s = await openAndSettle('hostile.pdf');
-  r.note('hostile.pdf opens', s.settled && !s.problem && /of 3/.test(s.status), s);
-  await wait(1500);
-  const links = await L(() =>
-    [...document.querySelectorAll('.editor-host.active .page[data-page-number="1"] .annotationLayer section')]
-      .map((sec) => { const b = sec.getBoundingClientRect(); const a = sec.querySelector('a'); return { y: b.top + b.height / 2, x: b.left + 30, href: a?.getAttribute('href') ?? null }; })
-      .sort((a, b) => a.y - b.y),
-  );
-  r.note('info: its links as drawn', null, links.map((l) => l.href));
-  r.note('its four links are drawn over the page', links.length === 4, links.length);
-  if (links.length === 4) {
-    const [uri, launchLink, js, go] = links;
-    await h.page.mouse.click(uri.x, uri.y);
-    await wait(500);
-    r.note('a plain click on a link out opens nothing (it says Ctrl+click)', (await opened()).length === 1 && (await L(() => [...document.querySelectorAll('.toast')].some((t) => /Ctrl\+click/.test(t.textContent)))));
-    await ctrlClick(uri);
-    await wait(500);
-    r.note('…Ctrl+click hands it to the web browser', (await opened()).includes(`${U}/pdf-uri`), await opened());
-    const n0 = (await opened()).length;
-    await h.page.mouse.click(launchLink.x, launchLink.y);
-    await ctrlClick(launchLink);
-    await wait(500);
-    r.note('a link that launches a program opens nothing, even with Ctrl+click', (await opened()).length === n0, (await opened()).slice(n0));
-    await h.page.mouse.click(js.x, js.y);
-    await wait(400);
-    r.note('a link that is a script opens nothing on a plain click', (await opened()).length === n0, (await opened()).slice(n0));
-    await h.page.mouse.click(go.x, go.y);
-    await wait(900);
-    r.note('a link inside the PDF goes to its page', /Page 3 of 3/.test((await viewState()).status), (await viewState()).status);
-  }
-  await wait(800);
-  r.note("the PDF's opening script never ran (nothing asked for)", !hits.some((u) => /pdf-open-js|pdf-submit/.test(u)), hits);
-  const outline = await L(() => window.__lampnote.places.richViewOf(window.__lampnote.active())?.outline?.().map((o) => o.label));
-  r.note('its contents are read (One, Two, Three)', JSON.stringify(outline) === '["One","Two","Three"]', outline);
+  // (A hostile PDF, its links and its opening script: p29-epdf-read.mjs, with the PDF viewer.)
 
   // ---------------- nothing reached the network
   await wait(1500);
@@ -322,53 +288,7 @@ try {
   }
   if (!madeCb7) r.note('info: no 7-Zip here to make a .cb7 (electron-winstaller is not installed)', null);
 
-  // ---------------- a PDF locked with a password
-  if (locked) {
-    await h.open('locked.pdf');
-    await wait(1200);
-    let m = await modal();
-    r.note('a PDF locked with a password asks for it', !!m && /protected with a password/.test(m.text), m?.text?.slice(0, 120));
-    r.note('…in a box that hides what is typed', await L(() => document.querySelector('.overlay .modal input')?.type === 'password'));
-    await h.page.keyboard.type('wrong-one');
-    await h.page.keyboard.press('Enter');
-    await wait(1200);
-    m = await modal();
-    r.note('a wrong password asks again, and says it was wrong', !!m && /did not open/.test(m.text), m?.text?.slice(0, 120));
-    await h.page.keyboard.type('Lamp-Test-Pass-42');
-    await h.page.keyboard.press('Enter');
-    await wait(1800);
-    s = await viewState();
-    r.note('the right password opens it', /Page 1 of 3/.test(s.status) && !(await modal()), s);
-    await h.run('file.close');
-    await wait(800);
-    await h.open('locked.pdf');
-    await wait(1200);
-    m = await modal();
-    r.note('the password is not remembered: opened again, it asks again', !!m && /protected/.test(m?.text ?? ''));
-    await h.page.keyboard.press('Escape');
-    await wait(900);
-    s = await viewState();
-    r.note('"Cancel" leaves a plain sentence, not an error', !!s.problem && /password/i.test(s.problem) && !/Exception|undefined/.test(s.problem), s.problem);
-    await wait(1500); // anything the app keeps is written by now
-    const kept = [];
-    const walk = (dir) => {
-      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-        const f = path.join(dir, e.name);
-        if (e.isDirectory()) walk(f);
-        else {
-          let bytes = null;
-          try {
-            bytes = fs.statSync(f).size < 20e6 ? fs.readFileSync(f) : null;
-          } catch {
-            continue; // held open by the app (a lock file)
-          }
-          if (bytes?.includes('Lamp-Test-Pass-42')) kept.push(path.relative(h.userData, f));
-        }
-      }
-    };
-    walk(h.userData);
-    r.note('the password is written nowhere in the app data folder', kept.length === 0, kept);
-  } else r.note('info: no Python with pypdf here to lock a PDF; the password checks were skipped', null);
+  // (A PDF locked with a password: p29-epdf-read.mjs.)
 
   // ---------------- the files themselves
   const changed = Object.keys(files).filter((n) => Buffer.compare(before[n], fs.readFileSync(path.join(h.work, n))) !== 0);

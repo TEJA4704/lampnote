@@ -90,19 +90,19 @@ export function epdf(h) {
       const q = await V(`const q = v.get('stage').pageRectToViewport(a[0], a[1]); return q && { x: q.x, y: q.y, w: q.width, h: q.height };`, [pageIndex, rect]);
       return o && q ? { x: o.x + q.x, y: o.y + q.y, w: q.w, h: q.h } : null;
     },
-    /** Where a word (its first match in the document) is drawn on the screen. */
-    async word(text) {
+    /** Where a word is drawn on the screen: its first match in the document, or on `pageIndex`. */
+    async word(text, pageIndex = null) {
       const hit = await V(
-        `return (async () => { const s = v.get('search'); await s.search({ text: a }); const h0 = s.listHits()[0]; s.clear(); return h0 ? { page: h0.pageIndex, rect: h0.bounds } : null; })()`,
-        text,
+        `return (async () => { const s = v.get('search'); await s.search({ text: a[0] }); const hits = s.listHits(); const h0 = a[1] === null ? hits[0] : hits.find((h) => h.pageIndex === a[1]); s.clear(); return h0 ? { page: h0.pageIndex, rect: h0.bounds } : null; })()`,
+        [text, pageIndex],
       );
       if (!hit) return null;
       const box = await api.onScreen(hit.page, hit.rect);
       return box && { ...box, page: hit.page };
     },
     /** Drag across a word with the real mouse, so that it is selected. */
-    async selectWord(text) {
-      const b = await api.word(text);
+    async selectWord(text, pageIndex = null) {
+      const b = await api.word(text, pageIndex);
       if (!b) return null;
       await h.drag({ x: b.x + 1, y: b.y + b.h / 2 }, { x: b.x + b.w - 1, y: b.y + b.h / 2 }, 8);
       return b;

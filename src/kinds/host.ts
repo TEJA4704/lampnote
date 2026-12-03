@@ -72,7 +72,7 @@ const loaders: Partial<Record<KindId, () => Promise<RichFactory>>> = {
   diff: () => import('./views/diffView').then((m) => m.createDiffView),
   picture: () => import('./views/pictureView').then((m) => m.createPictureView),
   // TRIAL: EmbedPDF 3.5's whole viewer when the setting says so.
-  pdf: () => (settings.pdfEngine === 'embedpdf' ? import('./views/pdfViewEmbed').then((m) => m.createEmbedPdfView) : import('./views/pdfView').then((m) => m.createPdfView)),
+  pdf: () => import('./views/pdfView').then((m) => m.createPdfView),
   book: () => import('./views/bookView').then((m) => m.createBookView),
   comic: () => import('./views/bookView').then((m) => m.createBookView),
 };
