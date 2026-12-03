@@ -38,7 +38,14 @@ for (const f of files) {
   ok += +m[2];
   bad += +m[3];
   console.log(`${+m[3] ? 'BAD ' : 'ok  '}  ${f.padEnd(28)} ${m[2].padStart(3)} ok, ${m[3]} bad   ${m[1]} (${secs} s)`);
-  if (+m[3]) for (const line of out.split('\n').filter((l) => l.startsWith('BAD '))) failed.push(`${f}: ${line.slice(4).trim().slice(0, 200)}`);
+  if (+m[3]) {
+    for (const line of out.split('\n').filter((l) => l.startsWith('BAD '))) failed.push(`${f}: ${line.slice(4).trim().slice(0, 200)}`);
+    // The whole output of a probe that failed, kept: one that fails only now and then must explain itself.
+    const keep = path.join(dir, '..', 'out', `${f.replace(/\.mjs$/, '')}-failed-${Date.now()}.log`);
+    fs.mkdirSync(path.dirname(keep), { recursive: true });
+    fs.writeFileSync(keep, out);
+    failed.push(`${f}: whole output in ${path.relative(path.join(dir, '..', '..'), keep)}`);
+  }
 }
 console.log(`\n${ok} probe checks passed, ${bad} failed, in ${files.length} probes.`);
 for (const line of failed) console.log('  ' + line);
