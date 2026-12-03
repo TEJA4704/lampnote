@@ -27,6 +27,10 @@ export async function launch(o = {}) {
     fs.writeFileSync(path.join(work, name), body);
   }
   if (o.settings !== undefined) fs.writeFileSync(path.join(userData, 'settings.json'), typeof o.settings === 'string' ? o.settings : JSON.stringify(o.settings));
+  // LAMPNOTE_TEST_WIDTH=1000 runs a probe in a small window, the way a build machine with a 1024 px screen does.
+  if (process.env.LAMPNOTE_TEST_WIDTH && !fs.existsSync(path.join(userData, 'window.json'))) {
+    fs.writeFileSync(path.join(userData, 'window.json'), JSON.stringify({ x: 0, y: 0, width: Number(process.env.LAMPNOTE_TEST_WIDTH), height: 740, maximized: false }));
+  }
   const scale = o.scale ?? process.env.LAMPNOTE_TEST_SCALE;
   const packaged = process.env.LAMPNOTE_EXE;
   const extra = [...(scale ? [`--force-device-scale-factor=${scale}`] : []), ...(o.args ?? []), ...(o.open ? [fwd(path.isAbsolute(o.open) ? o.open : path.join(work, o.open))] : [])];

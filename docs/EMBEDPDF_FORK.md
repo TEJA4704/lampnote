@@ -93,7 +93,7 @@ Read plainly: the fork halves the memory of EmbedPDF as published and comes leve
 - `scripts/probes/p29-epdf-read.mjs`, 69 checks with a real mouse and keys: opening, every tool on, the document menu, contents and the Outline panel, places, Page Down, Page Up, Space, Home, End, Space on a button, Ctrl + wheel, find, selecting and copying, the theme on bars and pages, full screen, two PDFs in two tabs, printing, a file changed on disk, a PDF with scripts and a "launch" action (nothing runs, nothing reaches the network), broken files said in plain words, a PDF locked with a password.
 - `scripts/probes/p30-epdf-edit.mjs`, 47 checks: a highlight, a drawing, Undo and Redo, saving, a second save on top of the first, earlier saves and going back byte for byte, a form, blacking out into a new PDF (the word nowhere in its bytes), a clean copy, a copy with a password and one without, a protected PDF saved without a second question, the file changed on disk while changes are unsaved, closing with unsaved changes. Every saved file is read again by PDFium in Node, apart from the app.
 - The third sweep of 3 Dec 2026 (twenty new families, eleven probes `p31` to `p41`): see "The third sweep" in [DEVELOPMENT.md](DEVELOPMENT.md).
-SWEEP_COUNTS
+- The whole set after it, on 3 Dec 2026: 83 of 83 checks of `npm run test:app` and 1,390 of 1,390 probe checks in 50 probes.
 - Not checked by a probe, for the owner to try: paper coming out of a real printer (the probe stops at the print dialog), "Open with" from Explorer, and how the viewer's own toolbar feels.
 
 ## What is still open

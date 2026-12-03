@@ -387,7 +387,7 @@ Known and left as they are after this sweep:
 
 ## The third sweep: PDFs in the new viewer, books, comics, pictures (3 Dec 2026)
 
-COUNTS_LINE
+At its end, on 3 Dec 2026: 83 of 83 checks of `npm run test:app` and all 1,390 checks in 50 probes (about 40 minutes for the whole set).
 
 After the switch to EmbedPDF the owner asked for a third sweep: ten common and ten rare families of faults, all new (none of the twenty families of the first two sweeps). Eleven probes were written for it (`p31` to `p41`). The method was the same, with one rule added for the viewer: what EmbedPDF owns (its tools, its panels) is driven through its own commands, and what Lampnote owns (saving, files, tabs, keys, places) with the real mouse and keys. Every save is read again by PDFium in Node, apart from the app (`scripts/lib/pdfiumCheck.mjs`).
 
