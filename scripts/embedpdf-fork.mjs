@@ -51,7 +51,14 @@ for (const f of changedFiles) {
 const PACKAGES = Object.fromEntries([...dirs].sort().map((d) => [JSON.parse(fs.readFileSync(path.join(fork, d, 'package.json'), 'utf8')).name, d]));
 
 fs.mkdirSync(out, { recursive: true });
-for (const f of fs.readdirSync(out)) if (f.endsWith('.tgz')) fs.rmSync(path.join(out, f));
+// The packed files there now: read first (one that comes out the same is kept as it is), then
+// taken away, so that only this build's files remain.
+const kept = new Map();
+for (const f of fs.readdirSync(out)) {
+  if (!f.endsWith('.tgz')) continue;
+  kept.set(f, fs.readFileSync(path.join(out, f)));
+  fs.rmSync(path.join(out, f));
+}
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'lampnote-epdf-'));
 const made = {};
 try {
@@ -91,8 +98,16 @@ try {
     hashDir(path.join(stage, 'package'));
     const id = sum.digest('hex').slice(0, 10);
     const file = `${name.slice(1).replace('/', '-')}-3.5.0-lampnote.${id}.tgz`;
-    run('tar', ['-czf', file, 'package'], stage);
-    fs.copyFileSync(path.join(stage, file), path.join(out, file));
+    // Packed again with nothing changed: the file already there is kept, byte for byte. (A new
+    // pack of the same contents has other bytes, the times inside the archive, so the checksum in
+    // package-lock.json would no longer match it. An npm with that file in its cache does not
+    // notice; a clean machine, as GitHub's, stops with EINTEGRITY.)
+    if (kept.has(file)) {
+      fs.writeFileSync(path.join(out, file), kept.get(file));
+    } else {
+      run('tar', ['-czf', file, 'package'], stage);
+      fs.copyFileSync(path.join(stage, file), path.join(out, file));
+    }
     const size = fs.statSync(path.join(out, file)).size;
     made[name] = `file:vendor/embedpdf/${file}`;
     console.log(`${name.padEnd(30)} ${(size / 1048576).toFixed(1).padStart(5)} MB  (${dropped} source maps left out)  ${file}`);
