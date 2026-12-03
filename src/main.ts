@@ -560,7 +560,17 @@ function registerCoreCommands() {
     },
     { id: 'file.save', title: 'Save', group: 'File', keys: 'Ctrl+S', run: () => active() && saveDoc(active()!), when: () => !!active() },
     { id: 'file.saveAs', title: 'Save as…', group: 'File', keys: 'Ctrl+Shift+S', run: () => active() && saveDocAs(active()!), when: () => !!active() },
-    { id: 'file.saveAll', title: 'Save all', group: 'File', run: saveAll },
+    {
+      id: 'file.saveAll',
+      title: 'Save all',
+      group: 'File',
+      run: async () => {
+        await saveAll();
+        // Asked for by name, so PDFs with marks not saved yet are saved too (each by adding to
+        // its end). Left to themselves (autosave, closing the window) they never are.
+        for (const d of [...docs]) if (d.dirty && d.path && isReader(d)) await saveDoc(d);
+      },
+    },
     {
       id: 'file.toUtf8',
       title: 'Convert this file to UTF-8',

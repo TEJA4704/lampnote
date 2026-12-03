@@ -47,13 +47,18 @@ interface Earlier {
   what: string;
 }
 
+/** The note of earlier saves, by file. A damaged one (not a list by file) is started afresh. */
+async function savesNow(): Promise<Record<string, Earlier[]>> {
+  const got = await backend().storeGet<Record<string, Earlier[]>>('pdfSaves').catch(() => null);
+  return got && typeof got === 'object' && !Array.isArray(got) ? got : {};
+}
 async function earlierOf(path: string): Promise<Earlier[]> {
-  const all = (await backend().storeGet<Record<string, Earlier[]>>('pdfSaves').catch(() => null)) ?? {};
+  const all = await savesNow();
   const list = all[norm(path).toLowerCase()];
   return Array.isArray(list) ? list.filter((e) => e && typeof e.size === 'number') : [];
 }
 async function setEarlier(path: string, list: Earlier[]) {
-  const all = (await backend().storeGet<Record<string, Earlier[]>>('pdfSaves').catch(() => null)) ?? {};
+  const all = await savesNow();
   const key = norm(path).toLowerCase();
   if (list.length) all[key] = list.slice(-50);
   else delete all[key];
@@ -101,8 +106,8 @@ async function moveKeptNow(from: string, to: string) {
   const a = norm(from).toLowerCase();
   const b = norm(to).toLowerCase();
   if (a === b) return;
-  const saves = ((await backend().storeGet<Record<string, Earlier[]>>('pdfSaves').catch(() => null)) ?? {}) as Record<string, Earlier[]>;
-  if (saves && typeof saves === 'object' && saves[a]) {
+  const saves = await savesNow();
+  if (saves[a]) {
     saves[b] = saves[a];
     delete saves[a];
     await backend().storeSet('pdfSaves', saves).catch(() => {});
