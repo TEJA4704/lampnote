@@ -125,6 +125,13 @@ try {
   const firstNames = await E.shown();
   const secondNames = (await second(`return ${namesIn}`)) ?? [];
   r.note('Side by side: the PDF is shown twice', (await viewers()) === 2 && secondNames.length > 3, `${secondNames.length} controls in the second view`);
+  const xClear = await L(() => {
+    const pane = document.querySelector('.editor-host.active .split-pane');
+    const x = pane.querySelector('.split-close').getBoundingClientRect();
+    const v = pane.querySelector('embedpdf-viewer').getBoundingClientRect();
+    return { buttonBottom: Math.round(x.bottom), viewerTop: Math.round(v.top) };
+  });
+  r.note("…the second view's close button covers none of the viewer's own buttons", xClear.buttonBottom <= xClear.viewerTop, xClear);
   const tools = ['Annotate', 'Shapes', 'Insert', 'Form', 'Redact'];
   r.note('…the second view is for reading: it has none of the marking tools the first has', tools.every((t) => firstNames.includes(t)) && !tools.some((t) => secondNames.includes(t)), secondNames.filter((n) => tools.includes(n)));
   r.note('…and opening it does not mark the PDF as changed', !(await E.dirty()));

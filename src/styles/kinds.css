@@ -1125,6 +1125,9 @@ button.way-part:hover {
   border-left: 1px solid var(--border);
   background: var(--bg);
   min-width: 0;
+  /* A thin strip of its own for the close button, so that it covers nothing of the view below
+     it (it sat over the end of the first line, and over a PDF viewer's own buttons). */
+  padding-top: 32px;
 }
 .split-pane > .cm-editor {
   flex: 1;
@@ -1137,8 +1140,8 @@ button.way-part:hover {
 }
 .split-close {
   position: absolute;
-  top: 6px;
-  right: 20px;
+  top: 2px;
+  right: 8px;
   z-index: 7;
   background: var(--bg);
 }

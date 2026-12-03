@@ -158,6 +158,15 @@ try {
     return { pane: !!pane?.querySelector('.cm-editor'), sideBySide: !!b && b.left >= a.right - 2 && b.width > 200 };
   });
   r.note('Ctrl+Alt+\\ shows the same file twice, side by side', split.pane && split.sideBySide, split);
+  // Its close button covers nothing of the second view (it once sat over the end of the first
+  // line, where a click to type there closed the view instead; seen on GitHub's machine).
+  const clear = await L(() => {
+    const pane = window.__lampnote.active().host.querySelector('.split-pane');
+    const x = pane.querySelector('.split-close').getBoundingClientRect();
+    const view = pane.querySelector('.cm-editor').getBoundingClientRect();
+    return { buttonBottom: Math.round(x.bottom), viewTop: Math.round(view.top) };
+  });
+  r.note('…its close button sits above the second view, covering none of it', clear.buttonBottom <= clear.viewTop, clear);
   // Typing in the second view goes into the document; Ctrl+Z there takes it back.
   await L(() => {
     const pane = window.__lampnote.active().host.querySelector('.split-pane .cm-scroller');
