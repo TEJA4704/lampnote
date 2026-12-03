@@ -80,9 +80,27 @@ function mount(overlay: HTMLElement, onClose?: () => void): () => void {
   let prev = document.activeElement as HTMLElement | null;
   while (prev?.shadowRoot?.activeElement) prev = prev.shadowRoot.activeElement as HTMLElement;
   host.appendChild(overlay);
+  // While a box or a palette is open the keyboard stays in it: Tab goes round its own buttons
+  // and fields, never out to the window behind it (where a key would act on something the
+  // person can not see is in front).
+  const keepInside = (e: KeyboardEvent) => {
+    if (e.key !== 'Tab' || closeCurrent !== close) return;
+    const items = ([...overlay.querySelectorAll('button, [href], input, select, textarea, [tabindex]')] as HTMLElement[]).filter(
+      (x) => x.tabIndex >= 0 && !(x as HTMLButtonElement).disabled && x.offsetParent !== null,
+    );
+    if (!items.length) return e.preventDefault();
+    const at = document.activeElement as HTMLElement | null;
+    const inside = !!at && overlay.contains(at);
+    if (e.shiftKey ? !inside || at === items[0] : !inside || at === items[items.length - 1]) {
+      e.preventDefault();
+      (e.shiftKey ? items[items.length - 1] : items[0]).focus();
+    }
+  };
+  document.addEventListener('keydown', keepInside, true);
   const close = () => {
     if (closeCurrent !== close) return;
     closeCurrent = null;
+    document.removeEventListener('keydown', keepInside, true);
     overlay.remove();
     onClose?.();
     prev?.focus?.();

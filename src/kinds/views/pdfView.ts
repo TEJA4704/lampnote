@@ -963,7 +963,11 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
         const shell = viewer?.tryGet?.('shell');
         if (shell?.isOpen?.('search')) shell.close('search');
         viewer?.tryGet?.('search')?.clear?.();
+        // The keys go back to the pages (now, and once more after the viewer has put the
+        // keyboard on the button the panel was opened from, where End and Home would move
+        // along its bar instead of through the PDF).
         focusViewer();
+        setTimeout(() => !destroyed && focusViewer(), 90);
         e.preventDefault();
         e.stopPropagation();
         return;

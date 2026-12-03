@@ -1,9 +1,11 @@
 Lampnote's changes to EmbedPDF v3.5.0 (Apache-2.0, Copyright 2026 CloudPDF LTD), newest last.
 The whole difference is in lampnote.patch, beside this file.
 
-13ace35 Page mirrors can bound what stays loaded: the selection's text geometry keeps 16 pages nothing holds
-afb1dba Engine: a memory option for what the worker keeps between jobs
-0c09643 Page Down, Page Up, Space and Shift+Space scroll by a screen
-15259d6 Interaction: a tool's cursor given back after the document closed reports nothing
-e1d7f88 Core: ctx.isLive(); the interaction hub asks it before a late cursor update
-6706838 Engine: page colours, with the page's pictures left as they are
+13ace358 Page mirrors can bound what stays loaded: the selection's text geometry keeps 16 pages nothing holds
+afb1dba0 Engine: a memory option for what the worker keeps between jobs
+0c09643e Page Down, Page Up, Space and Shift+Space scroll by a screen
+15259d6f Interaction: a tool's cursor given back after the document closed reports nothing
+e1d7f88e Core: ctx.isLive(); the interaction hub asks it before a late cursor update
+67068386 Engine: page colours, with the page's pictures left as they are
+ad00530d web: arrows leave a text field in a toolbar once its caret is at the edge
+ed682da4 core: a page that is turned prints as it is seen

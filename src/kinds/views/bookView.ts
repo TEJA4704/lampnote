@@ -249,6 +249,9 @@ export function createBookView(doc: Doc): RichView {
     const what = comic ? 'comic' : 'book';
     if (m === EMPTY || /^File not found$/.test(m)) return EMPTY;
     if (/not supported|UnsupportedType/i.test(m)) return `This file is not a ${what} Lampnote can read (it may be damaged, or in another form than its name says).`;
+    // A comic is a plain archive: one locked with a password is said as that (a comic has no DRM).
+    if (comic && /DRM|encrypt|protected|password/i.test(m)) return 'This comic is an archive locked with a password. Lampnote does not open locked archives: unpack it with the password, and pack the pictures again without one.';
+    if (/unsafe filename/i.test(m)) return `This ${what} names its parts so that they would land outside the archive (as files made to do harm do). Lampnote does not open it.`;
     if (/DRM|encrypt|protected/i.test(m)) return 'This book is protected against copying (DRM), so no free reader can open it. The shop it came from has a reader that can.';
     if (/No supported image/i.test(m)) return 'This comic has no pictures that Lampnote can show.';
     // zip.js, fflate and the 7-Zip reader, each in its own words, for a file cut short or damaged.

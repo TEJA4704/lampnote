@@ -7,8 +7,9 @@ The owner decided that EmbedPDF is Lampnote's PDF engine, asked for its faults t
 ## Short answer
 
 - Lampnote 1.1.1 shows and changes PDFs with EmbedPDF 3.5.0, built from **Lampnote's own fork** of it. Every tool of the viewer is on.
-- The PDF.js view of 1.1.0 is still in the app, for going back: `"pdfEngine": "pdfjs"` in `settings.json`. It can be taken out once 1.1.1 has been used for a while.
-- Four faults were fixed in EmbedPDF's source, each with tests. Its own test suites pass with the changes (core 1,446, selection 75, web 473, stage 317, interaction 29).
+- **EmbedPDF is the only PDF engine in the app.** The PDF.js view of 1.1.0 was taken out on 3 Dec 2026 (the owner's word), with its settings and its probes; 1.1.0's installer is kept for going back.
+- Seven faults were fixed in EmbedPDF's source, each with tests where its suites can run them. Its own test suites pass with the changes (core 1,446, web 475, selection 75, stage 317, interaction 29; the engine's render tests).
+- The fork is public: <https://github.com/TEJA4704/embed-pdf-viewer>, branch `lampnote`. Five of the changes are offered to EmbedPDF as pull requests (1197 to 1201 on `embedpdf/embed-pdf-viewer`).
 - On the owner's 2,288-page book the fork uses about half the memory of EmbedPDF as published, and about the same as PDF.js after long use. It still opens a very large book more slowly than PDF.js (1.3 s against 0.8 s).
 
 ## The fork
@@ -23,7 +24,7 @@ The owner decided that EmbedPDF is Lampnote's PDF engine, asked for its faults t
 
 **A trap found on the way.** With a fixed file name, `npm install` kept the earlier copy of a rebuilt package (same name, same version) without a word, so a fix looked installed and was not. The files are now named after what is in them (`embedpdf-core-3.5.0-lampnote.38d4e3fe56.tgz`): a changed package is a new name, which npm installs; one rebuilt with nothing changed keeps its name.
 
-**The packed files are not in Git yet** (`.gitignore`): they change at every rebuild while the fork is worked on. Before a release that others should be able to build, either commit them once (8 MB), or publish the fork on GitHub with the packed files as a release and point `package.json` at those addresses. That is the owner's call (nothing is pushed without his word).
+**The packed files are in Git** (`vendor/embedpdf/*.tgz`, about 9 MB), so the repository builds without the fork beside it: `npm install` takes them from there. After a change to the fork they are packed again under new names and the old ones are removed (the script does both).
 
 ## What was changed in EmbedPDF
 
@@ -34,13 +35,17 @@ The owner decided that EmbedPDF is Lampnote's PDF engine, asked for its faults t
 | 3 | Page Down, Page Up and Space did nothing | `@embedpdf/plugin-stage`, the viewer's commands, `@embedpdf/web`, every language pack | Commands `page:screen-down` and `page:screen-up` (nine tenths of the viewport). Space and Enter on a button are left to the button. Reported upstream as issue 1196 |
 | 4 | An error was reported when a document closed with a tool in hand ("a state update after the instance closed") | `@embedpdf/core`, `@embedpdf/plugin-interaction` | `PluginContext.isLive()`; the interaction hub asks it before a late cursor update |
 
+| 5 | Page colours (dark, warm, the theme's) tinted the whole page picture, photographs too | `@embedpdf/engine`, `@embedpdf/engine-services` | `localEngine({ pageColors })`: the engine recolours the page's pixels by their lightness and leaves the rectangles of the page's picture objects as they are. Never for print pictures. Upstream issue 679 asks for the same |
+| 6 | In a toolbar the arrow keys stopped at a text field for good (the Zoom Level field): every control after it could not be reached from the keyboard | `@embedpdf/web` (`focusable.ts`) | Left and Right are the field's only while its caret can still move that way, or text is selected; at the edge they move along the row |
+| 7 | A page that is turned (`/Rotate`, or turned in the viewer) printed sideways, and came out sideways in Print to PDF | `@embedpdf/core` (`kernel.ts`) | Print pictures are drawn as the page is stored; the picture of a turned page is turned with it, and its sheet takes the turned size |
+
 Each is a commit of its own on the fork's branch, with tests added to EmbedPDF's own suites. `git log v3.5.0..lampnote` in the fork lists them.
 
-**Not changed, and why.** Opening a file a piece at a time (tried in the trial: slower, no lighter). Pages in the theme's colours inside the engine (see "What is still open").
+**Not changed, and why.** Opening a file a piece at a time (tried in the trial: slower, no lighter).
 
 ## The view in Lampnote
 
-`src/kinds/views/pdfViewEmbed.ts`. EmbedPDF draws its own toolbars and panels; Lampnote keeps what is its own around them.
+`src/kinds/views/pdfView.ts`. EmbedPDF draws its own toolbars and panels; Lampnote keeps what is its own around them.
 
 | | How |
 |---|---|
@@ -54,7 +59,12 @@ Each is a commit of its own on the fork's branch, with tests added to EmbedPDF's
 | Printing | Pictures of the pages at print quality. (The window says it has the browser's own PDF viewer and has not; the viewer is told so.) |
 | Never | A PDF's scripts are off; nothing is fetched from the internet |
 
-**Not carried over from the PDF.js view:** the map strip beside the pages, marker pens on PDF pages, and "pictures keep their own colours" in the theme's page colours (here the whole page is tinted). The viewer's own thumbnails, search panel and comments stand in for the first two.
+| Files it hands over | Pages copied out, a snapshot, an attachment: the viewer makes a download, and Lampnote has none. Each goes through Lampnote's own Save box, into the PDF's folder, never onto the PDF itself; from a protected PDF, with the same password |
+| The view, remembered | Size, layout and turning for each file, and the layout chosen last for a new one (`pdfViews`, beside the app). The view goes to its remembered spot itself, once the pages are laid out |
+| Side by side | The second view is the viewer's read-only mode, and reads the file again when the first saves |
+| Renamed, deleted, held | The view follows a rename (with its earlier saves and view memory). A file that is gone, changed by another program, or one the viewer had to mend: Save offers a new PDF and says why. A file held by another program: said plainly, nothing lost |
+
+**Not carried over from the PDF.js view:** the map strip beside the pages and marker pens on PDF pages. The viewer's own thumbnails, search panel and comments stand in for them.
 
 ## Measured
 
@@ -82,16 +92,13 @@ Read plainly: the fork halves the memory of EmbedPDF as published and comes leve
 
 - `scripts/probes/p29-epdf-read.mjs`, 69 checks with a real mouse and keys: opening, every tool on, the document menu, contents and the Outline panel, places, Page Down, Page Up, Space, Home, End, Space on a button, Ctrl + wheel, find, selecting and copying, the theme on bars and pages, full screen, two PDFs in two tabs, printing, a file changed on disk, a PDF with scripts and a "launch" action (nothing runs, nothing reaches the network), broken files said in plain words, a PDF locked with a password.
 - `scripts/probes/p30-epdf-edit.mjs`, 47 checks: a highlight, a drawing, Undo and Redo, saving, a second save on top of the first, earlier saves and going back byte for byte, a form, blacking out into a new PDF (the word nowhere in its bytes), a clean copy, a copy with a password and one without, a protected PDF saved without a second question, the file changed on disk while changes are unsaved, closing with unsaved changes. Every saved file is read again by PDFium in Node, apart from the app.
-- The four older PDF probes (`p25` to `p28`) are pinned to the PDF.js view, so the way back stays checked.
-- The whole set on 3 Dec 2026, with EmbedPDF as the default: 83 of 83 checks of `npm run test:app` and 1,162 of 1,162 probe checks in 40 probes.
-- The packaged 1.1.1 (`release/Lampnote-Setup-1.1.1.exe`, SHA-256 beginning B98DBDCC, 144 MB; 1.1.0 was 139 MB): the 83, `p26` (36), `p29` (69) and `p30` (47) against `release/win-unpacked/Lampnote.exe`. The installers of 0.1.1, 1.0.0 and 1.1.0 are untouched.
+- The third sweep of 3 Dec 2026 (twenty new families, eleven probes `p31` to `p41`): see "The third sweep" in [DEVELOPMENT.md](DEVELOPMENT.md).
+SWEEP_COUNTS
 - Not checked by a probe, for the owner to try: paper coming out of a real printer (the probe stops at the print dialog), "Open with" from Explorer, and how the viewer's own toolbar feels.
 
 ## What is still open
 
-1. **Pictures in the theme's page colours.** "Pages in the theme's colours" tints the whole page picture, photographs too. PDF.js left pictures alone. The engine can do the same: recolour the page's pixels in its worker and leave the rectangles of its picture objects. Planned as a setting of the engine, like the memory budgets; about one working session. Upstream issue 679 asks for the same.
-2. **Opening a very large file** is 0.45 s slower than with PDF.js. The file is read whole before the first page; upstream issue 860 asks for reading on demand.
-3. **Giving memory back from tabs not looked at** (close the viewer of a PDF tab hidden for some minutes with nothing unsaved; build it again when shown). The only way the engine's memory comes back while the app runs.
-4. **Taking PDF.js out** (and `pdfView.ts`, `pdfEdit.ts`, the old probes): about 5 MB smaller. After 1.1.1 has been used for a while.
-5. **Publishing the fork** and offering the changes upstream as pull requests (the page-mirror change was offered in issue 1195). The owner's call.
-6. **Following EmbedPDF's releases.** The fork is at 3.5.0. To move it: rebase the `lampnote` branch onto the new tag, build, run `p29` and `p30`.
+1. **Opening a very large file** is 0.45 s slower than with PDF.js was. The file is read whole before the first page; upstream issue 860 asks for reading on demand.
+2. **Giving memory back from tabs not looked at** (close the viewer of a PDF tab hidden for some minutes with nothing unsaved; build it again when shown). The only way the engine's memory comes back while the app runs.
+3. **The pull requests upstream** (1197 to 1201): to be followed, and changed as its makers ask. The two later fixes (arrows in a toolbar, turned pages in print) are on the fork's branch and not offered yet.
+4. **Following EmbedPDF's releases.** The fork is at 3.5.0. To move it: rebase the `lampnote` branch onto the new tag, build, run `p29` to `p41`.

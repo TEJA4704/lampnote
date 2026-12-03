@@ -1,5 +1,5 @@
 diff --git a/packages/core/main/src/context.ts b/packages/core/main/src/context.ts
-index ddd3aeb..513a3b1 100644
+index ddd3aeba..513a3b13 100644
 --- a/packages/core/main/src/context.ts
 +++ b/packages/core/main/src/context.ts
 @@ -388,6 +388,7 @@ export function createPluginContext(
@@ -10,8 +10,80 @@ index ddd3aeb..513a3b1 100644
      clock: instanceClock(services.clock, lifetime),
      measurer: services.measurer && instanceMeasurer(services.measurer, lifetime),
      onSettle(flush) {
+diff --git a/packages/core/main/src/kernel.ts b/packages/core/main/src/kernel.ts
+index 5f35b2e6..ef4dd672 100644
+--- a/packages/core/main/src/kernel.ts
++++ b/packages/core/main/src/kernel.ts
+@@ -1035,6 +1035,47 @@ export function createKernel(config: {
+     return staged;
+   }
+ 
++  /**
++   * A print picture turned clockwise by `rotation` degrees. Where the host has no canvas to
++   * turn it on (or the turn fails), the picture is given back as it was drawn.
++   */
++  async function turnedForPrint(blob: Blob, rotation: number): Promise<Blob> {
++    const host = globalThis as unknown as {
++      createImageBitmap?: (source: Blob) => Promise<{ width: number; height: number; close(): void }>;
++      OffscreenCanvas?: new (width: number, height: number) => {
++        width: number;
++        height: number;
++        getContext(kind: '2d'): {
++          translate(x: number, y: number): void;
++          rotate(angle: number): void;
++          drawImage(image: unknown, x: number, y: number): void;
++        } | null;
++        convertToBlob(options: { type: string }): Promise<Blob>;
++      };
++    };
++    if (!host.createImageBitmap || !host.OffscreenCanvas) return blob;
++    try {
++      const bitmap = await host.createImageBitmap(blob);
++      try {
++        const onItsSide = rotation % 180 !== 0;
++        const canvas = new host.OffscreenCanvas(
++          onItsSide ? bitmap.height : bitmap.width,
++          onItsSide ? bitmap.width : bitmap.height,
++        );
++        const context = canvas.getContext('2d');
++        if (!context) return blob;
++        context.translate(canvas.width / 2, canvas.height / 2);
++        context.rotate((rotation * Math.PI) / 180);
++        context.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
++        return await canvas.convertToBlob({ type: 'image/png' });
++      } finally {
++        bitmap.close();
++      }
++    } catch {
++      return blob;
++    }
++  }
++
+   /** A picture of each page, drawn by the print rules at `dpi`, staged with the printer. */
+   async function stagePictures(
+     job: PrintJob,
+@@ -1056,7 +1097,18 @@ export function createKernel(config: {
+         }),
+       );
+       const blob = await cancellable('documents', signal, image.blob());
+-      sheets.push({ image: blob, widthPt: page.size.width, heightPt: page.size.height });
++      // The engine draws a print picture in page space, as the page is stored. A page that is
++      // turned (`/Rotate`, or turned in the viewer) prints as it is seen: its picture is turned
++      // too, and its sheet takes the turned size.
++      const picture = page.rotation
++        ? await cancellable('documents', signal, turnedForPrint(blob, page.rotation))
++        : blob;
++      const onItsSide = picture !== blob && page.rotation % 180 !== 0;
++      sheets.push({
++        image: picture,
++        widthPt: onItsSide ? page.size.height : page.size.width,
++        heightPt: onItsSide ? page.size.width : page.size.height,
++      });
+       options.onProgress?.({ pagesRendered: sheets.length, pageCount: pages.length });
+     }
+     return activePrinter.stage(sheets, { name, ...(signal ? { signal } : {}) });
 diff --git a/packages/core/main/src/page-mirror.ts b/packages/core/main/src/page-mirror.ts
-index 7bd51a8..5eb898d 100644
+index 7bd51a8b..5eb898d2 100644
 --- a/packages/core/main/src/page-mirror.ts
 +++ b/packages/core/main/src/page-mirror.ts
 @@ -9,6 +9,11 @@
@@ -143,7 +215,7 @@ index 7bd51a8..5eb898d 100644
    };
  }
 diff --git a/packages/core/main/src/testing.ts b/packages/core/main/src/testing.ts
-index 2a3da36..8872783 100644
+index 2a3da368..8872783e 100644
 --- a/packages/core/main/src/testing.ts
 +++ b/packages/core/main/src/testing.ts
 @@ -445,6 +445,7 @@ export function createTestContext<S = void, T extends object = NoSettings>(
@@ -155,7 +227,7 @@ index 2a3da36..8872783 100644
      measurer: options.measurer ? instanceMeasurer(options.measurer, lifetime.signal) : null,
      onSettle: (flush) => {
 diff --git a/packages/core/main/src/types.ts b/packages/core/main/src/types.ts
-index ef5da0e..a0ba688 100644
+index ef5da0eb..a0ba6883 100644
 --- a/packages/core/main/src/types.ts
 +++ b/packages/core/main/src/types.ts
 @@ -518,6 +518,13 @@ export interface PluginContext<State = unknown, PluginSettings extends object =
@@ -173,7 +245,7 @@ index ef5da0e..a0ba688 100644
     * Time, from the host: `after(ms, run)` and `nextFrame(run)`, each returning
     * its cancel, and `hasFrames`. What the instance schedules is cancelled when
 diff --git a/packages/core/main/test/page-mirror.test.ts b/packages/core/main/test/page-mirror.test.ts
-index d53852a..06bd25a 100644
+index d53852a5..06bd25a4 100644
 --- a/packages/core/main/test/page-mirror.test.ts
 +++ b/packages/core/main/test/page-mirror.test.ts
 @@ -121,4 +121,90 @@ describe('ctx.pageMirror', () => {
@@ -269,7 +341,7 @@ index d53852a..06bd25a 100644
  });
 diff --git a/packages/engine/main/src/engine-options.ts b/packages/engine/main/src/engine-options.ts
 new file mode 100644
-index 0000000..e1771bf
+index 00000000..e1771bfb
 --- /dev/null
 +++ b/packages/engine/main/src/engine-options.ts
 @@ -0,0 +1,54 @@
@@ -328,7 +400,7 @@ index 0000000..e1771bf
 +  };
 +}
 diff --git a/packages/engine/main/src/index.ts b/packages/engine/main/src/index.ts
-index 4fd6f88..09f59ad 100644
+index 4fd6f882..09f59ad1 100644
 --- a/packages/engine/main/src/index.ts
 +++ b/packages/engine/main/src/index.ts
 @@ -47,6 +47,7 @@ import {
@@ -470,7 +542,7 @@ index 4fd6f88..09f59ad 100644
  
  /**
 diff --git a/packages/engine/main/src/transport/InlineTransport.ts b/packages/engine/main/src/transport/InlineTransport.ts
-index 2287cce..e457b8f 100644
+index 2287cced..e457b8f0 100644
 --- a/packages/engine/main/src/transport/InlineTransport.ts
 +++ b/packages/engine/main/src/transport/InlineTransport.ts
 @@ -7,6 +7,7 @@ import {
@@ -507,7 +579,7 @@ index 2287cce..e457b8f 100644
  
    send(pack: WirePack<WorkerRequest>): void {
 diff --git a/packages/engine/main/src/transport/inline-browser.ts b/packages/engine/main/src/transport/inline-browser.ts
-index ad49473..ade7ef6 100644
+index ad49473c..ade7ef66 100644
 --- a/packages/engine/main/src/transport/inline-browser.ts
 +++ b/packages/engine/main/src/transport/inline-browser.ts
 @@ -14,6 +14,7 @@
@@ -534,7 +606,7 @@ index ad49473..ade7ef6 100644
  
  /** Whether the options say where the wasm comes from. */
 diff --git a/packages/engine/main/src/worker/bootstrap.ts b/packages/engine/main/src/worker/bootstrap.ts
-index 7e43b2a..589e60a 100644
+index 7e43b2a8..589e60a8 100644
 --- a/packages/engine/main/src/worker/bootstrap.ts
 +++ b/packages/engine/main/src/worker/bootstrap.ts
 @@ -23,6 +23,7 @@ import type { WirePack, WorkerResponse } from '@embedpdf/engine-core/runtime';
@@ -575,7 +647,7 @@ index 7e43b2a..589e60a 100644
        host.receive(event.data);
 diff --git a/packages/engine/main/test/page-colors.test.ts b/packages/engine/main/test/page-colors.test.ts
 new file mode 100644
-index 0000000..f13afcc
+index 00000000..f13afcc4
 --- /dev/null
 +++ b/packages/engine/main/test/page-colors.test.ts
 @@ -0,0 +1,193 @@
@@ -773,7 +845,7 @@ index 0000000..f13afcc
 +  });
 +});
 diff --git a/packages/engine/services/src/features/render/PageRenderReader.ts b/packages/engine/services/src/features/render/PageRenderReader.ts
-index 44ac364..ce7f3f9 100644
+index 44ac3644..ce7f3f90 100644
 --- a/packages/engine/services/src/features/render/PageRenderReader.ts
 +++ b/packages/engine/services/src/features/render/PageRenderReader.ts
 @@ -15,7 +15,8 @@ import {
@@ -813,7 +885,7 @@ index 44ac364..ce7f3f9 100644
      } finally {
        pool.release(pageObjectNumber);
 diff --git a/packages/engine/services/src/features/render/deviceRaster.ts b/packages/engine/services/src/features/render/deviceRaster.ts
-index 4c39730..2bfd1a3 100644
+index 4c39730b..2bfd1a35 100644
 --- a/packages/engine/services/src/features/render/deviceRaster.ts
 +++ b/packages/engine/services/src/features/render/deviceRaster.ts
 @@ -217,6 +217,25 @@ function allocateRaster(
@@ -843,7 +915,7 @@ index 4c39730..2bfd1a3 100644
    const { fn, mem } = runtime;
    const box = withScratch(mem, 16, (ptr) =>
 diff --git a/packages/engine/services/src/features/render/index.ts b/packages/engine/services/src/features/render/index.ts
-index 94ad730..843dae7 100644
+index 94ad7303..843dae78 100644
 --- a/packages/engine/services/src/features/render/index.ts
 +++ b/packages/engine/services/src/features/render/index.ts
 @@ -1,4 +1,6 @@
@@ -855,7 +927,7 @@ index 94ad730..843dae7 100644
  export { PageRenderReader as PageRasterReader } from './PageRenderReader';
 diff --git a/packages/engine/services/src/features/render/pageColors.ts b/packages/engine/services/src/features/render/pageColors.ts
 new file mode 100644
-index 0000000..82ad5fb
+index 00000000..82ad5fbf
 --- /dev/null
 +++ b/packages/engine/services/src/features/render/pageColors.ts
 @@ -0,0 +1,240 @@
@@ -1100,7 +1172,7 @@ index 0000000..82ad5fb
 +  return isColor(colors.background) && isColor(colors.foreground);
 +}
 diff --git a/packages/engine/services/src/worker-host/WorkerHost.ts b/packages/engine/services/src/worker-host/WorkerHost.ts
-index ab27d4d..010d44f 100644
+index ab27d4d6..010d44fa 100644
 --- a/packages/engine/services/src/worker-host/WorkerHost.ts
 +++ b/packages/engine/services/src/worker-host/WorkerHost.ts
 @@ -193,7 +193,7 @@ import {
@@ -1149,7 +1221,7 @@ index ab27d4d..010d44f 100644
          renderOptionsInFileSpace(req.options ?? {}, () => page.pdfCropBox),
          signal,
 diff --git a/packages/framework/angular/selection/src/selection-layer.ts b/packages/framework/angular/selection/src/selection-layer.ts
-index a39d95b..aa23849 100644
+index a39d95b1..aa238491 100644
 --- a/packages/framework/angular/selection/src/selection-layer.ts
 +++ b/packages/framework/angular/selection/src/selection-layer.ts
 @@ -76,10 +76,11 @@ export class EpdfSelectionLayer {
@@ -1167,7 +1239,7 @@ index a39d95b..aa23849 100644
    }
  }
 diff --git a/packages/framework/react/src/selection.tsx b/packages/framework/react/src/selection.tsx
-index 4af1fd7..e9c5bfb 100644
+index 4af1fd7e..e9c5bfb5 100644
 --- a/packages/framework/react/src/selection.tsx
 +++ b/packages/framework/react/src/selection.tsx
 @@ -84,11 +84,10 @@ export function SelectionLayer() {
@@ -1186,7 +1258,7 @@ index 4af1fd7..e9c5bfb 100644
    if (!visible) return null;
  
 diff --git a/packages/framework/svelte/src/selection/SelectionLayer.svelte b/packages/framework/svelte/src/selection/SelectionLayer.svelte
-index a93a913..75981ea 100644
+index a93a913f..75981ea7 100644
 --- a/packages/framework/svelte/src/selection/SelectionLayer.svelte
 +++ b/packages/framework/svelte/src/selection/SelectionLayer.svelte
 @@ -40,11 +40,12 @@
@@ -1204,7 +1276,7 @@ index a93a913..75981ea 100644
  
    // Unset, the color is the accent at 35%, the accent variables included.
 diff --git a/packages/framework/vue/src/selection/SelectionLayer.vue b/packages/framework/vue/src/selection/SelectionLayer.vue
-index 428fa65..1df32e9 100644
+index 428fa65b..1df32e90 100644
 --- a/packages/framework/vue/src/selection/SelectionLayer.vue
 +++ b/packages/framework/vue/src/selection/SelectionLayer.vue
 @@ -39,10 +39,11 @@ const accent = useViewerSettings((settings) => settings.accent);
@@ -1222,7 +1294,7 @@ index 428fa65..1df32e9 100644
    { immediate: true },
  );
 diff --git a/packages/framework/web/src/command-shortcuts.ts b/packages/framework/web/src/command-shortcuts.ts
-index aba790e..3bc16e3 100644
+index aba790ee..3bc16e36 100644
 --- a/packages/framework/web/src/command-shortcuts.ts
 +++ b/packages/framework/web/src/command-shortcuts.ts
 @@ -5,7 +5,7 @@
@@ -1253,8 +1325,59 @@ index aba790e..3bc16e3 100644
      const match = commands.matchStroke(stroke, { isMac, inTextField: isFromTextField(stroke) });
      if (!match) return;
      if (match.refusal) {
+diff --git a/packages/framework/web/src/focusable.ts b/packages/framework/web/src/focusable.ts
+index c73a4df7..206543a2 100644
+--- a/packages/framework/web/src/focusable.ts
++++ b/packages/framework/web/src/focusable.ts
+@@ -151,10 +151,33 @@ const ARROW_ROLES = new Set([
+   'grid',
+ ]);
+ 
++/**
++ * Whether Left or Right still has somewhere to take a text field's caret: Left while the caret
++ * is not at the start, Right while it is not at the end, either while text is selected (the key
++ * then lets go of the selection). At the edge the key is free for what is around the field, so a
++ * field in a toolbar does not hold the arrows for good and cut off the controls after it. A
++ * field whose caret can't be read (an email field) keeps the key.
++ */
++function caretCanMove(input: HTMLInputElement, key: string): boolean {
++  let start: number | null;
++  let end: number | null;
++  try {
++    start = input.selectionStart;
++    end = input.selectionEnd;
++  } catch {
++    return true;
++  }
++  if (start === null || end === null || start !== end) return true;
++  const rtl = input.ownerDocument.defaultView?.getComputedStyle(input).direction === 'rtl';
++  const towardsEnd = key === (rtl ? 'ArrowLeft' : 'ArrowRight');
++  return towardsEnd ? end < input.value.length : start > 0;
++}
++
+ /**
+  * Whether a focused control uses `key` itself, so a keyboard model around it
+  * must leave the key alone: a text field moves its caret with Left, Right,
+- * Home and End; a select changes with Up and Down; a slider takes them all.
++ * Home and End (Left and Right only while the caret can still move that way);
++ * a select changes with Up and Down; a slider takes them all.
+  */
+ export function usesKey(element: Element, key: string): boolean {
+   const horizontal = key === 'ArrowLeft' || key === 'ArrowRight' || key === 'Home' || key === 'End';
+@@ -164,7 +187,10 @@ export function usesKey(element: Element, key: string): boolean {
+   if (element.tagName === 'SELECT') return vertical;
+   if (element.tagName === 'INPUT') {
+     const type = (element.getAttribute('type') ?? '').toLowerCase();
+-    return STEPPED_INPUT_TYPES.has(type) || (TEXT_INPUT_TYPES.has(type) && horizontal);
++    if (STEPPED_INPUT_TYPES.has(type)) return true;
++    if (!TEXT_INPUT_TYPES.has(type) || !horizontal) return false;
++    if (key === 'Home' || key === 'End') return true;
++    return caretCanMove(element as HTMLInputElement, key);
+   }
+   const role = element.getAttribute('role');
+   return role !== null && ARROW_ROLES.has(role);
 diff --git a/packages/framework/web/src/index.ts b/packages/framework/web/src/index.ts
-index 28d8cf1..3ce94a3 100644
+index 28d8cf18..3ce94a34 100644
 --- a/packages/framework/web/src/index.ts
 +++ b/packages/framework/web/src/index.ts
 @@ -33,7 +33,7 @@ export type {
@@ -1267,7 +1390,7 @@ index 28d8cf1..3ce94a3 100644
    CommandShortcutOptions,
    ShortcutCommands,
 diff --git a/packages/framework/web/src/text-field-event.ts b/packages/framework/web/src/text-field-event.ts
-index aa608ec..55d9b1a 100644
+index aa608ec2..55d9b1ab 100644
 --- a/packages/framework/web/src/text-field-event.ts
 +++ b/packages/framework/web/src/text-field-event.ts
 @@ -15,3 +15,21 @@ export function isFromTextField(event: Event): boolean {
@@ -1293,7 +1416,7 @@ index aa608ec..55d9b1a 100644
 +  return !!element && typeof element.closest === 'function' && element.closest(CONTROLS) !== null;
 +}
 diff --git a/packages/framework/web/test/command-shortcuts.test.ts b/packages/framework/web/test/command-shortcuts.test.ts
-index 85053a4..a415292 100644
+index 85053a4f..a4152927 100644
 --- a/packages/framework/web/test/command-shortcuts.test.ts
 +++ b/packages/framework/web/test/command-shortcuts.test.ts
 @@ -71,6 +71,21 @@ describe('bindCommandShortcuts', () => {
@@ -1318,8 +1441,87 @@ index 85053a4..a415292 100644
    it('runs a command that says it runs from text fields when its key is typed in one', () => {
      const target = fakeTarget();
      const commands = commandsWith({ f: true, ArrowRight: true }, {}, ['f']);
+diff --git a/packages/framework/web/test/focusable.test.ts b/packages/framework/web/test/focusable.test.ts
+index efefc6da..dfd38151 100644
+--- a/packages/framework/web/test/focusable.test.ts
++++ b/packages/framework/web/test/focusable.test.ts
+@@ -96,6 +96,9 @@ describe('usesKey', () => {
+       <input id="checkbox" type="checkbox" />
+     `);
+     const element = (id: string) => root.querySelector(`#${id}`)!;
++    const text = element('text') as HTMLInputElement;
++    text.value = 'abc';
++    text.setSelectionRange(1, 1);
+     expect(usesKey(element('text'), 'ArrowLeft')).toBe(true);
+     expect(usesKey(element('text'), 'Home')).toBe(true);
+     expect(usesKey(element('text'), 'ArrowDown')).toBe(false);
+@@ -107,6 +110,31 @@ describe('usesKey', () => {
+     expect(usesKey(element('checkbox'), 'ArrowRight')).toBe(false);
+     expect(usesKey(element('text'), 'Enter')).toBe(false);
+   });
++
++  it('frees Left and Right at the edge of a text field, where the caret has nowhere to go', () => {
++    const root = html(`<input id="text" value="abc" /><input id="empty" /><input id="rtl" dir="rtl" value="abc" />`);
++    const text = root.querySelector<HTMLInputElement>('#text')!;
++    text.setSelectionRange(3, 3);
++    expect(usesKey(text, 'ArrowRight')).toBe(false);
++    expect(usesKey(text, 'ArrowLeft')).toBe(true);
++    expect(usesKey(text, 'End')).toBe(true);
++    text.setSelectionRange(0, 0);
++    expect(usesKey(text, 'ArrowLeft')).toBe(false);
++    expect(usesKey(text, 'ArrowRight')).toBe(true);
++    // Selected text: either arrow lets go of the selection first.
++    text.setSelectionRange(0, 3);
++    expect(usesKey(text, 'ArrowLeft')).toBe(true);
++    expect(usesKey(text, 'ArrowRight')).toBe(true);
++    const empty = root.querySelector<HTMLInputElement>('#empty')!;
++    expect(usesKey(empty, 'ArrowLeft')).toBe(false);
++    expect(usesKey(empty, 'ArrowRight')).toBe(false);
++    // Right-to-left text: the end of the text is on the left.
++    const rtl = root.querySelector<HTMLInputElement>('#rtl')!;
++    rtl.style.direction = 'rtl';
++    rtl.setSelectionRange(3, 3);
++    expect(usesKey(rtl, 'ArrowLeft')).toBe(false);
++    expect(usesKey(rtl, 'ArrowRight')).toBe(true);
++  });
+ });
+ 
+ describe('deepActiveElementOf', () => {
+diff --git a/packages/framework/web/test/roving-focus.test.ts b/packages/framework/web/test/roving-focus.test.ts
+index c245b924..3f0271cf 100644
+--- a/packages/framework/web/test/roving-focus.test.ts
++++ b/packages/framework/web/test/roving-focus.test.ts
+@@ -101,9 +101,26 @@ describe('attachRovingFocus', () => {
+ 
+   it('leaves a text field its caret keys', () => {
+     const { element, press } = row();
+-    element('d').focus();
++    const field = element('d') as HTMLInputElement;
++    field.value = 'abc';
++    field.focus();
++    field.setSelectionRange(2, 2);
+     expect(press('ArrowLeft').defaultPrevented).toBe(false);
+-    expect(document.activeElement).toBe(element('d'));
++    expect(document.activeElement).toBe(field);
++  });
++
++  it('moves on from a text field once its caret is at the edge', () => {
++    const { element, press } = row();
++    const field = element('d') as HTMLInputElement;
++    field.value = 'abc';
++    field.focus();
++    field.setSelectionRange(0, 0);
++    press('ArrowLeft');
++    expect(document.activeElement).toBe(element('b'));
++    field.focus();
++    field.setSelectionRange(3, 3);
++    press('ArrowRight');
++    expect(document.activeElement).toBe(element('a'));
+   });
+ 
+   it('moves with Up and Down in a vertical row, and leaves Left and Right alone', () => {
 diff --git a/packages/plugin/i18n/src/strings/de.ts b/packages/plugin/i18n/src/strings/de.ts
-index f3032b9..7c321b0 100644
+index f3032b99..7c321b0c 100644
 --- a/packages/plugin/i18n/src/strings/de.ts
 +++ b/packages/plugin/i18n/src/strings/de.ts
 @@ -14,6 +14,8 @@ export const de: EmbedpdfStrings = {
@@ -1332,7 +1534,7 @@ index f3032b9..7c321b0 100644
      view: {
        rotateClockwise: 'Im Uhrzeigersinn drehen',
 diff --git a/packages/plugin/i18n/src/strings/en.ts b/packages/plugin/i18n/src/strings/en.ts
-index 90af8fa..a4d9b14 100644
+index 90af8fa2..a4d9b141 100644
 --- a/packages/plugin/i18n/src/strings/en.ts
 +++ b/packages/plugin/i18n/src/strings/en.ts
 @@ -7,6 +7,8 @@ export const en = {
@@ -1345,7 +1547,7 @@ index 90af8fa..a4d9b14 100644
      view: {
        rotateClockwise: 'Rotate clockwise',
 diff --git a/packages/plugin/i18n/src/strings/es.ts b/packages/plugin/i18n/src/strings/es.ts
-index 69e7939..0484932 100644
+index 69e7939b..04849328 100644
 --- a/packages/plugin/i18n/src/strings/es.ts
 +++ b/packages/plugin/i18n/src/strings/es.ts
 @@ -14,6 +14,8 @@ export const es: EmbedpdfStrings = {
@@ -1358,7 +1560,7 @@ index 69e7939..0484932 100644
      view: { rotateClockwise: 'Girar a la derecha', rotateCounterclockwise: 'Girar a la izquierda' },
      selection: { copy: 'Copiar' },
 diff --git a/packages/plugin/i18n/src/strings/fr.ts b/packages/plugin/i18n/src/strings/fr.ts
-index cfdabbd..452bb81 100644
+index cfdabbdc..452bb810 100644
 --- a/packages/plugin/i18n/src/strings/fr.ts
 +++ b/packages/plugin/i18n/src/strings/fr.ts
 @@ -14,6 +14,8 @@ export const fr: EmbedpdfStrings = {
@@ -1371,7 +1573,7 @@ index cfdabbd..452bb81 100644
      view: { rotateClockwise: 'Rotation horaire', rotateCounterclockwise: 'Rotation antihoraire' },
      selection: { copy: 'Copier' },
 diff --git a/packages/plugin/i18n/src/strings/ja.ts b/packages/plugin/i18n/src/strings/ja.ts
-index 75074fd..9a16fa3 100644
+index 75074fdb..9a16fa3c 100644
 --- a/packages/plugin/i18n/src/strings/ja.ts
 +++ b/packages/plugin/i18n/src/strings/ja.ts
 @@ -9,6 +9,8 @@ export const ja: EmbedpdfStrings = {
@@ -1384,7 +1586,7 @@ index 75074fd..9a16fa3 100644
      view: { rotateClockwise: '右に回転', rotateCounterclockwise: '左に回転' },
      selection: { copy: 'コピー' },
 diff --git a/packages/plugin/i18n/src/strings/nl.ts b/packages/plugin/i18n/src/strings/nl.ts
-index fef844f..73dd790 100644
+index fef844f4..73dd790f 100644
 --- a/packages/plugin/i18n/src/strings/nl.ts
 +++ b/packages/plugin/i18n/src/strings/nl.ts
 @@ -9,6 +9,8 @@ export const nl: EmbedpdfStrings = {
@@ -1397,7 +1599,7 @@ index fef844f..73dd790 100644
      view: { rotateClockwise: 'Rechtsom draaien', rotateCounterclockwise: 'Linksom draaien' },
      selection: { copy: 'Kopiëren' },
 diff --git a/packages/plugin/i18n/src/strings/sv.ts b/packages/plugin/i18n/src/strings/sv.ts
-index 4b35773..94b5e3e 100644
+index 4b357733..94b5e3e3 100644
 --- a/packages/plugin/i18n/src/strings/sv.ts
 +++ b/packages/plugin/i18n/src/strings/sv.ts
 @@ -14,6 +14,8 @@ export const sv: EmbedpdfStrings = {
@@ -1410,7 +1612,7 @@ index 4b35773..94b5e3e 100644
      view: { rotateClockwise: 'Rotera medurs', rotateCounterclockwise: 'Rotera moturs' },
      selection: { copy: 'Kopiera' },
 diff --git a/packages/plugin/i18n/src/strings/zh-cn.ts b/packages/plugin/i18n/src/strings/zh-cn.ts
-index 644af53..1c1baf6 100644
+index 644af53a..1c1baf61 100644
 --- a/packages/plugin/i18n/src/strings/zh-cn.ts
 +++ b/packages/plugin/i18n/src/strings/zh-cn.ts
 @@ -4,7 +4,7 @@ import type { EmbedpdfStrings } from './en';
@@ -1423,7 +1625,7 @@ index 644af53..1c1baf6 100644
      selection: { copy: '复制' },
      annotation: { delete: '删除', disarmStamp: '取消图章' },
 diff --git a/packages/plugin/interaction/src/controller.ts b/packages/plugin/interaction/src/controller.ts
-index 80e7009..7ce1a2f 100644
+index 80e70091..7ce1a2f2 100644
 --- a/packages/plugin/interaction/src/controller.ts
 +++ b/packages/plugin/interaction/src/controller.ts
 @@ -232,7 +232,9 @@ export function createInteractionController(
@@ -1438,7 +1640,7 @@ index 80e7009..7ce1a2f 100644
      registerTool: (tool, options) => {
        const stored = addTool(tool, options?.replace ?? false);
 diff --git a/packages/plugin/interaction/test/interaction.test.ts b/packages/plugin/interaction/test/interaction.test.ts
-index 6f1255c..a0af1ee 100644
+index 6f1255c0..a0af1ee2 100644
 --- a/packages/plugin/interaction/test/interaction.test.ts
 +++ b/packages/plugin/interaction/test/interaction.test.ts
 @@ -256,6 +256,24 @@ describe('interaction hub', () => {
@@ -1467,7 +1669,7 @@ index 6f1255c..a0af1ee 100644
      const { kernel, hub } = await boot();
      const log: string[] = [];
 diff --git a/packages/plugin/selection/src/controller.ts b/packages/plugin/selection/src/controller.ts
-index 0248a5c..6811bbc 100644
+index 0248a5cc..6811bbc1 100644
 --- a/packages/plugin/selection/src/controller.ts
 +++ b/packages/plugin/selection/src/controller.ts
 @@ -51,6 +51,15 @@ const TEXT_READ_CONCURRENCY = 8;
@@ -1553,7 +1755,7 @@ index 0248a5c..6811bbc 100644
      isOverText: (page, point) => {
        const textLayout = geometryFor(page);
 diff --git a/packages/plugin/selection/src/host-contract.ts b/packages/plugin/selection/src/host-contract.ts
-index 3df55e9..8b1638a 100644
+index 3df55e9c..8b1638a8 100644
 --- a/packages/plugin/selection/src/host-contract.ts
 +++ b/packages/plugin/selection/src/host-contract.ts
 @@ -17,6 +17,14 @@ export interface SelectionHostCapability extends SelectionCapability {
@@ -1572,7 +1774,7 @@ index 3df55e9..8b1638a 100644
    isLoaded(page: PageRef): boolean;
    /** Is a page-space point on (or near) text? Drives the I-beam cursor. */
 diff --git a/packages/plugin/stage/src/commands.ts b/packages/plugin/stage/src/commands.ts
-index 1ccba86..47b5d60 100644
+index 1ccba861..47b5d60c 100644
 --- a/packages/plugin/stage/src/commands.ts
 +++ b/packages/plugin/stage/src/commands.ts
 @@ -14,6 +14,16 @@ const stageOf = (context: CommandContext) => context.tryGet(StageToken);
@@ -1618,7 +1820,7 @@ index 1ccba86..47b5d60 100644
      // ── view rotation: how the pages show, nothing written to the PDF ──
      {
 diff --git a/packages/plugin/stage/test/commands.test.ts b/packages/plugin/stage/test/commands.test.ts
-index 43c74a5..45e9874 100644
+index 43c74a57..45e98749 100644
 --- a/packages/plugin/stage/test/commands.test.ts
 +++ b/packages/plugin/stage/test/commands.test.ts
 @@ -20,6 +20,8 @@ describe('createStageCommands', () => {
@@ -1648,7 +1850,7 @@ index 43c74a5..45e9874 100644
      const stage = { canZoomIn: () => false, canZoomOut: () => true };
      const context = createTestCommandContext(new Map([[StageToken, stage]]));
 diff --git a/packages/viewer/chrome/src/config/commands.ts b/packages/viewer/chrome/src/config/commands.ts
-index e65ccb0..dd83890 100644
+index e65ccb0b..dd83890a 100644
 --- a/packages/viewer/chrome/src/config/commands.ts
 +++ b/packages/viewer/chrome/src/config/commands.ts
 @@ -480,6 +480,28 @@ export const defaultCommands: CommandDefinition[] = [
@@ -1681,7 +1883,7 @@ index e65ccb0..dd83890 100644
      // `execute('page:go-to', { args: { page: 3 } })` goes to page 3 (people count from 1; past
      // either end is that end); without a page it asks for one in a dialog.
 diff --git a/packages/viewer/chrome/src/locales/ar.ts b/packages/viewer/chrome/src/locales/ar.ts
-index 82a57ea..1a0f1d9 100644
+index 82a57eaa..1a0f1d9b 100644
 --- a/packages/viewer/chrome/src/locales/ar.ts
 +++ b/packages/viewer/chrome/src/locales/ar.ts
 @@ -184,6 +184,8 @@ export const ar: Locale = {
@@ -1694,7 +1896,7 @@ index 82a57ea..1a0f1d9 100644
        },
        find: 'بحث',
 diff --git a/packages/viewer/chrome/src/locales/de.ts b/packages/viewer/chrome/src/locales/de.ts
-index 22cdfd6..c022619 100644
+index 22cdfd60..c0226199 100644
 --- a/packages/viewer/chrome/src/locales/de.ts
 +++ b/packages/viewer/chrome/src/locales/de.ts
 @@ -176,6 +176,8 @@ export const de: Locale = {
@@ -1707,7 +1909,7 @@ index 22cdfd6..c022619 100644
        },
        find: 'Suchen',
 diff --git a/packages/viewer/chrome/src/locales/en.ts b/packages/viewer/chrome/src/locales/en.ts
-index b6331d8..3cfdaf8 100644
+index b6331d8b..3cfdaf80 100644
 --- a/packages/viewer/chrome/src/locales/en.ts
 +++ b/packages/viewer/chrome/src/locales/en.ts
 @@ -173,6 +173,8 @@ export const en: Locale = {
@@ -1720,7 +1922,7 @@ index b6331d8..3cfdaf8 100644
        },
        find: 'Find',
 diff --git a/packages/viewer/chrome/src/locales/es.ts b/packages/viewer/chrome/src/locales/es.ts
-index 95fc853..750165f 100644
+index 95fc853d..750165f7 100644
 --- a/packages/viewer/chrome/src/locales/es.ts
 +++ b/packages/viewer/chrome/src/locales/es.ts
 @@ -180,6 +180,8 @@ export const es: Locale = {
@@ -1733,7 +1935,7 @@ index 95fc853..750165f 100644
        },
        find: 'Buscar',
 diff --git a/packages/viewer/chrome/src/locales/fr.ts b/packages/viewer/chrome/src/locales/fr.ts
-index 5f6d848..d37e752 100644
+index 5f6d848d..d37e752d 100644
 --- a/packages/viewer/chrome/src/locales/fr.ts
 +++ b/packages/viewer/chrome/src/locales/fr.ts
 @@ -181,6 +181,8 @@ export const fr: Locale = {
@@ -1746,7 +1948,7 @@ index 5f6d848..d37e752 100644
        },
        find: 'Rechercher',
 diff --git a/packages/viewer/chrome/src/locales/he.ts b/packages/viewer/chrome/src/locales/he.ts
-index 3dd93b6..05fbe82 100644
+index 3dd93b64..05fbe826 100644
 --- a/packages/viewer/chrome/src/locales/he.ts
 +++ b/packages/viewer/chrome/src/locales/he.ts
 @@ -177,6 +177,8 @@ export const he: Locale = {
@@ -1759,7 +1961,7 @@ index 3dd93b6..05fbe82 100644
        },
        find: 'חיפוש',
 diff --git a/packages/viewer/chrome/src/locales/it.ts b/packages/viewer/chrome/src/locales/it.ts
-index fecd4ef..e136821 100644
+index fecd4ef6..e136821e 100644
 --- a/packages/viewer/chrome/src/locales/it.ts
 +++ b/packages/viewer/chrome/src/locales/it.ts
 @@ -180,6 +180,8 @@ export const it: Locale = {
@@ -1772,7 +1974,7 @@ index fecd4ef..e136821 100644
        },
        find: 'Trova',
 diff --git a/packages/viewer/chrome/src/locales/ja.ts b/packages/viewer/chrome/src/locales/ja.ts
-index 9b66b24..00fb2c1 100644
+index 9b66b249..00fb2c19 100644
 --- a/packages/viewer/chrome/src/locales/ja.ts
 +++ b/packages/viewer/chrome/src/locales/ja.ts
 @@ -176,6 +176,8 @@ export const ja: Locale = {
@@ -1785,7 +1987,7 @@ index 9b66b24..00fb2c1 100644
        },
        find: '検索',
 diff --git a/packages/viewer/chrome/src/locales/ko.ts b/packages/viewer/chrome/src/locales/ko.ts
-index 263baa3..751cf6e 100644
+index 263baa3c..751cf6e0 100644
 --- a/packages/viewer/chrome/src/locales/ko.ts
 +++ b/packages/viewer/chrome/src/locales/ko.ts
 @@ -176,6 +176,8 @@ export const ko: Locale = {
@@ -1798,7 +2000,7 @@ index 263baa3..751cf6e 100644
        },
        find: '찾기',
 diff --git a/packages/viewer/chrome/src/locales/nl.ts b/packages/viewer/chrome/src/locales/nl.ts
-index b5b077b..9d229e4 100644
+index b5b077b6..9d229e4f 100644
 --- a/packages/viewer/chrome/src/locales/nl.ts
 +++ b/packages/viewer/chrome/src/locales/nl.ts
 @@ -176,6 +176,8 @@ export const nl: Locale = {
@@ -1811,7 +2013,7 @@ index b5b077b..9d229e4 100644
        },
        find: 'Zoeken',
 diff --git a/packages/viewer/chrome/src/locales/pl.ts b/packages/viewer/chrome/src/locales/pl.ts
-index b879b80..9cef36c 100644
+index b879b807..9cef36cb 100644
 --- a/packages/viewer/chrome/src/locales/pl.ts
 +++ b/packages/viewer/chrome/src/locales/pl.ts
 @@ -181,6 +181,8 @@ export const pl: Locale = {
@@ -1824,7 +2026,7 @@ index b879b80..9cef36c 100644
        },
        find: 'Znajdź',
 diff --git a/packages/viewer/chrome/src/locales/pt.ts b/packages/viewer/chrome/src/locales/pt.ts
-index 37174c7..9c4eae0 100644
+index 37174c7f..9c4eae07 100644
 --- a/packages/viewer/chrome/src/locales/pt.ts
 +++ b/packages/viewer/chrome/src/locales/pt.ts
 @@ -180,6 +180,8 @@ export const pt: Locale = {
@@ -1837,7 +2039,7 @@ index 37174c7..9c4eae0 100644
        },
        find: 'Localizar',
 diff --git a/packages/viewer/chrome/src/locales/sv.ts b/packages/viewer/chrome/src/locales/sv.ts
-index b755408..6a8c9e1 100644
+index b755408a..6a8c9e14 100644
 --- a/packages/viewer/chrome/src/locales/sv.ts
 +++ b/packages/viewer/chrome/src/locales/sv.ts
 @@ -177,6 +177,8 @@ export const sv: Locale = {
@@ -1850,7 +2052,7 @@ index b755408..6a8c9e1 100644
        },
        find: 'Hitta',
 diff --git a/packages/viewer/chrome/src/locales/zh-cn.ts b/packages/viewer/chrome/src/locales/zh-cn.ts
-index fcdde4f..fc9c010 100644
+index fcdde4fc..fc9c010f 100644
 --- a/packages/viewer/chrome/src/locales/zh-cn.ts
 +++ b/packages/viewer/chrome/src/locales/zh-cn.ts
 @@ -176,6 +176,8 @@ export const zhCN: Locale = {
@@ -1863,7 +2065,7 @@ index fcdde4f..fc9c010 100644
        },
        find: '查找',
 diff --git a/packages/viewer/chrome/src/locales/zh-tw.ts b/packages/viewer/chrome/src/locales/zh-tw.ts
-index 4f3472e..b4e814b 100644
+index 4f3472ec..b4e814bc 100644
 --- a/packages/viewer/chrome/src/locales/zh-tw.ts
 +++ b/packages/viewer/chrome/src/locales/zh-tw.ts
 @@ -178,6 +178,8 @@ export const zhTW: Locale = {

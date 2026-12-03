@@ -6,7 +6,3 @@ scripts/out/
 *.lampnote-tmp
 native/target/
 native/lampnote-native.node
-
-# The fork of EmbedPDF, packed: built from ../embedpdf-fork by scripts/embedpdf-fork.mjs.
-# (Committed once, for a release; not at every rebuild while it is being worked on.)
-vendor/embedpdf/*.tgz
