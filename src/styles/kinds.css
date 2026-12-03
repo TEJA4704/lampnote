@@ -1496,3 +1496,52 @@ html.reading-full .epdf-view.bars-shown embedpdf-viewer::part(toolbar-measure),
 .epdf-view.reading.bars-shown embedpdf-viewer::part(toolbar-measure) {
   display: flex;
 }
+
+/* Edit text: the PDF's own words. A thin box shows the piece under the mouse; a click opens a
+   box to type in, over it. The bar says what a click does and holds Undo and Done. */
+.epdf-view.text-editing embedpdf-viewer {
+  cursor: text;
+}
+.pdf-text-bar {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 32px);
+  padding: 6px 8px 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.14);
+}
+.pdf-text-bar > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--muted);
+}
+.pdf-text-hover {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  border: 1.5px solid var(--accent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.pdf-text-editor {
+  position: absolute;
+  z-index: 7;
+  box-sizing: border-box;
+  padding: 0 4px;
+  border: 1.5px solid var(--accent);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-ui, system-ui, sans-serif);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.18);
+  outline: none;
+}

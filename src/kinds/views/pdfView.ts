@@ -23,6 +23,7 @@ import { isDark, settings, setSetting } from '../../app/settings';
 import { basename, dirname, norm } from '../../core/path';
 import { jumpingFrom } from '../wayfinding';
 import { mapStrip, type MapBand } from './mapStrip';
+import { runPdfJob, type TextChange, type TextPiece } from '../pdfium/tools';
 import { wayMarks } from '../places';
 import { h } from '../../ui/dom';
 import { confirmDialog, openMenu, openModal, openPalette, toast, type MenuItem } from '../../ui/overlays';
@@ -168,7 +169,6 @@ function ownDownloads() {
           // same password. (The viewer writes it open to anyone; nobody asked for that.)
           const pw = source && /\.pdf$/i.test(name) ? openPasswords.get(source.id) : undefined;
           if (pw) {
-            const { runPdfJob } = await import('../pdfium/tools');
             bytes = (await runPdfJob({ bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, step: { do: 'protect', password: pw } })).bytes;
           }
           const saved = await backend().saveBytesAs(from ? `${dirname(from)}/${name}` : name, bytes, from);
@@ -215,6 +215,12 @@ export function createPdfView(doc: Doc, second = false): RichView {
   let changed = false;
   let blackedOut = false; // words were taken out since the last save: the save is a new PDF
   let propertiesChanged = false; // the title, author… changed since the last save (not in Undo)
+  // The PDF's own text changed and not saved yet: the PDF as it is with those changes (the
+  // viewer shows it), and the states before each change, for Undo. Saved like any other change.
+  let pendingBytes: Uint8Array | null = null;
+  let textUndo: (Uint8Array | null)[] = [];
+  // The viewer changed something (a mark) since it opened what it shows.
+  let viewerChangedSinceOpen = false;
   let destroyed = false;
   let failed = '';
   let outline: OutlineEntry[] = [];
@@ -327,6 +333,11 @@ export function createPdfView(doc: Doc, second = false): RichView {
     const st = await backend().readerOpen(path);
     fileState = { size: st.size, mtime: st.mtime };
     if (!st.size) throw new Error('This file is empty (0 bytes): there is nothing in it to show.');
+    // Text changed and not saved yet: the viewer shows the PDF with those changes.
+    if (pendingBytes) {
+      timing.source = 'bytes';
+      return pendingBytes.slice();
+    }
     const want = (window as any).__lampnotePdfSource as string | undefined;
     if (want !== 'bytes') {
       try {
@@ -465,6 +476,9 @@ export function createPdfView(doc: Doc, second = false): RichView {
   /** Read the file again (after a save, a change on disk, going back), at the same view. */
   /** After this view wrote the file: read it again, and tell a second view of it to do the same. */
   async function reread() {
+    // What was written is the file now: nothing of the text is waiting any more.
+    pendingBytes = null;
+    textUndo = [];
     await reopen();
     emit('pdf:saved', doc);
   }
@@ -634,7 +648,6 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
     if (!(await savedFirst())) return;
     const note = setTimeout(() => toast('Working on the PDF…'), 400);
     try {
-      const { runPdfJob } = await import('../pdfium/tools');
       const r = await runPdfJob({ bytes: await readWhole(), password, step });
       clearTimeout(note);
       await saveNew(r.bytes, tag);
@@ -854,6 +867,282 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       }
     });
   }
+  // ---- the PDF's own text: Edit text ----
+  // Its pieces of text (PDFium's text objects) are changed in Lampnote's PDF worker: the words of
+  // a piece, a piece removed, a new line added. The PDF with the change is shown at once and is
+  // saved, like every change, by adding to the end of the file.
+  let textMode = false;
+  let textBar: HTMLElement | null = null;
+  let hoverBox: HTMLElement | null = null;
+  let editor: HTMLInputElement | null = null;
+  let commitEditor: (() => void) | null = null;
+  let busy = false;
+  const pieceCache = new Map<number, Promise<TextPiece[]>>();
+  /** The viewer's scrolling area, where its "viewport" points are counted from. */
+  function viewportEl(): HTMLElement | null {
+    const sr = element?.shadowRoot;
+    if (!sr) return null;
+    const hostBox = sr.host.getBoundingClientRect();
+    let e = sr.querySelector('img[src^="blob:"]')?.parentElement ?? null;
+    while (e) {
+      const r = e.getBoundingClientRect();
+      const cs = getComputedStyle(e);
+      if (r.width > hostBox.width * 0.4 && r.height > hostBox.height * 0.4 && /(auto|scroll|hidden)/.test(cs.overflowY)) return e;
+      e = e.parentElement;
+    }
+    return null;
+  }
+  /** The PDF as it is now: with its text changes, and with the viewer's own changes folded in. */
+  /** The viewer holds changes of its own (marks, the title…) not yet in the PDF it shows. */
+  const viewerUnfolded = () => (viewerChangedSinceOpen || propertiesChanged) && changed;
+  async function bytesNow(): Promise<Uint8Array> {
+    if (viewerUnfolded()) {
+      const b = await download('incremental');
+      if (!b) throw new Error('The PDF with your changes could not be made.');
+      return b;
+    }
+    return pendingBytes ?? new Uint8Array(await readWhole());
+  }
+  function piecesOf(pageIndex: number): Promise<TextPiece[]> {
+    let got = pieceCache.get(pageIndex);
+    if (!got) {
+      got = (async () => {
+        const bytes = await bytesNow();
+        const r = await runPdfJob({ bytes: bytes.slice().buffer, password, step: { do: 'textList', page: pageIndex } });
+        return r.pieces ?? [];
+      })();
+      got.catch(() => pieceCache.delete(pageIndex));
+      pieceCache.set(pageIndex, got);
+    }
+    return got;
+  }
+  /** The page and the page-space point under a point of the window. */
+  function pageAt(clientX: number, clientY: number): { page: number; x: number; y: number } | null {
+    const vp = viewportEl();
+    const s = stage();
+    if (!vp || !s || !viewer || !docId) return null;
+    const r = vp.getBoundingClientRect();
+    const hit = s.getPageAt?.({ x: clientX - r.left, y: clientY - r.top });
+    if (!hit) return null;
+    const page = typeof hit.ref === 'number' ? hit.ref : viewer.documents.getPageIndex(hit.ref, docId);
+    return page >= 0 ? { page, x: hit.point.x, y: hit.point.y } : null;
+  }
+  /** A piece's place on the screen, in the view's own coordinates. */
+  function boxOf(page: number, p: { x: number; y: number; width: number; height: number }) {
+    const vp = viewportEl();
+    const q = stage()?.pageRectToViewport?.(page, { x: p.x, y: p.y, width: p.width, height: p.height });
+    if (!vp || !q) return null;
+    const v = vp.getBoundingClientRect();
+    const mine = body.getBoundingClientRect();
+    return { left: v.left - mine.left + q.x, top: v.top - mine.top + q.y, width: q.width, height: q.height };
+  }
+  const hitPiece = (pieces: TextPiece[], x: number, y: number) =>
+    pieces.find((p) => x >= p.x - 2 && x <= p.x + p.width + 2 && y >= p.y - 2 && y <= p.y + p.height + 2) ?? null;
+  /** Esc and Ctrl+Z while Edit text is on, wherever the keyboard is (the pages never take it). */
+  function textKeys(e: KeyboardEvent) {
+    if (!textMode || editor || !el.isConnected || el.offsetParent === null) return;
+    // A box being typed in, a dialog or a menu has these keys first.
+    let a: Element | null = document.activeElement;
+    while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+    if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || (a as HTMLElement).isContentEditable)) return;
+    if (document.querySelector('.overlay, .menu[role="menu"]') || viewerMenuOpen()) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      textModeOn(false);
+    } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      void undoText();
+    }
+  }
+  function textModeOn(on: boolean) {
+    if (on === textMode || second) return;
+    if (on && blackedOut) {
+      // Blacked-out words leave the file only in a new PDF; text changed now would be added to
+      // this one, with them still in it. So that is saved first.
+      return toast('Save the blacked-out PDF first (it becomes a new PDF); then its text can be changed.', undefined, 7000);
+    }
+    textMode = on;
+    pieceCache.clear();
+    if (on) window.addEventListener('keydown', textKeys, true);
+    else window.removeEventListener('keydown', textKeys, true);
+    el.classList.toggle('text-editing', on);
+    closeEditor();
+    hoverBox?.remove();
+    hoverBox = null;
+    if (on) {
+      run('tool:pointer');
+      run('mode:view');
+      textBar = h(
+        'div',
+        { class: 'pdf-text-bar', role: 'toolbar', 'aria-label': 'Editing the PDF\'s own text' },
+        h('span', null, h('b', null, 'Edit text'), ' · click words to change them, a blank spot to add a line'),
+        h('button', { class: 'btn small', title: 'Undo the last change to the text (Ctrl+Z)', onclick: () => void undoText() }, 'Undo'),
+        h('button', { class: 'btn small primary', title: 'Stop editing the text (Esc)', onclick: () => textModeOn(false) }, 'Done'),
+      );
+      textBar.style.top = `${Number(el.dataset.topBar || 48) + 8}px`;
+      body.append(textBar);
+    } else {
+      textBar?.remove();
+      textBar = null;
+      focusViewer();
+    }
+  }
+  function closeEditor() {
+    const e = editor;
+    editor = null;
+    commitEditor = null;
+    e?.remove();
+  }
+  /** Open the box to type in: over a piece (to change it), or at a point (a new line). */
+  function openEditor(page: number, piece: TextPiece | null, at: { x: number; y: number }) {
+    closeEditor();
+    const size = piece?.size ?? 12;
+    const place = piece ?? { x: at.x, y: at.y - size * 0.8, width: size * 12, height: size * 1.2 };
+    const b = boxOf(page, place);
+    if (!b) return;
+    const input = h('input', { class: 'pdf-text-editor', type: 'text', value: piece?.text ?? '', 'aria-label': piece ? 'The words of this piece of the PDF' : 'A new line on the page', spellcheck: 'true' }) as HTMLInputElement;
+    input.style.left = `${b.left - 3}px`;
+    input.style.top = `${b.top - 3}px`;
+    const least = Math.max(b.width + 60, 160);
+    input.style.width = `${least}px`;
+    // It grows with what is typed: every letter stays in sight (as far as the view goes).
+    const grow = () => {
+      input.style.width = `${least}px`;
+      input.style.width = `${Math.min(Math.max(least, input.scrollWidth + 12), body.clientWidth - Math.max(0, b.left) - 8)}px`;
+    };
+    input.addEventListener('input', grow);
+    input.style.height = `${Math.max(b.height + 6, 22)}px`;
+    input.style.fontSize = `${Math.max(10, b.height * 0.9)}px`;
+    let finished = false;
+    const finish = (apply: boolean) => {
+      if (finished) return;
+      finished = true;
+      const text = input.value;
+      closeEditor();
+      if (!apply) return;
+      if (piece) {
+        if (text === piece.text) return;
+        void changeText(page, text.trim() ? { do: 'set', index: piece.index, text } : { do: 'remove', index: piece.index });
+      } else if (text.trim()) {
+        void changeText(page, { do: 'add', x: at.x, y: at.y, size, text });
+      }
+    };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener('blur', () => finish(true));
+    editor = input;
+    commitEditor = () => finish(true);
+    body.append(input);
+    grow();
+    input.focus();
+    input.select();
+  }
+  function hideHover() {
+    hoverBox?.remove();
+    hoverBox = null;
+  }
+  async function changeText(page: number, change: TextChange) {
+    if (busy) return;
+    busy = true;
+    hideHover();
+    const note = setTimeout(() => toast('Changing the text…'), 400);
+    try {
+      // (Null for Undo: the file as it is saved, with nothing waiting.)
+      const fromFile = !pendingBytes && !viewerUnfolded();
+      const before = await bytesNow();
+      const r = await runPdfJob({ bytes: before.slice().buffer, password, step: { do: 'textEdit', page, changes: [change] } });
+      clearTimeout(note);
+      textUndo.push(fromFile ? null : before);
+      pendingBytes = r.bytes;
+      setChanged(true);
+      await reopen();
+      if (r.fellBack) toast("This PDF's font did not have every letter typed: that piece is now in the standard font closest to it (Times, Helvetica or Courier).", undefined, 7000);
+    } catch (err) {
+      const m = plainError(err).replace(/^LETTERS: /, '').replace(/^PASSWORD: /, '');
+      toast(`The text was not changed: ${m}`, undefined, 9000);
+    } finally {
+      clearTimeout(note);
+      busy = false;
+    }
+  }
+  async function undoText() {
+    if (busy) return;
+    if (!textUndo.length) return toast('No change to the text to undo.');
+    // Marks (or a new title) made after the last change to the text are not in what Undo goes
+    // back to: they would be lost without a word. So they go first.
+    if (viewerUnfolded()) {
+      return toast('Marks or properties were changed after that text change, and Undo would lose them. Leave Edit text (Esc) and undo them first with Ctrl+Z, or save.', undefined, 9000);
+    }
+    const prev = textUndo.pop()!;
+    pendingBytes = prev;
+    // Back to the file as saved: nothing is waiting (unless the viewer has changes of its own).
+    if (!prev) setChanged(false);
+    await reopen();
+  }
+  // In Edit text: the mouse shows the pieces of text, a click opens the box to type in.
+  host.addEventListener('mousemove', (e) => {
+    if (!textMode || editor || busy) return;
+    const at = pageAt(e.clientX, e.clientY);
+    if (!at) {
+      hoverBox?.remove();
+      hoverBox = null;
+      return;
+    }
+    void piecesOf(at.page).then((pieces) => {
+      if (!textMode || editor) return;
+      const p = hitPiece(pieces, at.x, at.y);
+      const b = p && boxOf(at.page, p);
+      if (!b) {
+        hoverBox?.remove();
+        hoverBox = null;
+        return;
+      }
+      hoverBox ??= body.appendChild(h('div', { class: 'pdf-text-hover' }));
+      Object.assign(hoverBox.style, { left: `${b.left - 2}px`, top: `${b.top - 2}px`, width: `${b.width + 4}px`, height: `${b.height + 4}px` });
+    });
+  });
+  const onPages = (e: Event) => {
+    const path = e.composedPath?.() ?? [];
+    const vp = viewportEl();
+    return !!vp && path.includes(vp) && !path.some((n) => n instanceof HTMLElement && (n.tagName === 'BUTTON' || n.getAttribute?.('role') === 'toolbar'));
+  };
+  for (const kind of ['pointerdown', 'mousedown']) {
+    host.addEventListener(
+      kind,
+      (e) => {
+        if (!textMode || !onPages(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+      },
+      true,
+    );
+  }
+  host.addEventListener(
+    'click',
+    (e) => {
+      if (!textMode || !onPages(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (busy) return;
+      // A click away from the box puts in what was typed (as Enter does), and nothing more.
+      if (commitEditor) return commitEditor();
+      const at = pageAt(e.clientX, e.clientY);
+      if (!at) return;
+      void piecesOf(at.page).then((pieces) => openEditor(at.page, hitPiece(pieces, at.x, at.y), at));
+    },
+    true,
+  );
+
   /** Every change since the PDF was read has been undone: nothing to undo, something to redo. */
   function undoneToStart(): boolean {
     if (!viewer || !docId || blackedOut || propertiesChanged) return false;
@@ -922,6 +1211,7 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
         // The everyday tools, two clicks away as in 1.1.0 (Edit, then the tool): each opens its
         // row of tools with the tool in hand.
         ...EVERYDAY.map((t) => ({ id: `lampnote:take-${t.tool}`, label: t.label, icon: t.icon, run: () => void takeTool(t.mode, `tool:${t.tool}`) })),
+        { id: 'lampnote:edit-text', label: 'Edit text', icon: 'text', run: () => textModeOn(!textMode), active: () => textMode },
         { id: 'mode:view', label: 'Done', icon: 'check' },
       ],
       layout: (layout: any) => {
@@ -942,6 +1232,7 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
             { title: 'Turn', items: ['view:rotate-clockwise', 'view:rotate-counterclockwise'] },
           ])
           .addMenu('lampnote-edit', [
+            ['lampnote:edit-text'],
             EVERYDAY.map((t) => `lampnote:take-${t.tool}`),
             { title: 'All the tools', items: ['mode:annotate', 'mode:shapes', 'mode:insert', 'mode:form', 'mode:redact', 'mode:measure'] },
           ])
@@ -983,6 +1274,9 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
     keep(
       v.documents.onOpened(({ documentId }: any) => {
         docId = documentId;
+        viewerChangedSinceOpen = false;
+        pieceCache.clear();
+        hideHover();
         failed = '';
         problem.hidden = true;
         timing.opened = Math.round(performance.now() - t0);
@@ -1137,7 +1431,9 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
         // Undone back to the start (nothing to undo, something to redo): as saved, whatever the
         // viewer says (it calls a document changed for good once anything changed).
         if (hasUnsavedChanges && undoneToStart()) return;
-        setChanged(!!hasUnsavedChanges);
+        if (hasUnsavedChanges) viewerChangedSinceOpen = true;
+        // (Text changed and not saved stays a change, whatever the viewer says of its own.)
+        setChanged(!!hasUnsavedChanges || !!pendingBytes);
         // Everything undone: page colours chosen meanwhile can be taken up now.
         if (!hasUnsavedChanges) applyPageColours();
       }),
@@ -1352,6 +1648,16 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
         );
       }
       if (!second) {
+        const at = pageAt(e.clientX, e.clientY);
+        if (at) {
+          items.push({
+            label: 'Edit the text here…',
+            run: () => {
+              textModeOn(true);
+              void piecesOf(at.page).then((pieces) => openEditor(at.page, hitPiece(pieces, at.x, at.y), at));
+            },
+          });
+        }
         items.push({ label: 'Add a note…', run: () => (run('tool:note'), toast('Click where the note goes. Esc puts the tool down.')) });
       }
       items.push(
@@ -1474,6 +1780,7 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       return outline.map((o) => ({ label: o.label, level: o.level, at: o.at }));
     },
     destroy() {
+      window.removeEventListener('keydown', textKeys, true);
       saveViewNow();
       barsWatch.disconnect();
       window.clearTimeout(viewTimer);
