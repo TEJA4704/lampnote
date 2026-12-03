@@ -199,7 +199,11 @@ try {
   await wait(300);
 
   // pins, the trail, Back and Forward
-  await L(() => { const v = document.querySelector('.editor-host.active foliate-view'); return v.goToFraction(0.3); });
+  // (To 30% as a person gets there, by a click on the map: a place reached by a script call alone
+  // was never noted as a stop, and only the timing of a fast machine hid that.)
+  const map30 = await L(() => { const m = document.querySelector('.editor-host.active .book-view .map-strip').getBoundingClientRect(); return { x: m.left + m.width / 2, y: m.top + m.height * 0.3 }; });
+  await h.page.mouse.click(map30.x, map30.y);
+  await until(async () => Math.abs((await pct()) - 30) <= 4, 6000);
   await stage();
   await wait(2700);
   await h.run('places.pin');

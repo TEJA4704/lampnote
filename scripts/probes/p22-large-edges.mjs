@@ -80,10 +80,24 @@ try {
 
     // Remove that new row again (it is the last row of the file now).
     await toEnd();
-    const lastAt = await t.L(() => Math.max(...[...document.querySelectorAll('.editor-host.active .tv-row')].filter((x) => !x.hidden).map((x) => Number(x.dataset.at))));
-    await t.click(await t.rowNumber(lastAt));
-    await t.menu('Remove this row');
-    await wait(300);
+    // (As a person does: the new, empty row is waited for on screen before it is clicked. A slow
+    // machine, as GitHub's, draws it a moment after the jump to the end.)
+    const emptyLast = () =>
+      t.L(() => {
+        const rows = [...document.querySelectorAll('.editor-host.active .tv-row')].filter((x) => !x.hidden);
+        const last = rows.sort((a, b) => Number(b.dataset.at) - Number(a.dataset.at))[0];
+        return last && [...last.querySelectorAll('.tv-cell')].every((c) => c.textContent.trim() === '') ? Number(last.dataset.at) : null;
+      });
+    for (let i = 0; i < 40 && (await emptyLast()) === null; i++) await wait(150);
+    const lastAt = await emptyLast();
+    let removedIt = false;
+    for (let i = 0; i < 3 && !removedIt && lastAt !== null; i++) {
+      await t.click(await t.rowNumber(lastAt));
+      await wait(250);
+      removedIt = await t.menu('Remove this row');
+    }
+    // And the table says it has one row fewer before the file is looked at.
+    for (let i = 0; i < 40 && !(await t.status()).startsWith('400,000 rows'); i++) await wait(150);
     const removed = await save(name);
     want = finalBreak ? want.slice(0, -(',,' + eol).length) : want.slice(0, -(eol + ',,').length);
     eq(`${name}: removing the last row leaves the file ending as it did before the row was added`, removed, want);

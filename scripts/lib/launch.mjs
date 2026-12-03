@@ -44,6 +44,12 @@ export async function launch(o = {}) {
   const errors = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e)));
+  // LAMPNOTE_TEST_SLOW=4 runs the page four times slower, as on a build machine, to find a probe
+  // step that only works on a fast computer (it clicks what is not drawn yet).
+  if (Number(process.env.LAMPNOTE_TEST_SLOW) > 1) {
+    const cdp = await page.context().newCDPSession(page).catch(() => null);
+    await cdp?.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.LAMPNOTE_TEST_SLOW) }).catch(() => {});
+  }
   await page.waitForFunction(() => document.documentElement.dataset.ready === 'true', null, { timeout: 40000 });
   await wait(500);
 
