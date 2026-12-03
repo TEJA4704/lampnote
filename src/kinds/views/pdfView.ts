@@ -119,6 +119,11 @@ function plainError(err: unknown): string {
   return String((err as Error)?.message ?? err).replace(/^Error invoking remote method '[^']*':\s*(Error:\s*)?/, '');
 }
 
+// The password each open PDF was opened with: in memory only, while its tab is open. Kept here,
+// by tab, so that a second view of the same PDF (side by side) does not ask again, and so that a
+// PDF made out of a protected one (pages copied out) can be given the same password.
+const openPasswords = new Map<number, string>();
+
 // The viewer hands a file over (a page saved as a picture, pages copied out, a file that was
 // attached to the PDF) the way a web page does: as a download. Lampnote has no downloads: it
 // asks where the file goes, in the folder of the PDF, writes it, and says so.
@@ -138,11 +143,19 @@ function ownDownloads() {
       const reading = fetch(a.href).then((r) => r.arrayBuffer());
       void (async () => {
         try {
-          const bytes = new Uint8Array(await reading);
+          let bytes: Uint8Array = new Uint8Array(await reading);
           const { active } = await import('../../app/docs');
-          const from = active()?.path ?? null;
+          const source = active();
+          const from = source?.path ?? null;
+          // Pages copied out of a PDF that is protected with a password: the new PDF gets the
+          // same password. (The viewer writes it open to anyone; nobody asked for that.)
+          const pw = source && /\.pdf$/i.test(name) ? openPasswords.get(source.id) : undefined;
+          if (pw) {
+            const { runPdfJob } = await import('../pdfium/tools');
+            bytes = (await runPdfJob({ bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, step: { do: 'protect', password: pw } })).bytes;
+          }
           const saved = await backend().saveBytesAs(from ? `${dirname(from)}/${name}` : name, bytes, from);
-          if (saved) toast(`${basename(saved)} is saved.`);
+          if (saved) toast(pw ? `${basename(saved)} is saved, protected with the same password as ${source!.title}.` : `${basename(saved)} is saved.`);
         } catch (err) {
           const m = plainError(err);
           toast(/ESAME/.test(m) ? 'It needs a name of its own: it cannot take the place of the PDF it came from.' : 'The file could not be saved: ' + m);
@@ -179,7 +192,13 @@ export function createPdfView(doc: Doc, second = false): RichView {
   let selected = '';
   // The password it was opened with: in memory only, while this tab is open (after a save the
   // file is read again with it). Never written anywhere.
-  let password: string | undefined;
+  let password: string | undefined = openPasswords.get(doc.id);
+  const setPassword = (pw: string | undefined) => {
+    password = pw;
+    // (A second view never takes the password away from the first.)
+    if (pw) openPasswords.set(doc.id, pw);
+    else if (!second) openPasswords.delete(doc.id);
+  };
   // Where to land once the document has opened (a pin, the trail, the place before a save).
   let pendingPlace: number | null = null;
   // Where the app's own record says the file was left: used when the view has no memory of it.
@@ -631,6 +650,37 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
     }
   }
   let asking = false; // the password box is up
+  // A protected PDF that is not open yet: the viewer's document that waits for its password.
+  let waitingLocked: { documentId: string; wrong: boolean } | null = null;
+  const inFront = () => doc.host.classList.contains('active');
+  problem.addEventListener('click', () => void askForPassword());
+  async function askForPassword() {
+    const w = waitingLocked;
+    if (!w || asking || destroyed || !viewer) return;
+    asking = true;
+    try {
+      let wrong = w.wrong;
+      for (;;) {
+        const pw = await askPassword(doc.title, wrong);
+        if (destroyed) return;
+        if (pw === null) {
+          w.wrong = false;
+          showProblem(`${doc.title} is protected with a password. Click here, or come back to this tab, to type it.`);
+          return;
+        }
+        try {
+          await viewer.documents.unlock(w.documentId, { password: pw });
+          setPassword(pw);
+          waitingLocked = null;
+          return;
+        } catch {
+          wrong = true;
+        }
+      }
+    } finally {
+      asking = false;
+    }
+  }
   /** Whether the viewer's find box is on screen. */
   function findOpen(): boolean {
     const boxes = [...(element?.shadowRoot?.querySelectorAll('input') ?? [])] as HTMLInputElement[];
@@ -792,6 +842,7 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       v.documents.onLocked?.(async ({ documentId, passwordProvided }: any) => {
         // Read again after a save: the password typed before still opens it. (Not from inside
         // the viewer's own announcement: a moment after it, and once more if it was too soon.)
+        password ??= openPasswords.get(doc.id);
         if (password) {
           for (const pause of [0, 150, 600]) {
             await new Promise((ok) => setTimeout(ok, pause));
@@ -803,30 +854,17 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
               /* asked below, if every try fails */
             }
           }
-          password = undefined;
+          setPassword(undefined);
         }
-        if (asking) return;
-        asking = true;
-        try {
-          let wrong = !!passwordProvided;
-          for (;;) {
-            const pw = await askPassword(doc.title, wrong);
-            if (destroyed) return;
-            if (pw === null) {
-              showProblem(`${doc.title} is protected with a password. Open it again to type the password.`);
-              return;
-            }
-            try {
-              await v.documents.unlock(documentId, { password: pw });
-              password = pw;
-              return;
-            } catch {
-              wrong = true;
-            }
-          }
-        } finally {
-          asking = false;
+        waitingLocked = { documentId, wrong: !!passwordProvided };
+        // Asked only while this tab is in front: several protected PDFs opened together (as
+        // when Lampnote starts with its tabs) would each put up a box, and each box would
+        // close the one before it. The others ask when their tab is come to.
+        if (!inFront()) {
+          showProblem(`${doc.title} is protected with a password. It is asked for when you come to this tab.`);
+          return;
         }
+        await askForPassword();
       }),
     );
     keep(
@@ -951,6 +989,10 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       if (!second) toast(`${doc.title} was changed on disk and has been read again.`);
       void reopen();
     }),
+    // A protected PDF that is still waiting for its password asks when its tab is come to.
+    on('doc:active', (d: Doc) => {
+      if (d === doc && waitingLocked && !second) setTimeout(() => void askForPassword(), 60);
+    }),
     // Renamed in Lampnote (or its folder was): saves, earlier saves and the view memory follow.
     on('path:renamed', () => {
       const now = doc.path ? norm(doc.path) : null;
@@ -1015,6 +1057,7 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
     placeLabel: (at: number) => labelOf(at),
     near: (a: number, b: number) => Math.abs(a - b) < PER_PAGE * 0.6,
     status() {
+      if (waitingLocked) return 'Protected with a password';
       if (failed) return 'Could not be read';
       if (!docId) return 'Opening…';
       if (!pageCount) return `No pages${changed ? ' · Unsaved changes' : ''}`;
@@ -1027,7 +1070,7 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       saveViewNow();
       window.clearTimeout(viewTimer);
       destroyed = true;
-      password = undefined;
+      setPassword(undefined);
       offs.forEach((f) => f());
       stops.forEach((f) => f());
       if (isFull()) fullScreen(false);
