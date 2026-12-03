@@ -38,7 +38,9 @@ export async function launch(o = {}) {
     executablePath: packaged || electronPath,
     args: packaged ? extra : [root, ...extra],
     cwd: root,
-    env: { ...process.env, ...(o.env ?? {}), LAMPNOTE_USER_DATA: userData },
+    // Out of sight and never taking the keyboard from the person at the computer (electron/background.cjs);
+    // LAMPNOTE_SHOW=1 puts the window on the screen, to watch a probe.
+    env: { ...process.env, LAMPNOTE_BACKGROUND: process.env.LAMPNOTE_SHOW ? '' : '1', ...(o.env ?? {}), LAMPNOTE_USER_DATA: userData },
   });
   const page = await app.firstWindow();
   const errors = [];

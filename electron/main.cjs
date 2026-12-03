@@ -15,6 +15,8 @@ const crypto = require('node:crypto');
 const { execFile, spawn } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const ai = require('./ai.cjs');
+const background = require('./background.cjs');
+background.prepare(app);
 
 // Tests use their own data folder so they never touch your real settings.
 if (process.env.LAMPNOTE_USER_DATA) app.setPath('userData', process.env.LAMPNOTE_USER_DATA);
@@ -1140,7 +1142,7 @@ function windowState() {
 
 function createWindow() {
   const last = windowState();
-  win = new BrowserWindow({
+  win = new BrowserWindow(background.windowOptions({
     width: last ? last.width : 1320,
     height: last ? last.height : 880,
     x: last ? last.x : undefined,
@@ -1160,7 +1162,8 @@ function createWindow() {
       webSecurity: true,
       spellcheck: true,
     },
-  });
+  }));
+  background.hide(win, screen);
   // The window must come back exactly as large as it was left. On Windows that takes care:
   // - the size given when creating a window with a hidden title bar comes out larger, so it is set again;
   // - on a screen scaled to 125% or 150%, Windows hands back a size a pixel or two larger than the one

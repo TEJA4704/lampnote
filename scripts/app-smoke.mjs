@@ -196,7 +196,8 @@ const app = await electron.launch({
   executablePath: packaged || electronPath,
   args: packaged ? [...scaleFlag, fwd(path.join(work, 'crlf.md'))] : [root, ...scaleFlag, fwd(path.join(work, 'crlf.md'))],
   cwd: root,
-  env: { ...process.env, LAMPNOTE_USER_DATA: userData },
+  // Out of sight, never taking the keyboard (electron/background.cjs); LAMPNOTE_SHOW=1 shows it.
+  env: { ...process.env, LAMPNOTE_BACKGROUND: process.env.LAMPNOTE_SHOW ? '' : '1', LAMPNOTE_USER_DATA: userData },
 });
 const errors = [];
 try {
@@ -1188,7 +1189,7 @@ try {
   fs.writeFileSync(path.join(old, 'store', 'notes.json'), '{"kept":true}');
   fs.writeFileSync(path.join(old, 'history', 'abc', 'index.json'), '[]');
   fs.writeFileSync(path.join(old, 'anthropic.key'), 'made-up-for-the-test');
-  const env = { ...process.env };
+  const env = { ...process.env, LAMPNOTE_BACKGROUND: process.env.LAMPNOTE_SHOW ? '' : '1' };
   delete env.LAMPNOTE_USER_DATA;
   const flag = `--user-data-dir=${fresh}`;
   const app2 = await electron.launch({ executablePath: packaged || electronPath, args: packaged ? [flag] : [root, flag], cwd: root, env });
