@@ -26,9 +26,16 @@ const h = await launch({ work, files: { 'small.md': '# Small\n' }, open: 'small.
 const t = rich(h);
 const edits = () => h.page.evaluate(() => window.__lampnote.places.largeEdits(window.__lampnote.active()));
 const ready = async () => { for (let i = 0; i < 300; i++) { if (await h.page.evaluate(() => window.__lampnote.places.largeInfo(window.__lampnote.active())?.done)) return true; await wait(100); } return false; };
+// Ctrl+S, as a person presses it: while the core is still reading the file (just after a save,
+// on a slow machine) Save says "save again in a moment" and writes nothing, so it is pressed again
+// once the reading is done.
 const save = async (name) => {
-  await h.page.keyboard.press('Control+s');
-  for (let i = 0; i < 240; i++) { await wait(250); if ((await edits()) === 0) break; }
+  for (let tries = 0; tries < 4; tries++) {
+    await h.page.keyboard.press('Control+s');
+    for (let i = 0; i < 40; i++) { await wait(250); if ((await edits()) === 0) break; }
+    if ((await edits()) === 0) break;
+    await ready();
+  }
   await wait(500);
   return fs.readFileSync(path.join(work, name), 'latin1');
 };
@@ -74,12 +81,25 @@ try {
     await t.L(() => [...document.querySelectorAll('.editor-host.active .tv-bar button')].find((b) => b.textContent.trim() === 'Row').click());
     await wait(500);
     // From here the core answers for rows slowly (eight seconds), as a slow machine does just
-    // after a save: the new row is shown before its text has arrived. (On GitHub's machine
-    // "Remove this row" on such a row once did nothing at all.)
+    // after a save: rows are shown as "…" until their text arrives.
     await h.page.evaluate(() => {
       const api = window.__lampnote.backend;
       window.__fastRows = api.largeRows;
       api.largeRows = (...a) => new Promise((ok) => setTimeout(ok, 8000)).then(() => window.__fastRows.apply(api, a));
+      // …and it is still reading the file again for fifteen seconds after each save (in a file
+      // without a final line break, its last row is not counted until it is done).
+      window.__realInfo ??= api.largeInfo;
+      window.__realSave ??= api.largeSave;
+      window.__readingUntil = 0;
+      api.largeInfo = async (...a) => {
+        const i = await window.__realInfo.apply(api, a);
+        return Date.now() < window.__readingUntil ? { ...i, done: false, rows: i.rows - 1 } : i;
+      };
+      api.largeSave = async (...a) => {
+        const out = await window.__realSave.apply(api, a);
+        window.__readingUntil = Date.now() + 15000;
+        return out;
+      };
     });
     const withRow = await save(name);
     const wantRow = finalBreak ? want + ',,' + eol : want + eol + ',,';
@@ -88,17 +108,37 @@ try {
 
     // Remove that new row again (it is the last row of the file now).
     await toEnd();
-    // (As a person does: the new, empty row is waited for on screen before it is clicked. A slow
-    // machine, as GitHub's, draws it a moment after the jump to the end.)
-    const emptyLast = () =>
+    // A row still being read ("…") is not removed: what it holds is not on screen yet.
+    const lastShown = () =>
       t.L(() => {
         const rows = [...document.querySelectorAll('.editor-host.active .tv-row')].filter((x) => !x.hidden);
         const last = rows.sort((a, b) => Number(b.dataset.at) - Number(a.dataset.at))[0];
-        return last && [...last.querySelectorAll('.tv-cell')].every((c) => c.textContent.trim() === '') ? Number(last.dataset.at) : null;
+        if (!last) return null;
+        const cells = [...last.querySelectorAll('.tv-c')];
+        return { at: Number(last.dataset.at), waiting: last.classList.contains('waiting'), empty: cells.length > 0 && cells.every((c) => c.textContent.trim() === '') };
       });
-    // (In a file without a final line break the last row is shown only once the core has read
-    // to the end of the file again after the save: on a slow machine, some seconds.)
-    for (let i = 0; i < 200 && (await emptyLast()) === null; i++) await wait(150);
+    const early = await lastShown();
+    if (early?.waiting) {
+      const before = await edits();
+      await t.L(() => document.querySelectorAll('.toast').forEach((x) => x.remove()));
+      await t.click(await t.rowNumber(early.at));
+      await wait(250);
+      await t.menu('Remove this row');
+      await wait(300);
+      const said = await t.L(() => [...document.querySelectorAll('.toast')].map((x) => x.textContent).join(' | '));
+      r.note(`${name}: "Remove this row" on a row still being read removes nothing, and says why`, (await edits()) === before && /still being read/.test(said), said);
+    }
+    // (As a person does: the new, empty row is waited for on screen before it is clicked. In a file
+    // without a final line break it is shown only once the core has read to the end of the file
+    // again after the save; on a slow machine, some seconds.)
+    const emptyLast = async () => {
+      const l = await lastShown();
+      return l && !l.waiting && l.empty ? l.at : null;
+    };
+    for (let i = 0; i < 300 && (await emptyLast()) === null; i++) {
+      await wait(150);
+      if (i % 20 === 19) await t.key('Control+End');
+    }
     const seenBefore = await t.status();
     const lastAt = await emptyLast();
     let removedIt = false;
@@ -108,10 +148,12 @@ try {
       removedIt = await t.menu('Remove this row');
     }
     await h.page.evaluate(() => {
-      window.__lampnote.backend.largeRows = window.__fastRows;
+      const api = window.__lampnote.backend;
+      api.largeRows = window.__fastRows;
+      window.__readingUntil = 0;
+      api.largeInfo = window.__realInfo;
+      api.largeSave = window.__realSave;
     });
-    // And the table says it has one row fewer before the file is looked at.
-    for (let i = 0; i < 200 && !(await t.status()).startsWith('400,000 rows'); i++) await wait(150);
     const removed = await save(name);
     want = finalBreak ? want.slice(0, -(',,' + eol).length) : want.slice(0, -(eol + ',,').length);
     eq(`${name}: removing the last row leaves the file ending as it did before the row was added`, removed, want);

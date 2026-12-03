@@ -824,17 +824,9 @@ export class LargeTableSource implements RowSource {
   }
 
   async deleteRow(at: number) {
-    // Where the row is in the file is known without its text. (Looked up through the rows read
-    // from the core, a row whose block had not arrived yet, just after a save on a slow machine,
-    // was shown as an empty row and "Remove this row" on it did nothing at all.)
-    if (!this.inView()) {
-      const loc = this.locate(at);
-      if ('fileRow' in loc) {
-        if (loc.fileRow >= 0 && loc.fileRow < this.st.info.rows) toggleDeleteRow(this.doc, loc.fileRow);
-        return;
-      }
-    }
     const g = this.rowAt(at);
+    // A row still being read (shown as "…") is not removed: what it holds is not on screen yet.
+    // Said, rather than nothing happening.
     if (!g) return void emit('toast', 'That row is still being read. Try again in a moment.');
     if (g.state === 'new') {
       const [after, index] = g.key.slice(1).split(':').map(Number);
