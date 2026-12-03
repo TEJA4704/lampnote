@@ -74,7 +74,14 @@ async function viewsNow(): Promise<StoredViews> {
   const last = got && typeof got === 'object' && got.last && typeof got.last === 'object' && !Array.isArray(got.last) ? got.last : undefined;
   return { last, files };
 }
-async function rememberView(path: string, state: any) {
+// One write at a time: each reads the whole note, changes its part and writes it back, so two at
+// once (several PDF tabs noted as the window closes) would lose one of them.
+let viewWrites: Promise<void> = Promise.resolve();
+function rememberView(path: string, state: any): Promise<void> {
+  viewWrites = viewWrites.then(() => rememberViewNow(path, state)).catch(() => {});
+  return viewWrites;
+}
+async function rememberViewNow(path: string, state: any) {
   if (!state || typeof state !== 'object') return;
   const all = await viewsNow();
   all.files[norm(path).toLowerCase()] = { state, at: Date.now() };
@@ -82,6 +89,29 @@ async function rememberView(path: string, state: any) {
   const keys = Object.keys(all.files);
   if (keys.length > 200) keys.sort((a, b) => (all.files[a].at ?? 0) - (all.files[b].at ?? 0)).slice(0, keys.length - 200).forEach((k) => delete all.files[k]);
   await backend().storeSet('pdfViews', all).catch(() => {});
+}
+
+/** A PDF renamed in Lampnote: what is kept about it (its earlier saves, how it was looked at) goes to the new name. */
+function moveKept(from: string, to: string): Promise<void> {
+  viewWrites = viewWrites.then(() => moveKeptNow(from, to)).catch(() => {});
+  return viewWrites;
+}
+async function moveKeptNow(from: string, to: string) {
+  const a = norm(from).toLowerCase();
+  const b = norm(to).toLowerCase();
+  if (a === b) return;
+  const saves = ((await backend().storeGet<Record<string, Earlier[]>>('pdfSaves').catch(() => null)) ?? {}) as Record<string, Earlier[]>;
+  if (saves && typeof saves === 'object' && saves[a]) {
+    saves[b] = saves[a];
+    delete saves[a];
+    await backend().storeSet('pdfSaves', saves).catch(() => {});
+  }
+  const views = await viewsNow();
+  if (views.files[a]) {
+    views.files[b] = views.files[a];
+    delete views.files[a];
+    await backend().storeSet('pdfViews', views).catch(() => {});
+  }
 }
 
 function plainError(err: unknown): string {
@@ -129,7 +159,7 @@ function ownDownloads() {
  */
 export function createPdfView(doc: Doc, second = false): RichView {
   ownDownloads();
-  const path = doc.path!;
+  let path = doc.path!; // (follows the file when it is renamed in Lampnote)
   const host = h('div', { class: 'epdf-host', 'data-own-zoom': '' });
   const problem = h('div', { class: 'tree-problem', hidden: true });
   const el = h('div', { class: 'tv pdf-view epdf-view' }, problem, host);
@@ -151,6 +181,8 @@ export function createPdfView(doc: Doc, second = false): RichView {
   let password: string | undefined;
   // Where to land once the document has opened (a pin, the trail, the place before a save).
   let pendingPlace: number | null = null;
+  // Where the app's own record says the file was left: used when the view has no memory of it.
+  let leftAt: number | null = null;
   let pendingView: any = null;
   let stops: (() => void)[] = [];
   let reads = 0;
@@ -161,15 +193,16 @@ export function createPdfView(doc: Doc, second = false): RichView {
     window.clearTimeout(viewTimer);
     viewTimer = window.setTimeout(saveViewNow, 900);
   };
-  function saveViewNow() {
+  function saveViewNow(): Promise<void> {
     window.clearTimeout(viewTimer);
-    if (!docId || destroyed || second) return;
+    if (!docId || destroyed || second) return Promise.resolve();
     try {
       const state = stage()?.getViewState?.();
-      if (state) void rememberView(path, JSON.parse(JSON.stringify(state)));
+      if (state) return rememberView(path, JSON.parse(JSON.stringify(state)));
     } catch {
       /* no document just now */
     }
+    return Promise.resolve();
   }
   // While the viewer hands over the file for a save it calls the document saved; it is saved
   // only once the shell has written it. Its "no unsaved changes" is not taken then.
@@ -410,6 +443,19 @@ export function createPdfView(doc: Doc, second = false): RichView {
         if (!yes || !(await saveNew(bytes, 'with my changes'))) return false;
         setChanged(false);
         await reread();
+        return true;
+      }
+      if (/ENOENT/.test(m)) {
+        // Deleted or moved by another program while it was open: what was done here is not lost.
+        const yes = await confirmDialog(
+          'The PDF is no longer there',
+          `${doc.title} was deleted or moved by another program after Lampnote read it, so this cannot be added to it.
+
+Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}?`,
+          'Save as a new PDF…',
+        );
+        if (!yes || !(await saveNew(bytes, 'with my changes'))) return false;
+        setChanged(false);
         return true;
       }
       if (/EPERM|EACCES|read-only/i.test(m)) toast(`${doc.title} is read-only, so nothing was written. Use "Save a clean copy" in the document menu for a new PDF.`);
@@ -665,6 +711,16 @@ export function createPdfView(doc: Doc, second = false): RichView {
         keep(s?.onZoomChanged?.(viewChanged));
         keep(s?.onMotionEnded?.(viewChanged));
         keep(s?.onPageChanged?.(viewChanged));
+        // The spot it was left at. The view state holds it, but the viewer applies that before
+        // the pages are laid out and stays at the top: so it is gone to here, once they are.
+        if (pendingPlace === null && was) {
+          const a = (was as any).anchor;
+          const p = Number(a?.pageIndex ?? (was as any).pageIndex);
+          const f = Number(a?.fractionY ?? 0);
+          if (Number.isFinite(p) && p >= 0 && p < pageCount) pendingPlace = p * PER_PAGE + Math.max(0, Math.min(PER_PAGE - 1, Math.round((Number.isFinite(f) ? f : 0) * PER_PAGE)));
+        }
+        if (pendingPlace === null && !was && leftAt !== null && leftAt < pageCount * PER_PAGE) pendingPlace = leftAt;
+        leftAt = null;
         if (pendingPlace !== null) {
           const at = pendingPlace;
           const land = () => !destroyed && docId === documentId && Math.abs(hereNow() - at) > 3 && revealAt(at);
@@ -877,6 +933,14 @@ export function createPdfView(doc: Doc, second = false): RichView {
       if (!second) toast(`${doc.title} was changed on disk and has been read again.`);
       void reopen();
     }),
+    // Renamed in Lampnote (or its folder was): saves, earlier saves and the view memory follow.
+    on('path:renamed', () => {
+      const now = doc.path ? norm(doc.path) : null;
+      if (!now || now === norm(path)) return;
+      const old = path;
+      path = now;
+      if (!second) void moveKept(old, now);
+    }),
     // The first view saved: the second one reads the file as it is now.
     on('pdf:saved', (d: Doc) => {
       if (second && d === doc && element) void reopen();
@@ -919,6 +983,12 @@ export function createPdfView(doc: Doc, second = false): RichView {
     reveal(at: number) {
       revealAt(at);
     },
+    restore(at: number) {
+      // (Before the PDF is open: kept for when it is, if nothing better is known. After: the
+      // view has already taken its place.)
+      if (!docId) leftAt = at;
+    },
+    keepView: () => saveViewNow(),
     where(): Crumb[] {
       if (!docId) return [];
       const ch = chapterAt(page);

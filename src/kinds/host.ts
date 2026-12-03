@@ -29,6 +29,14 @@ export interface RichView {
   where?(): Crumb[];
   /** Go to a place in the file's text (a pin, a trail stop): the view shows the row, the key… that holds it. */
   reveal?(pos: number): void;
+  /**
+   * The place the file was left at, when its tab opens again. A view that remembers how it was
+   * looked at by itself (a PDF: its size, its layout and the exact spot) uses this only when it
+   * has no memory of its own for the file. Without it, `reveal` is used.
+   */
+  restore?(pos: number): void;
+  /** Write now what the view remembers by itself (before the window closes). */
+  keepView?(): Promise<void> | void;
   /** The place in the file's text the reader is looking at, for the trail and pins. */
   here?(): number;
   /**

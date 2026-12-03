@@ -44,7 +44,7 @@ interface TocItem {
 
 export function createBookView(doc: Doc): RichView {
   const comic = doc.kind.id === 'comic';
-  const path = doc.path!;
+  let path = doc.path!; // (follows the file when it is renamed in Lampnote)
   let view: any = null; // Foliate.js's <foliate-view>
   let book: any = null;
   let toc: TocItem[] = [];
@@ -469,6 +469,9 @@ export function createBookView(doc: Doc): RichView {
     on('theme', () => applyStyles()),
     on('pens:changed', () => applyStyles()),
     on('places:changed', (d: Doc) => d === doc && paintMap()),
+    on('path:renamed', () => {
+      if (doc.path && doc.path !== path) path = doc.path;
+    }),
     on('reader:changed', (d: Doc) => {
       if (d !== doc) return;
       toast(`${doc.title} was changed on disk and has been read again.`);

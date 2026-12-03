@@ -182,6 +182,17 @@ export function createPictureView(doc: Doc): RichView {
   const ro = new ResizeObserver(() => zoom || layout());
   ro.observe(scroller);
   const offChanged = on('reader:changed', (d: Doc) => d === doc && load());
+  // Renamed in Lampnote: the picture is read from its new name, and its place among the
+  // pictures of its folder is looked up again.
+  const offRenamed = on('path:renamed', () => {
+    if (!doc.path || doc.path === path) return;
+    path = doc.path;
+    siblings = null;
+    void backend().readerSiblings(path).then((list) => {
+      siblings = list;
+      paintCount();
+    }).catch(() => {});
+  });
 
   load().then(() => backend().readerSiblings(path).then((s) => {
     siblings = s;
@@ -201,6 +212,7 @@ export function createPictureView(doc: Doc): RichView {
     destroy() {
       ro.disconnect();
       offChanged();
+      offRenamed();
       if (url) URL.revokeObjectURL(url);
     },
     here: () => 0,

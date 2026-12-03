@@ -20,7 +20,7 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { emit, on } from '../app/bus';
 import { register } from '../app/commands';
 import { PEN_STYLES, highlightStyles } from './highlightStyles';
-import { active, type Doc } from '../app/docs';
+import { active, docs, type Doc } from '../app/docs';
 import { scanOf } from '../editor/context';
 import { codeHighlight, languageFor, sourceHighlight } from '../editor/editor';
 import { clear, h, icon } from '../ui/dom';
@@ -531,6 +531,8 @@ export async function keepPlacesBeforeClose() {
   const d = active();
   if (d && richShown(d)) keepPlace(d);
   await savePlacesNow();
+  // Views that remember more than a place (a PDF: its size and layout too) write it now.
+  await Promise.all(docs.map((x) => Promise.resolve(richViewOf(x)?.keepView?.()).catch(() => {})));
 }
 
 /** Where the reader is now, for Back and Forward. */
@@ -841,7 +843,12 @@ export function initWayfinding() {
     if (w.reopened) return;
     w.reopened = true;
     const last = placesOf(doc).trail[placesOf(doc).trail.length - 1];
-    if (last) requestAnimationFrame(() => richViewOf(doc)?.reveal?.(last.at));
+    if (last)
+      requestAnimationFrame(() => {
+        const v = richViewOf(doc);
+        if (v?.restore) v.restore(last.at);
+        else v?.reveal?.(last.at);
+      });
   });
 
   register(
