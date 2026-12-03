@@ -288,19 +288,29 @@ try {
   const all = await h.app.evaluate(({ clipboard }) => clipboard.readText());
   r.note("Ctrl+A then Ctrl+C in a book copies the chapter's words, none of the window's own", /The start\./.test(all) && /Chapter 1, paragraph 10/.test(all) && !/Outline|Files|Themes/.test(all), `${all.length} characters: ${JSON.stringify(all.slice(0, 50))}`);
 
-  // The window made narrow and wide again while reading.
+  // The window made narrow and wide again while reading: the words at the top of the page stay
+  // on screen (a narrow page may start a few lines earlier, with them further down). (The
+  // percentage is how far the END of the page shown is, so a narrow page says less; only the
+  // words tell whether the place was kept. The window is un-maximized first: a maximized
+  // window on a screen ignores a new size, and the check then tested nothing.)
   await open('empty.epub');
   await key('PageDown', 4);
+  const shown = () => L(() => (document.querySelector('.editor-host.active foliate-view')?.lastLocation?.range?.toString() ?? '').replace(/\s+/g, ' ').trim());
+  await h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].unmaximize());
+  await wait(1200);
   const here = await pct();
-  const para1 = ((await frames())[0]?.text ?? '').match(/Chapter \d+, paragraph \d+/)?.[0];
+  const words = await shown();
   const size = await h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
   await h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(620, 520));
   await wait(1200);
+  const narrowSize = await h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
+  const narrowWords = await shown();
   const narrow = await pct();
   await h.app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows()[0].setSize(s[0], s[1]), size);
   await wait(1200);
+  const wideWords = await shown();
   const wide = await pct();
-  r.note('the window made narrow and wide again: the book stays at the same place (within 3%)', Math.abs(narrow - here) <= 3 && Math.abs(wide - here) <= 3, `${here}% (${para1}) → ${narrow}% → ${wide}%`);
+  r.note('the window made narrow and wide again: the same words stay on screen', !!words && narrowSize[0] < size[0] && narrowWords.includes(words.slice(0, 30)) && wideWords.startsWith(words.slice(0, 30)) && Math.abs(wide - here) <= 3, `${JSON.stringify(words.slice(0, 40))} at ${here}% → ${narrowSize.join("x")} ${JSON.stringify(narrowWords.slice(0, 40))} ${narrow}% → ${JSON.stringify(wideWords.slice(0, 40))} ${wide}%`);
 
   // Text size at its ends.
   const fontSize = () => L(() => {
