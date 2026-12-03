@@ -73,6 +73,14 @@ try {
     // A new row at the end.
     await t.L(() => [...document.querySelectorAll('.editor-host.active .tv-bar button')].find((b) => b.textContent.trim() === 'Row').click());
     await wait(500);
+    // From here the core answers for rows slowly (eight seconds), as a slow machine does just
+    // after a save: the new row is shown before its text has arrived. (On GitHub's machine
+    // "Remove this row" on such a row once did nothing at all.)
+    await h.page.evaluate(() => {
+      const api = window.__lampnote.backend;
+      window.__fastRows = api.largeRows;
+      api.largeRows = (...a) => new Promise((ok) => setTimeout(ok, 8000)).then(() => window.__fastRows.apply(api, a));
+    });
     const withRow = await save(name);
     const wantRow = finalBreak ? want + ',,' + eol : want + eol + ',,';
     eq(`${name}: a new row at the end is one more line, with the file's own line ends`, withRow, wantRow);
@@ -99,6 +107,9 @@ try {
       await wait(250);
       removedIt = await t.menu('Remove this row');
     }
+    await h.page.evaluate(() => {
+      window.__lampnote.backend.largeRows = window.__fastRows;
+    });
     // And the table says it has one row fewer before the file is looked at.
     for (let i = 0; i < 200 && !(await t.status()).startsWith('400,000 rows'); i++) await wait(150);
     const removed = await save(name);

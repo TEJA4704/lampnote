@@ -16,7 +16,7 @@ import {
   editCount, insertRow as largeInsertRow, largeOf, onLargeChange, redoLarge, replaceInserted, replaceRow, runJob, setLargeHeader, toggleDeleteRow, undoLarge,
   type LargeState,
 } from '../large';
-import { on } from '../../app/bus';
+import { emit, on } from '../../app/bus';
 import { undo as cmUndo, redo as cmRedo } from '@codemirror/commands';
 import { setTableHeaderChoice, tableHeaderChoice } from '../tablePrefs';
 
@@ -824,8 +824,18 @@ export class LargeTableSource implements RowSource {
   }
 
   async deleteRow(at: number) {
+    // Where the row is in the file is known without its text. (Looked up through the rows read
+    // from the core, a row whose block had not arrived yet, just after a save on a slow machine,
+    // was shown as an empty row and "Remove this row" on it did nothing at all.)
+    if (!this.inView()) {
+      const loc = this.locate(at);
+      if ('fileRow' in loc) {
+        if (loc.fileRow >= 0 && loc.fileRow < this.st.info.rows) toggleDeleteRow(this.doc, loc.fileRow);
+        return;
+      }
+    }
     const g = this.rowAt(at);
-    if (!g) return;
+    if (!g) return void emit('toast', 'That row is still being read. Try again in a moment.');
     if (g.state === 'new') {
       const [after, index] = g.key.slice(1).split(':').map(Number);
       const list = this.st.inserted.get(after)!;
