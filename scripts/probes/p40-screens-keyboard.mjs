@@ -92,7 +92,7 @@ try {
   await setSize(520, 400);
   await wait(1500);
   const small = await measure(E);
-  r.note('a window of 520 × 400: the buttons the viewer still shows are all inside it (the rest go into its menus), with Menu, Search and the zoom among them', small.outside.length === 0 && ['Menu', 'Search', 'Zoom'].every((n) => small.names.includes(n)), `${small.buttons} buttons, window ${small.win}; cut: ${small.outside}; ${small.names.slice(0, 12)}`);
+  r.note('a window of 520 × 400: the buttons the viewer still shows are all inside it (the rest go into its menus), with Menu, Search and the zoom among them', small.outside.length === 0 && ['Menu', 'Search', 'Edit'].every((n) => small.names.includes(n)) && (small.names.includes('Zoom') || small.names.includes('Zoom Level') || small.names.some((n) => /%$/.test(n))), `${small.buttons} buttons, window ${small.win}; cut: ${small.outside}; ${small.names.slice(0, 12)}`);
   r.note('…a page is still drawn, and it is the same page as before', small.dots > 0 && /^Page 3 of 5/.test(await status()), await status());
   // The box for a password or for unsaved changes must fit too.
   await E.V(`return v.get('annotation').create(2, { subtype: 'square', box: { x: 100, y: 300, width: 80, height: 40 } }).then(() => true)`);

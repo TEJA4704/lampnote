@@ -304,6 +304,18 @@ Things to know before touching it:
 - A second view of the same PDF (side by side) is made with `second = true`: the viewer's own read-only mode, no memory of its own, and it reads the file again on `pdf:saved`.
 - The password of an open PDF lives in `openPasswords` (by tab, in memory only): a second view and a PDF made from pages of the first use it.
 
+**The PDF bar, after the owner's report on the published 1.1.1 (3 Dec 2026).** Switching to EmbedPDF had put its own toolbar where Lampnote's calm PDF bar of 1.1.0 was: the features were there, but hidden (layouts behind a small icon, page colours two menus deep, the tools over six tabs), and some were gone (full screen kept every bar, right-click did nothing, a second click no longer put a tool down, the map beside the pages). The probes had asked the viewer whether it *can* do each thing, never whether a person can *find* it. Now, all through the viewer's own layout and Lampnote's listeners on its element (no change to the fork):
+
+- One bar (`addBar('main', …)` in `baseConfig`): the document's menu, pages, contents, size, **Layout** (one or two pages, cover, scrolling, page by page, fit, turn, "Slide when turning pages"), **Original colours**, pan and pointer; **Edit** in the middle; find, comments, **Reading mode**, **Full screen** at the end.
+- **Edit** is a menu: the everyday tools first (Highlight, Draw, Text, Note, Picture, Signature, Black out: each opens its row with the tool in hand, two clicks as in 1.1.0), then the six kinds. Each row of tools ends with **Done** (`mode:view` relabelled).
+- **One source of colours:** the theme colours the bars and the pages. "Original colours" (`pdfOriginalColours`) shows the pages as printed. The paper, sepia and dark choices of 1.1.0 (`pdfTint`) are gone; the themes are those choices.
+- **Reading mode** (Alt+R, the book button) and **full screen** (F11) show only the pages: the bars are hidden with `embedpdf-viewer::part(toolbar-…)` and come back while the mouse is at the top edge. Full screen also hides the row of tabs (`.tabbar`, which the rule had missed since 0.1.1).
+- **Esc**, one thing at a time: a menu of the viewer's, the tool in hand, a panel, the row of tools, full screen, reading mode. A **second click** on the tool in hand puts it down. **Right-click** opens Lampnote's own menu (with Copy, Highlight, Underline and Strike out on selected words).
+- The **map** beside the pages is back; "you are here" sits under whatever bars show (`measureBars`, watched with a `MutationObserver`; its call had been lost).
+- **Undo back to the start** clears "Unsaved changes": the viewer calls a document changed for good once anything changed, so Lampnote goes by Undo's and Redo's availability (`undoneToStart`; history kept to 100,000 steps so none is dropped; never after blacking out).
+- EmbedPDF features its own bar never showed are reachable now: the contents panel, the files attached to a PDF and the list of keys (document menu).
+- `p42-pdf-bar-reach` checks all of it, starting with 27 things of 1.1.0 within two clicks of the bar. The probe helper opens Edit by itself when a probe asks for a kind of tools (`scripts/lib/epdf.mjs`).
+
 ## What the automated run covers
 
 `npm run test:app` starts the real app (the packaged one when `LAMPNOTE_EXE` is set) and checks:

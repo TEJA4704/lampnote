@@ -148,10 +148,10 @@ try {
   await E.until(async () => (await viewers()) === 1, 4000);
   await E.view('v.reveal(2000)');
   await wait(600);
-  await L(() => window.__lampnote.setSetting('pdfTint', 'dark'));
+  await L(() => window.__lampnote.setSetting('pdfOriginalColours', true));
   await wait(2500);
   r.note('other page colours (the PDF is read again for them): no second question, and the same page', !(await modal()) && /^Page 3 of 4/.test(await E.status()), `${await E.status()} ${(await modalText()).slice(0, 60)}`);
-  await L(() => window.__lampnote.setSetting('pdfTint', 'paper'));
+  await L(() => window.__lampnote.setSetting('pdfOriginalColours', false));
   await wait(2500);
   if (await modal()) {
     await modalFill(PASS);

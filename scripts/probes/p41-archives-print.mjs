@@ -292,7 +292,7 @@ try {
   await h.open('print.pdf');
   await E.ready();
   await wait(800);
-  await L(() => window.__lampnote.setSetting('pdfTint', 'dark'));
+  await L(() => { window.__lampnote.setSetting('appearance', 'dark'); window.__lampnote.setSetting('darkTheme', 'ink'); });
   await wait(2500);
   const o2 = await E.origin();
   const onScreen = await E.pixel(o2.x + o2.w / 2 - 100, o2.y + 40);
@@ -301,7 +301,7 @@ try {
   r.note('…and the sheets handed to the printer are in the PDF\'s own colours (white paper), one for each page', dark?.sheets.length === 4 && dark.sheets.every((s) => s.corner === '255,255,255'), dark?.sheets.map((s) => s.corner));
   const again = await print();
   r.note('Print a second time: the same sheets again', again?.sheets.length === 4 && (await L(() => window.__prints.length)) === 2, again?.sheets.length);
-  await L(() => window.__lampnote.setSetting('pdfTint', 'paper'));
+  await L(() => window.__lampnote.setSetting('appearance', 'light'));
   await wait(2500);
 
   await h.open('shapes.pdf');

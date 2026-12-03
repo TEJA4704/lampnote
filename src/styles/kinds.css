@@ -1166,6 +1166,7 @@ button.way-part:hover {
 html.reading-full .titlebar,
 html.reading-full .sidebar,
 html.reading-full .tabs,
+html.reading-full .tabbar,
 html.reading-full .status,
 html.reading-full .tv-bar,
 html.reading-full .map-strip,
@@ -1438,4 +1439,60 @@ html.reading-full .app {
   flex: 1 1 auto;
   min-width: 0;
   height: 100%;
+}
+/* A PDF's document properties: a name, then its value. */
+.props-row {
+  display: grid;
+  grid-template-columns: 8em 1fr;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.props-name {
+  color: var(--muted);
+}
+.props-row input[readonly] {
+  background: transparent;
+  border-color: transparent;
+}
+/* Reading mode: "you are here" and the map go too. A panel open on the right: "you are here"
+   steps aside (it sat over the panel's Close). */
+.editor-host:has(.epdf-view[data-side-panel]) .way-here,
+.editor-host:has(.epdf-view.reading) .way-here,
+.epdf-view.reading .map-strip {
+  display: none;
+}
+/* Reading mode and full screen: only the pages. The viewer's bars (reached through their
+   `::part` names) are hidden, and come back over the pages while the mouse is at the top. */
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-main),
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-annotate),
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-shapes),
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-insert),
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-form),
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-redact),
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-measure),
+.epdf-view.reading embedpdf-viewer::part(toolbar-main),
+.epdf-view.reading embedpdf-viewer::part(toolbar-annotate),
+.epdf-view.reading embedpdf-viewer::part(toolbar-shapes),
+.epdf-view.reading embedpdf-viewer::part(toolbar-insert),
+.epdf-view.reading embedpdf-viewer::part(toolbar-form),
+.epdf-view.reading embedpdf-viewer::part(toolbar-redact),
+.epdf-view.reading embedpdf-viewer::part(toolbar-measure) {
+  display: none;
+}
+html.reading-full .epdf-view.bars-shown embedpdf-viewer::part(toolbar-main),
+html.reading-full .epdf-view.bars-shown embedpdf-viewer::part(toolbar-annotate),
+html.reading-full .epdf-view.bars-shown embedpdf-viewer::part(toolbar-shapes),
+html.reading-full .epdf-view.bars-shown embedpdf-viewer::part(toolbar-insert),
+html.reading-full .epdf-view.bars-shown embedpdf-viewer::part(toolbar-form),
+html.reading-full .epdf-view.bars-shown embedpdf-viewer::part(toolbar-redact),
+html.reading-full .epdf-view.bars-shown embedpdf-viewer::part(toolbar-measure),
+.epdf-view.reading.bars-shown embedpdf-viewer::part(toolbar-main),
+.epdf-view.reading.bars-shown embedpdf-viewer::part(toolbar-annotate),
+.epdf-view.reading.bars-shown embedpdf-viewer::part(toolbar-shapes),
+.epdf-view.reading.bars-shown embedpdf-viewer::part(toolbar-insert),
+.epdf-view.reading.bars-shown embedpdf-viewer::part(toolbar-form),
+.epdf-view.reading.bars-shown embedpdf-viewer::part(toolbar-redact),
+.epdf-view.reading.bars-shown embedpdf-viewer::part(toolbar-measure) {
+  display: flex;
 }

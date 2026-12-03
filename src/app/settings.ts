@@ -49,7 +49,10 @@ export interface Settings {
   bookFlow: 'paginated' | 'scrolled';
   comicSpread: 'one' | 'two';
   /** PDFs: how pages are laid out, and their tint. */
-  pdfTint: 'paper' | 'sepia' | 'dark' | 'theme';
+  /** PDF pages in their own colours, as printed (off: the pages take the theme's colours). */
+  pdfOriginalColours: boolean;
+  /** Page by page: the pages slide when they turn (off: they change at once). */
+  pdfSlide: boolean;
   showAuthorship: boolean;
   lineNumbersInSource: boolean;
   defaultEol: 'lf' | 'crlf';
@@ -127,7 +130,8 @@ export const defaults: Settings = {
   bookTextSize: 100,
   bookFlow: 'paginated',
   comicSpread: 'one',
-  pdfTint: 'paper',
+  pdfOriginalColours: false,
+  pdfSlide: false,
   showAuthorship: true,
   lineNumbersInSource: true,
   defaultEol: 'lf',

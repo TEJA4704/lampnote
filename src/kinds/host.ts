@@ -58,6 +58,8 @@ export interface RichView {
   redo?(): void;
   /** Views with a full screen of their own (F11): into it, or out of it when it is on. */
   fullScreen?(): void;
+  /** Reading mode: only the pages, the bars hidden until the mouse goes to the top (Alt+R). */
+  readingMode?(): void;
 }
 
 /** One part of "you are here": a name, and the place it starts (to go there with a click). */

@@ -22,12 +22,24 @@ import { backend } from '../../backend/api';
 import { isDark, settings, setSetting } from '../../app/settings';
 import { basename, dirname, norm } from '../../core/path';
 import { jumpingFrom } from '../wayfinding';
+import { mapStrip, type MapBand } from './mapStrip';
+import { wayMarks } from '../places';
 import { h } from '../../ui/dom';
-import { confirmDialog, openMenu, openPalette, toast } from '../../ui/overlays';
+import { confirmDialog, openMenu, openModal, openPalette, toast, type MenuItem } from '../../ui/overlays';
 import type { Crumb, RichView } from '../host';
 import { askNewPassword, askPassword } from './readerDialogs';
 
 const PER_PAGE = 1000;
+/** The tools of the Edit menu's first part, as in 1.1.0's Edit bar. */
+const EVERYDAY = [
+  { tool: 'highlight', mode: 'annotate', label: 'Highlight', icon: 'highlight' },
+  { tool: 'ink', mode: 'annotate', label: 'Draw', icon: 'pencilMarker' },
+  { tool: 'free-text', mode: 'annotate', label: 'Text', icon: 'freeText' },
+  { tool: 'note', mode: 'annotate', label: 'Note', icon: 'comment' },
+  { tool: 'image', mode: 'insert', label: 'Picture', icon: 'photo' },
+  { tool: 'signature', mode: 'insert', label: 'Signature', icon: 'signature' },
+  { tool: 'redact', mode: 'redact', label: 'Black out', icon: 'redact' },
+] as const;
 const MB = 1024 * 1024;
 // What the engine keeps in its memory between jobs (the fork's setting). EmbedPDF's defaults
 // (384 MB of parsed pages, 128 MB of decoded pictures) suit a server; on a 2,288-page book they
@@ -181,7 +193,18 @@ export function createPdfView(doc: Doc, second = false): RichView {
   let path = doc.path!; // (follows the file when it is renamed in Lampnote)
   const host = h('div', { class: 'epdf-host', 'data-own-zoom': '' });
   const problem = h('div', { class: 'tree-problem', hidden: true });
-  const el = h('div', { class: 'tv pdf-view epdf-view' }, problem, host);
+  // The map beside the pages (as in 1.1.0): the chapters as bands, where you are, pins and the
+  // places you stopped at; a click goes there.
+  const map = mapStrip({
+    onSeek: (f) => {
+      if (!pageCount) return;
+      jumpingFrom(doc);
+      revealAt(Math.min(pageCount * PER_PAGE - 1, Math.max(0, Math.floor(f * pageCount * PER_PAGE))));
+    },
+    label: (f) => (pageCount ? labelOf(Math.floor(f * pageCount) * PER_PAGE) : ''),
+  });
+  const body = h('div', { class: 'tv-body' }, host, map.el);
+  const el = h('div', { class: 'tv pdf-view epdf-view' }, problem, body);
   let element: any = null;
   let viewer: any = null;
   let docId: string | null = null;
@@ -191,6 +214,7 @@ export function createPdfView(doc: Doc, second = false): RichView {
   let fileState = { size: 0, mtime: 0 };
   let changed = false;
   let blackedOut = false; // words were taken out since the last save: the save is a new PDF
+  let propertiesChanged = false; // the title, author… changed since the last save (not in Undo)
   let destroyed = false;
   let failed = '';
   let outline: OutlineEntry[] = [];
@@ -253,17 +277,15 @@ export function createPdfView(doc: Doc, second = false): RichView {
     return { preference: dark ? 'dark' : 'light', accent: t.accent, [dark ? 'dark' : 'light']: t } as any;
   }
 
-  // The page's colours, from Lampnote's own choice (pdfTint): as printed, warm, dark, or the
-  // theme's two colours. The engine draws them (Lampnote's change to EmbedPDF: `pageColors`):
-  // the lightness of the page is mapped between a text colour and a background, and the page's
-  // pictures are left exactly as they are. An engine draws in the colours it was made with, so
-  // other colours mean the viewer is made again, at the same place.
+  // The page's colours come from one place: Lampnote's theme, the same that colours the
+  // viewer's bars. The engine draws them (Lampnote's change to EmbedPDF: `pageColors`): the
+  // lightness of the page is mapped between the theme's text colour and its background, and the
+  // page's pictures are left exactly as they are. "Original colours" shows the pages as printed.
+  // An engine draws in the colours it was made with, so other colours mean the viewer is made
+  // again, at the same place.
   type Rgb = [number, number, number];
   function pageColoursNow(): { background: Rgb; foreground: Rgb } | null {
-    const tint = settings.pdfTint;
-    if (tint === 'paper') return null;
-    if (tint === 'dark') return { background: [24, 24, 26], foreground: [232, 232, 232] };
-    if (tint === 'sepia') return { background: [244, 236, 216], foreground: [62, 47, 33] };
+    if (settings.pdfOriginalColours) return null;
     const c = probeColours({ fg: '--text', bg: '--bg' });
     const rgb = (s: string) => (/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)/.exec(s)?.slice(1, 4).map((v) => Math.round(Number(v))) ?? [0, 0, 0]) as Rgb;
     return { background: rgb(c.bg), foreground: rgb(c.fg) };
@@ -282,10 +304,16 @@ export function createPdfView(doc: Doc, second = false): RichView {
     }
     void reopen();
   }
-  function coloursMenu() {
-    const r = host.getBoundingClientRect();
-    const pick = (t: typeof settings.pdfTint, label: string) => ({ label, icon: settings.pdfTint === t ? 'check' : undefined, run: () => setSetting('pdfTint', t) });
-    openMenu(r.right - 280, r.top + 44, [pick('paper', 'Pages as printed'), pick('sepia', 'Warm (sepia) pages'), pick('dark', 'Dark pages (colours turned round)'), pick('theme', "Pages in the theme's colours")] as any);
+  function toggleOriginalColours() {
+    setSetting('pdfOriginalColours', !settings.pdfOriginalColours);
+  }
+  /** Page by page: whether the pages slide when they turn. */
+  function applySlide() {
+    try {
+      stage()?.updateSettings?.({ scrollBehavior: settings.pdfSlide ? 'smooth' : 'instant' });
+    } catch {
+      /* no document just now */
+    }
   }
 
   // ---- the file ----
@@ -366,6 +394,29 @@ export function createPdfView(doc: Doc, second = false): RichView {
       s.goToPage(p);
     }
   }
+  let mapFrame = 0;
+  function paintMap() {
+    if (mapFrame) return;
+    mapFrame = requestAnimationFrame(() => {
+      mapFrame = 0;
+      if (destroyed || !pageCount) return;
+      const total = pageCount * PER_PAGE;
+      const bands: MapBand[] = [];
+      const top = outline.filter((o) => o.level === 1 || outline.every((x) => x.level >= o.level));
+      top.forEach((o, i) => bands.push({ from: o.at / total, to: (top[i + 1]?.at ?? total) / total, tone: i, label: o.label }));
+      // The window: how much of the whole the screen shows (from the height of a page as drawn).
+      let size = 1 / pageCount;
+      try {
+        const s = stage();
+        const box = s?.getPageBox?.(Math.min(page, pageCount - 1));
+        const shown = box && s.pageRectToViewport?.(Math.min(page, pageCount - 1), { x: 0, y: 0, width: box.width, height: box.height });
+        if (shown?.height) size = Math.min(1, host.clientHeight / (shown.height * pageCount));
+      } catch {
+        /* a page's size is not known yet */
+      }
+      map.update(Math.min(1 - size, hereNow() / total), size, wayMarks(doc, (at) => at / total, `${pageCount}:${outline.length}`), bands);
+    });
+  }
   function chapterAt(p: number): OutlineEntry | null {
     let best: OutlineEntry | null = null;
     for (const o of outline) if (o.page <= p && (!best || o.page >= best.page)) best = o;
@@ -404,6 +455,7 @@ export function createPdfView(doc: Doc, second = false): RichView {
     }
     if (!destroyed) {
       emit('reader:outline', doc);
+      paintMap();
       emit('rich:where', doc);
     }
   }
@@ -425,6 +477,7 @@ export function createPdfView(doc: Doc, second = false): RichView {
     }
     pendingPlace = hereNow();
     blackedOut = false;
+    propertiesChanged = false;
     try {
       const src = await sourceOf();
       if (keyOf(pageColoursNow()) !== shownColours) {
@@ -630,30 +683,78 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
     }
   }
 
-  // ---- full screen ----
+  // ---- full screen and reading mode: only the pages ----
+  // The viewer's bars are hidden (Lampnote's style, through the bars' `::part` names) and come
+  // back while the mouse is at the top edge, or a menu of theirs is open.
   const isFull = () => document.documentElement.classList.contains('reading-full');
+  let reading = false;
+  const pagesOnly = () => isFull() || reading;
   function fullScreen(next: boolean) {
     document.documentElement.classList.toggle('reading-full', next);
     backend().setWindow({ fullscreen: next }).catch(() => {});
-    if (next) toast('Full screen. Esc leaves it.');
+    if (next) toast('Full screen. The bars come back when the mouse goes to the top. Esc leaves it.');
+    showBars(false);
     setTimeout(() => focusViewer(), 200);
   }
-  /** How tall the viewer's own bars are, for what Lampnote floats over the pages ("you are here"). */
+  function readingMode(next: boolean) {
+    reading = next;
+    el.classList.toggle('reading', next);
+    if (next) toast('Reading mode: only the pages. The bars come back when the mouse goes to the top. Esc (or Alt+R) leaves it.');
+    showBars(false);
+    setTimeout(() => focusViewer(), 120);
+  }
+  let barsTimer = 0;
+  function showBars(on: boolean) {
+    window.clearTimeout(barsTimer);
+    el.classList.toggle('bars-shown', on);
+    requestAnimationFrame(() => measureBars());
+  }
+  /** A menu or a box of the viewer's is open: the bars stay while it is. */
+  const viewerMenuOpen = () =>
+    !!element?.shadowRoot && [...element.shadowRoot.querySelectorAll('[role="menu"], [role="dialog"]')].some((m: Element) => (m as HTMLElement).getBoundingClientRect().width > 0);
+  host.addEventListener('mousemove', (e) => {
+    if (!pagesOnly()) return;
+    const top = host.getBoundingClientRect().top;
+    const y = (e as MouseEvent).clientY - top;
+    if (y < 28) return showBars(true);
+    if (!el.classList.contains('bars-shown') || y < 150 || viewerMenuOpen()) return window.clearTimeout(barsTimer);
+    window.clearTimeout(barsTimer);
+    barsTimer = window.setTimeout(() => !viewerMenuOpen() && showBars(false), 600);
+  });
+  host.addEventListener('mouseleave', () => {
+    if (pagesOnly() && !viewerMenuOpen()) {
+      window.clearTimeout(barsTimer);
+      barsTimer = window.setTimeout(() => showBars(false), 900);
+    }
+  });
+  /**
+   * How far down the viewer's own bars reach (the bar at the top and the row of tools under it,
+   * not the page number floating at the bottom), for what Lampnote floats over the pages ("you
+   * are here"). Measured again whenever the viewer's bars change.
+   */
   function measureBars() {
-    const bars = [...(element?.shadowRoot?.querySelectorAll('[role="toolbar"]') ?? [])] as HTMLElement[];
+    const bars = [...(element?.shadowRoot?.querySelectorAll('[data-bar]') ?? [])] as HTMLElement[];
     const top = host.getBoundingClientRect().top;
     let bottom = 0;
-    // The bars across the top (not the page number floating at the bottom).
     for (const b of bars) {
+      if (b.dataset.bar === 'pager') continue;
       const r = b.getBoundingClientRect();
-      if (r.width > host.clientWidth * 0.5 && r.top - top < 140) bottom = Math.max(bottom, r.bottom - top);
+      if (r.height > 0 && r.width > host.clientWidth * 0.5 && r.top - top < 160) bottom = Math.max(bottom, r.bottom - top);
     }
-    const next = String(Math.round(bottom || 56));
+    const next = String(Math.round(bottom));
     if (el.dataset.topBar !== next) {
       el.dataset.topBar = next;
       emit('rich:where', doc);
     }
   }
+  let measuring = 0;
+  const barsWatch = new MutationObserver(() => {
+    if (measuring) return;
+    measuring = requestAnimationFrame(() => {
+      measuring = 0;
+      if (!destroyed) measureBars();
+    });
+  });
   let asking = false; // the password box is up
   // A protected PDF that is not open yet: the viewer's document that waits for its password.
   let waitingLocked: { documentId: string; wrong: boolean } | null = null;
@@ -698,6 +799,81 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
   }
 
   // ---- the viewer ----
+  /**
+   * The PDF's own title, author, subject and keywords (EmbedPDF reads and changes them; its
+   * viewer has no place for them). A change is saved like any other: added to the end.
+   */
+  async function documentProperties() {
+    const meta = docId ? viewer?.forDocument?.(docId)?.tryGet?.('metadata') : null;
+    if (!meta) return toast('The properties of this PDF cannot be read.');
+    try {
+      await meta.ensureLoaded();
+    } catch {
+      return toast('This PDF does not allow its properties to be read.');
+    }
+    const m = meta.getSnapshot() ?? {};
+    const may = !!meta.canUpdate?.() && !second;
+    const dialog = openModal('Document properties', { wide: true });
+    const fields: Record<string, HTMLInputElement> = {};
+    const row = (label: string, value: string, key?: string) => {
+      const input = h('input', { class: 'field', type: 'text', value, 'aria-label': label, readOnly: !key || !may }) as HTMLInputElement;
+      if (key) fields[key] = input;
+      return h('label', { class: 'props-row' }, h('span', { class: 'props-name' }, label), input);
+    };
+    const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '');
+    dialog.body.append(
+      row('Title', m.title ?? '', 'title'),
+      row('Author', m.author ?? '', 'author'),
+      row('Subject', m.subject ?? '', 'subject'),
+      row('Keywords', m.keywords ?? '', 'keywords'),
+      row('Made with', [m.creator, m.producer].filter(Boolean).join(' · ')),
+      row('Created', when(m.createdAt)),
+      row('Changed', when(m.modifiedAt)),
+      row('Pages', pageCount.toLocaleString()),
+      row('Size', `${(fileState.size / 1048576).toFixed(fileState.size < 10485760 ? 2 : 1)} MB`),
+    );
+    if (!may) dialog.body.append(h('p', { class: 'muted' }, second ? 'This is the second view, for reading: change them in the first.' : 'This PDF does not allow its properties to be changed.'));
+    const ok = h('button', { class: 'btn primary', hidden: !may }, 'Change') as HTMLButtonElement;
+    dialog.foot.append(h('button', { class: 'btn', onclick: () => dialog.close() }, may ? 'Cancel' : 'Close'), ok);
+    ok.addEventListener('click', async () => {
+      const patch: Record<string, string | null> = {};
+      for (const [k, input] of Object.entries(fields)) {
+        const v = input.value.trim();
+        if (v !== ((m as any)[k] ?? '')) patch[k] = v || null;
+      }
+      dialog.close();
+      if (!Object.keys(patch).length) return;
+      try {
+        await meta.update(patch);
+        // (The viewer does not count this as a change: Lampnote does, and Undo does not take it back.)
+        propertiesChanged = true;
+        setChanged(true);
+        toast('The properties are changed. Save (Ctrl+S) writes them into the PDF.');
+      } catch (err) {
+        toast('The properties could not be changed: ' + plainError(err));
+      }
+    });
+  }
+  /** Every change since the PDF was read has been undone: nothing to undo, something to redo. */
+  function undoneToStart(): boolean {
+    if (!viewer || !docId || blackedOut || propertiesChanged) return false;
+    try {
+      return !viewer.commands.canExecute('history:undo', docId) && !!viewer.commands.canExecute('history:redo', docId);
+    } catch {
+      return false;
+    }
+  }
+  /** Open a kind of tools (its row shows) and take one of its tools in hand. */
+  async function takeTool(mode: string, tool: string) {
+    if (!viewer) return;
+    try {
+      const open = (viewer.tryGet?.('shell')?.listOpenSurfaces?.() ?? []).some((x: any) => x.id === `mode:${mode}`);
+      if (!open) await viewer.commands.execute(`mode:${mode}`);
+      await viewer.commands.execute(tool);
+    } catch {
+      /* not allowed for this PDF (a protected one, say): its own message is shown */
+    }
+  }
   function baseConfig(): any {
     // (What the engine about to be made draws in is noted as it is made.)
     const colours = pageColoursNow();
@@ -713,6 +889,9 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       engine: { memory: (window as any).__lampnoteEngineMemory ?? ENGINE_MEMORY, ...(colours ? { pageColors: colours } : {}) },
       plugins: {
         stage: { scrollChaining: false },
+        // Undo keeps every step since the PDF was read (it is read again after each save), so
+        // that "nothing left to undo" means "as saved" (see the history below).
+        history: { limit: 100000 },
         // A PDF's own scripts never run in Lampnote (they are off by default; said here too).
         actions: { javascript: { enabled: false } },
         ...((window as any).__lampnoteRenderFormat ? { render: { format: (window as any).__lampnoteRenderFormat } } : {}),
@@ -724,28 +903,80 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
         // without a key that would not reach it.
         { id: 'document:print', shortcut: [] },
         { id: 'lampnote:clean-copy', label: 'Save a clean copy…', run: () => void cleanCopy() },
+        { id: 'lampnote:properties', label: 'Document properties…', run: () => void documentProperties() },
         { id: 'lampnote:earlier', label: 'Earlier saves…', run: () => void earlierSaves() },
         { id: 'lampnote:protect', label: 'Protect a copy with a password…', run: () => void protect() },
         { id: 'lampnote:unprotect', label: 'A copy without the password…', run: () => void unprotect(), visible: () => !!password },
-        { id: 'lampnote:colours', label: 'Page colours…', run: () => coloursMenu() },
+        // The pages take the theme's colours; this shows them as printed.
+        { id: 'lampnote:colours', label: 'Original colours', icon: 'palette', run: () => toggleOriginalColours(), active: () => settings.pdfOriginalColours },
         // Full screen is Lampnote's own (its window goes full screen; F11, Esc leaves), in place
         // of the viewer's, which asks the browser for it.
         { id: 'lampnote:fullscreen', label: 'Full screen', icon: 'fullscreen', shortcut: 'F11', run: () => fullScreen(!isFull()), active: () => isFull() },
+        { id: 'lampnote:reading', label: 'Reading mode', icon: 'book', shortcut: 'Alt+R', run: () => readingMode(!reading), active: () => reading },
+        { id: 'lampnote:slide', label: 'Slide when turning pages', run: () => setSetting('pdfSlide', !settings.pdfSlide), active: () => settings.pdfSlide },
+        // How the pages are laid out, in one menu with its name on the button.
+        { id: 'lampnote:layout', label: 'Layout', icon: 'doublePage', menu: 'lampnote-layout' },
+        // Marking and changing the PDF: one Edit button, as in 1.1.0. Its kinds of tools in a
+        // menu; the tools of the kind picked show in a row with Done at its end.
+        { id: 'lampnote:edit', label: 'Edit', icon: 'pencilMarker', menu: 'lampnote-edit', visible: () => !second },
+        // The everyday tools, two clicks away as in 1.1.0 (Edit, then the tool): each opens its
+        // row of tools with the tool in hand.
+        ...EVERYDAY.map((t) => ({ id: `lampnote:take-${t.tool}`, label: t.label, icon: t.icon, run: () => void takeTool(t.mode, `tool:${t.tool}`) })),
+        { id: 'mode:view', label: 'Done', icon: 'check' },
       ],
-      layout: (layout: any) =>
-        layout
+      layout: (layout: any) => {
+        let l = layout
           .tabs('never')
           .replace('view:fullscreen', 'lampnote:fullscreen')
           .add('lampnote:clean-copy', { to: 'document', after: 'document:download' })
           .add('lampnote:earlier', { to: 'document', after: 'lampnote:clean-copy' })
           .add('lampnote:protect', { to: 'document', after: 'lampnote:earlier' })
           .add('lampnote:unprotect', { to: 'document', after: 'lampnote:protect' })
-          .add('lampnote:colours', { to: 'view' }),
+          .add('lampnote:properties', { to: 'document' })
+          .add('panel:attachments', { to: 'document' })
+          .add('help:shortcuts', { to: 'document' })
+          .addMenu('lampnote-layout', [
+            { title: 'Pages', items: ['view:single-page', 'view:two-pages', 'view:cover-page'] },
+            { title: 'Scrolling', items: ['view:scroll-vertical', 'view:scroll-horizontal', 'view:scroll-paged', 'lampnote:slide'] },
+            { title: 'Size', items: ['zoom:fit-width', 'zoom:fit-page', 'zoom:automatic'] },
+            { title: 'Turn', items: ['view:rotate-clockwise', 'view:rotate-counterclockwise'] },
+          ])
+          .addMenu('lampnote-edit', [
+            EVERYDAY.map((t) => `lampnote:take-${t.tool}`),
+            { title: 'All the tools', items: ['mode:annotate', 'mode:shapes', 'mode:insert', 'mode:form', 'mode:redact', 'mode:measure'] },
+          ])
+          // The bar across the top, calm: the document's menu, the page list and contents, the
+          // size; how the pages look (layout, colours); Edit; finding and comments; reading
+          // mode and full screen.
+          .addBar('main', {
+            place: 'top',
+            start: [
+              { id: 'document', items: ['menu:document'], importance: 5 },
+              { id: 'view', items: [{ command: 'panel:thumbnails', importance: 5 }, 'panel:outline'], importance: 3 },
+              { id: 'zoom', items: [{ custom: 'zoom', command: 'menu:zoom', variants: ['inline', 'button'] }], importance: 4 },
+              { id: 'look', items: [{ command: 'lampnote:layout', variants: ['icon+label', 'icon'], importance: 4 }, { command: 'lampnote:colours', importance: 2 }], importance: 3 },
+              { id: 'tools', items: ['tool:pan', 'tool:pointer'], importance: 2 },
+            ],
+            center: [{ id: 'edit', items: [{ command: 'lampnote:edit', variants: ['icon+label', 'icon'], importance: 5 }], importance: 5 }],
+            end: [
+              { id: 'panels', items: ['panel:search', 'panel:comments'], importance: 5 },
+              { id: 'reading', items: ['lampnote:reading', 'lampnote:fullscreen'], importance: 4 },
+            ],
+          });
+        // Each kind of tools ends with Done (back to reading the PDF).
+        for (const mode of ['annotate', 'shapes', 'insert', 'form', 'redact', 'measure']) {
+          l = l.add({ command: 'mode:view', variants: ['icon+label', 'icon'], importance: 5, emphasis: 'primary' }, { to: mode, section: 'center', group: 'done' });
+        }
+        return l;
+      },
     };
   }
 
   function wire(v: any) {
     viewer = v;
+    barsWatch.disconnect();
+    if (element?.shadowRoot) barsWatch.observe(element.shadowRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-bar', 'class'] });
+    requestAnimationFrame(() => measureBars());
     stops.forEach((f) => f());
     stops = [];
     const keep = (f: unknown) => typeof f === 'function' && stops.push(f as () => void);
@@ -775,10 +1006,16 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
           }
         }
         stored = {};
+        applySlide();
         keep(s?.onSettingsChanged?.(viewChanged));
         keep(s?.onZoomChanged?.(viewChanged));
         keep(s?.onMotionEnded?.(viewChanged));
         keep(s?.onPageChanged?.(viewChanged));
+        keep(s?.onMotionEnded?.(paintMap));
+        keep(s?.onZoomChanged?.(paintMap));
+        keep(s?.onPageChanged?.(paintMap));
+        keep(s?.onSettingsChanged?.(paintMap));
+        paintMap();
         // The spot it was left at. The view state holds it, but the viewer applies that before
         // the pages are laid out and stays at the top: so it is gone to here, once they are.
         if (pendingPlace === null && was) {
@@ -798,6 +1035,28 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
         pendingView = null;
         pendingPlace = null;
         // Words blacked out leave the file only in a new PDF (see save()).
+        // Undone back to the start: the PDF is as it was saved (the viewer itself goes on calling
+        // it changed). Only after an Undo that went through, with nothing left to undo, and
+        // never after blacking out (which a history cannot take back). A Redo changes it again.
+        // (The history itself is not handed out; Undo's and Redo's availability tell it: nothing
+        // left to undo and something to redo is "undone back to the start".)
+        const steps = () => {
+          try {
+            return `${!!v.commands.canExecute('history:undo', documentId)}|${!!v.commands.canExecute('history:redo', documentId)}`;
+          } catch {
+            return 'true|false';
+          }
+        };
+        let stepsBefore = steps();
+        keep(
+          v.watch(steps, (now: string) => {
+            const [undo, redo] = now.split('|');
+            const [undoBefore] = stepsBefore.split('|');
+            stepsBefore = now;
+            if (undo === 'false' && redo === 'true' && !blackedOut) setChanged(false);
+            else if (undo === 'true' && undoBefore === 'false') setChanged(true);
+          }),
+        );
         const red = v.forDocument(documentId).tryGet('redaction');
         keep(red?.onApplied?.(() => (blackedOut = true)));
         // The passage selected last, kept when the keyboard moves on (to the AI chat, say).
@@ -875,12 +1134,26 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
     keep(
       v.documents.onUnsavedChangesChanged?.(({ hasUnsavedChanges }: any) => {
         if (!hasUnsavedChanges && (handingOver || saving)) return;
+        // Undone back to the start (nothing to undo, something to redo): as saved, whatever the
+        // viewer says (it calls a document changed for good once anything changed).
+        if (hasUnsavedChanges && undoneToStart()) return;
         setChanged(!!hasUnsavedChanges);
         // Everything undone: page colours chosen meanwhile can be taken up now.
         if (!hasUnsavedChanges) applyPageColours();
       }),
     );
     keep(v.documents.onPagesChanged?.(() => (pageCount = v.documents.listPages(docId ?? undefined).length)));
+    const END_PANELS = ['search', 'comments', 'style', 'stamps', 'signatures', 'redaction', 'measurement', 'form-design'];
+    keep(
+      v.watch(
+        () => (v.tryGet('shell')?.listOpenSurfaces?.() ?? []).some((x: any) => END_PANELS.includes(x.id)),
+        (open: boolean) => {
+          if (open) el.dataset.sidePanel = '';
+          else delete el.dataset.sidePanel;
+        },
+        { immediate: true },
+      ),
+    );
     keep(
       v.watch(
         () => v.tryGet('stage')?.getCurrentPageIndex() ?? 0,
@@ -972,10 +1245,129 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
         e.stopPropagation();
         return;
       }
+      // Typing in a field of the viewer's (a note, a text box, a form field): Esc is the field's.
+      let deep = document.activeElement as HTMLElement | null;
+      while (deep?.shadowRoot?.activeElement) deep = deep.shadowRoot.activeElement as HTMLElement;
+      if (deep && (deep.tagName === 'INPUT' || deep.tagName === 'TEXTAREA' || deep.isContentEditable)) return;
+      const done = () => {
+        e.preventDefault();
+        e.stopPropagation();
+      };
+      // A menu of the viewer's (Layout, Edit, the document's menu): Esc closes it, wherever the
+      // keyboard is (the viewer closes it only while the keyboard is in it). A box of the
+      // viewer's (a dialog) closes itself.
+      const shellNow = viewer?.tryGet?.('shell');
+      if ((shellNow?.listOpenMenus?.() ?? []).length) {
+        // The keyboard in the menu: the viewer closes it and puts the keyboard back on its button.
+        if (deep?.closest?.('[role="menu"]')) return;
+        shellNow.closeAllMenus();
+        focusViewer();
+        return done();
+      }
+      if (viewerMenuOpen()) return;
+      // Then, one at a time: the tool in hand is put down; an open panel closes; the kind of
+      // tools in use is left (Done); full screen or reading mode is left.
+      const tool = viewer?.tryGet?.('interaction')?.getActiveToolId?.();
+      if (tool && tool !== 'pointer') {
+        run('tool:pointer');
+        return done();
+      }
+      const shell = viewer?.tryGet?.('shell');
+      // (A kind of tools in use is itself an open surface of the viewer's, tagged "mode": the
+      // panels close first, the kind of tools after them.)
+      const open = (shell?.listOpenSurfaces?.() ?? []).filter((x: any) => x.open !== false);
+      const panels = open.filter((x: any) => x.exclusive !== 'mode');
+      if (panels.length) {
+        shell.close(panels[panels.length - 1].id);
+        focusViewer();
+        return done();
+      }
+      if (open.some((x: any) => x.exclusive === 'mode')) {
+        run('mode:view');
+        focusViewer();
+        return done();
+      }
       if (isFull()) {
         fullScreen(false);
-        e.preventDefault();
+        return done();
       }
+      if (reading) {
+        readingMode(false);
+        return done();
+      }
+    },
+    true,
+  );
+
+  // A second click on the tool in hand puts it down (back to the pointer), as in 1.1.0.
+  host.addEventListener(
+    'click',
+    (e) => {
+      const btn = (e.composedPath?.() ?? []).find((n) => n instanceof HTMLElement && n.tagName === 'BUTTON') as HTMLElement | undefined;
+      if (!btn || btn.getAttribute('aria-pressed') !== 'true' || !viewer || !docId) return;
+      const tool = viewer.tryGet?.('interaction')?.getActiveToolId?.();
+      if (!tool || tool === 'pointer') return;
+      const name = (btn.getAttribute('aria-label') || btn.textContent || '').trim();
+      const inHand = (viewer.commands?.listCommands?.(docId) ?? []).some((c: any) => c.id.startsWith('tool:') && c.id !== 'tool:pointer' && c.active && c.label === name);
+      if (!inHand) return;
+      e.preventDefault();
+      e.stopPropagation();
+      run('tool:pointer');
+    },
+    true,
+  );
+
+  // Right-click on the pages: what can be done here, in Lampnote's own menu.
+  host.addEventListener(
+    'contextmenu',
+    (e) => {
+      const first = (e.composedPath?.()[0] ?? e.target) as HTMLElement;
+      if (first?.closest?.('input, textarea, [contenteditable="true"]')) return; // a field's own menu
+      if (!viewer || !docId) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const can = (id: string) => {
+        try {
+          return !!viewer.commands.canExecute(id, docId);
+        } catch {
+          return false;
+        }
+      };
+      const is = (id: string) => {
+        try {
+          return !!viewer.commands.resolveCommand(id, docId)?.active;
+        } catch {
+          return false;
+        }
+      };
+      const tick = (on: boolean) => (on ? 'check' : undefined);
+      const items: MenuItem[] = [];
+      if (can('selection:copy')) {
+        items.push(
+          { label: 'Copy', hint: 'Ctrl+C', run: () => run('selection:copy') },
+          { label: 'Highlight', run: () => run('selection:highlight') },
+          { label: 'Underline', run: () => run('selection:underline') },
+          { label: 'Strike out', run: () => run('selection:strikeout') },
+          'sep',
+        );
+      }
+      if (!second) {
+        items.push({ label: 'Add a note…', run: () => (run('tool:note'), toast('Click where the note goes. Esc puts the tool down.')) });
+      }
+      items.push(
+        { label: 'Find…', hint: 'Ctrl+F', run: () => run('search:find') },
+        'sep',
+        { label: 'One page', icon: tick(is('view:single-page')), run: () => run('view:single-page') },
+        { label: 'Two pages side by side', icon: tick(is('view:two-pages')), run: () => run('view:two-pages') },
+        { label: 'Page by page', icon: tick(is('view:scroll-paged')), run: () => run(is('view:scroll-paged') ? 'view:scroll-vertical' : 'view:scroll-paged') },
+        { label: 'Turn the pages', run: () => run('view:rotate-clockwise') },
+        { label: 'Original colours', icon: tick(settings.pdfOriginalColours), run: () => toggleOriginalColours() },
+        'sep',
+        { label: 'Reading mode', icon: tick(reading), hint: 'Alt+R', run: () => readingMode(!reading) },
+        { label: 'Full screen', icon: tick(isFull()), hint: 'F11', run: () => fullScreen(!isFull()) },
+        { label: 'Print…', run: () => run('document:print') },
+      );
+      openMenu(e.clientX, e.clientY, items);
     },
     true,
   );
@@ -986,7 +1378,10 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       element.theme = themeOf();
       applyPageColours();
     }),
-    on('settings', (k: string) => k === 'pdfTint' && applyPageColours()),
+    on('settings', (k: string) => {
+      if (k === 'pdfOriginalColours') applyPageColours();
+      if (k === 'pdfSlide') applySlide();
+    }),
     on('reader:changed', (d: Doc) => {
       if (d !== doc || !element) return;
       // Changes not saved yet are not thrown away: they stay on screen, and saving them offers
@@ -1010,6 +1405,8 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       path = now;
       if (!second) void moveKept(old, now);
     }),
+    // Pins and the places stopped at show on the map.
+    on('places:changed', (d: Doc) => d === doc && paintMap()),
     // The first view saved: the second one reads the file as it is now.
     on('pdf:saved', (d: Doc) => {
       if (second && d === doc && element) void reopen();
@@ -1046,6 +1443,7 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
     selectedText: () => selected,
     save,
     fullScreen: () => fullScreen(!isFull()),
+    readingMode: () => readingMode(!reading),
     undo: () => run('history:undo'),
     redo: () => run('history:redo'),
     here: () => hereNow(),
@@ -1077,6 +1475,7 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
     },
     destroy() {
       saveViewNow();
+      barsWatch.disconnect();
       window.clearTimeout(viewTimer);
       destroyed = true;
       setPassword(undefined);

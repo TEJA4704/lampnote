@@ -117,8 +117,14 @@ try {
 
   // ================= the viewer's own tools: all there, Lampnote's among them
   const names = await E.shown();
-  const want = ['Menu', 'Thumbnails', 'View', 'Annotate', 'Shapes', 'Insert', 'Form', 'Redact', 'Measure', 'Search', 'Comments'];
-  r.note('its tools are all on: marking, shapes, stamps and signatures, forms, blacking out, measuring, comments', want.every((w) => names.includes(w)), want.filter((w) => !names.includes(w)));
+  await E.click('Edit');
+  await wait(300);
+  const kinds = (await SR(`return [...sr.querySelectorAll('[role="menuitem"]')].filter((b) => b.offsetParent).map((b) => b.textContent.trim())`)) ?? [];
+  await h.page.keyboard.press('Escape');
+  await wait(200);
+  const want = ['Menu', 'Thumbnails', 'Edit', 'Search', 'Comments'];
+  const wantKinds = ['Annotate', 'Shapes', 'Insert', 'Form', 'Redact', 'Measure'];
+  r.note('its tools are all on: marking, shapes, stamps and signatures, forms, blacking out, measuring (under Edit), comments', want.every((w) => names.includes(w)) && wantKinds.every((k) => kinds.includes(k)), { bar: want.filter((w) => !names.includes(w)), edit: wantKinds.filter((k) => !kinds.includes(k)) });
   r.note('its own "Open" and its own document tabs are off (files open in Lampnote, each in a tab of Lampnote\'s)', !names.includes('Open') && !names.some((n) => /^book(\.pdf)?$/.test(n)), names.filter((n) => /open|book/i.test(n)));
   await E.click('Menu');
   const menu = await E.shown();
@@ -285,25 +291,26 @@ try {
     await until(async () => near((now = await spots()).paper, want), 12000, 250);
     return now;
   };
-  let seen = await spots();
-  r.note('"Pages as printed": the page stays white in a dark theme, its picture in its own colour', seen.paper === '255,255,255' && near(seen.picture, PICTURE), seen);
-  const placeThen = await E.here();
-  await L(() => window.__lampnote.setSetting('pdfTint', 'theme'));
+  // The pages take the theme's colours: one choice (the theme) for the bars and the pages.
   const bg = rgbOf(await L(() => getComputedStyle(document.querySelector('.app')).backgroundColor));
-  seen = await pagesIn(bg);
-  r.note('"Pages in the theme\'s colours": the page takes the theme\'s background', near(seen.paper, bg), `${seen.paper} (theme ${bg})`);
-  r.note('…and the picture on it keeps its own colours', near(seen.picture, PICTURE), seen.picture);
-  r.note('…at the place being read', Math.abs((await E.here()) - placeThen) <= 5 && /^Page 1 of 12/.test(await status()), `${placeThen} → ${await E.here()}`);
-  await L(() => window.__lampnote.setSetting('pdfTint', 'sepia'));
-  seen = await pagesIn('244,236,216');
-  r.note('"Warm pages": a warm paper, the picture as it is', near(seen.paper, '244,236,216') && near(seen.picture, PICTURE), seen);
-  await L(() => window.__lampnote.setSetting('pdfTint', 'dark'));
-  seen = await pagesIn('24,24,26');
-  r.note('"Dark pages": dark paper, the picture as it is (not turned round)', near(seen.paper, '24,24,26') && near(seen.picture, PICTURE), seen);
-  await L(() => window.__lampnote.setSetting('pdfTint', 'paper'));
-  await L(() => window.__lampnote.setSetting('appearance', 'light'));
+  let seen = await pagesIn(bg);
+  r.note("the pages take the theme's colours by itself (the theme is the one choice for bars and pages)", near(seen.paper, bg), `${seen.paper} (theme ${bg})`);
+  r.note('…and the picture on the page keeps its own colours', near(seen.picture, PICTURE), seen.picture);
+  const placeThen = await E.here();
+  // Original colours, from the button on the bar: the page as printed.
+  await E.click('Original colours');
   seen = await pagesIn('255,255,255');
-  r.note('…and goes back to white with "Pages as printed"', seen.paper === '255,255,255' && near(seen.picture, PICTURE), seen);
+  r.note('"Original colours" (a button on the bar): the page as printed, white, its picture as it is', seen.paper === '255,255,255' && near(seen.picture, PICTURE), seen);
+  r.note('…at the place being read', Math.abs((await E.here()) - placeThen) <= 5 && /^Page 1 of 12/.test(await status()), `${placeThen} → ${await E.here()}`);
+  await E.click('Original colours');
+  seen = await pagesIn(bg);
+  r.note('the same button again: the theme\'s colours again', near(seen.paper, bg), seen.paper);
+  // A change of theme: the pages follow it.
+  await L(() => window.__lampnote.setSetting('appearance', 'light'));
+  await wait(400);
+  const lightBg = rgbOf(await L(() => getComputedStyle(document.querySelector('.app')).backgroundColor));
+  seen = await pagesIn(lightBg);
+  r.note('another theme: the pages follow it (no second choice to make)', near(seen.paper, lightBg) && near(seen.picture, PICTURE), `${seen.paper} (theme ${lightBg})`);
   r.note('the contents and the Outline are still there after the pages were drawn again', ((await view('return v.outline()')) ?? []).length === 3);
 
   // ================= full screen

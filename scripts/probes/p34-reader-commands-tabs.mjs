@@ -132,8 +132,8 @@ try {
     return { buttonBottom: Math.round(x.bottom), viewerTop: Math.round(v.top) };
   });
   r.note("…the second view's close button covers none of the viewer's own buttons", xClear.buttonBottom <= xClear.viewerTop, xClear);
-  const tools = ['Annotate', 'Shapes', 'Insert', 'Form', 'Redact'];
-  r.note('…the second view is for reading: it has none of the marking tools the first has', tools.every((t) => firstNames.includes(t)) && !tools.some((t) => secondNames.includes(t)), secondNames.filter((n) => tools.includes(n)));
+  const tools = ['Edit'];
+  r.note('…the second view is for reading: it has no Edit (the marking tools) the first has', tools.every((t) => firstNames.includes(t)) && !tools.some((t) => secondNames.includes(t)), secondNames.filter((n) => tools.includes(n)));
   r.note('…and opening it does not mark the PDF as changed', !(await E.dirty()));
   // A mark made in the first view and saved is there in the second.
   await mark();

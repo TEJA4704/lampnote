@@ -3,6 +3,8 @@
 // with the real mouse and the real keyboard.
 import { wait } from './launch.mjs';
 
+const KINDS = ['Annotate', 'Shapes', 'Insert', 'Form', 'Redact', 'Measure'];
+
 export function epdf(h) {
   const L = (fn, a) => h.page.evaluate(fn, a);
   /** Run `body` (a function body; `sr` is the viewer's shadow root, `a` the argument). */
@@ -64,6 +66,10 @@ export function epdf(h) {
     /** Click a button, tab or menu row of the viewer with the real mouse. False when there is none. */
     async click(label, settle = 350) {
       let p = null;
+      // As a person finds them: the kinds of tools are in the Edit menu, and "View" (back to
+      // reading) is the Done button at the end of a row of tools.
+      if (KINDS.includes(label) && !(await control(label))) await api.click('Edit');
+      if (label === 'View' && !(await control('View'))) label = 'Done';
       await until(async () => (p = await control(label)) !== null, 2500);
       if (!p) return false;
       // A panel that is still sliding in moves its buttons: wait until this one stands still.

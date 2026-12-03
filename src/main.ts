@@ -664,7 +664,19 @@ function registerCoreCommands() {
       },
     },
     { id: 'view.live', title: 'Writing view (live preview)', group: 'View', run: () => run('view.mode', 'live') },
-    { id: 'view.read', title: 'Reading view', group: 'View', keys: 'Alt+R', run: () => run('view.mode', active()?.handle.mode === 'read' ? 'live' : 'read') },
+    {
+      id: 'view.read',
+      title: 'Reading view',
+      group: 'View',
+      keys: 'Alt+R',
+      run: () => {
+        // A view with a reading mode of its own (a PDF: only the pages) takes the key.
+        const d = active();
+        const own = d ? richViewOf(d) : null;
+        if (own?.readingMode) return own.readingMode();
+        run('view.mode', d?.handle.mode === 'read' ? 'live' : 'read');
+      },
+    },
     { id: 'view.source', title: 'Source view (plain Markdown)', group: 'View', keys: 'Ctrl+/', run: () => run('view.mode', active()?.handle.mode === 'source' ? 'live' : 'source') },
     { id: 'view.focus', title: 'Focus mode (dim other paragraphs)', group: 'View', keys: 'F8', run: () => setSetting('focusMode', !settings.focusMode) },
     { id: 'view.typewriter', title: 'Typewriter mode (keep the cursor centred)', group: 'View', keys: 'F9', run: () => setSetting('typewriter', !settings.typewriter) },
