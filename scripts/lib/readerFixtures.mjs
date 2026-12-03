@@ -147,7 +147,11 @@ export function cb7(pages, dir) {
  */
 // `pictures`: [{ page, rect: [x, y, width, height], rgb: [r, g, b] }], each a picture of one
 // colour (an image of one pixel, stretched), in PDF units from the bottom-left corner.
-export function pdf({ pages, outline = [], links = [], openJs = null, fields = [], pictures = [] }) {
+// `sizes`: [[width, height], …] per page (612 × 792 when left out). `rotate`: a quarter turn per
+// page (0, 90, 180, 270). `xrefStream`: the table of objects is written as a stream (PDF 1.5, as
+// most programs write it today) instead of the old plain table. `junk`: that many bytes of
+// something else before the PDF begins (a mail header, say), which readers put up with.
+export function pdf({ pages, outline = [], links = [], openJs = null, fields = [], pictures = [], sizes = [], rotate = [], xrefStream = false, junk = 0 }) {
   const objs = [];
   const add = (s) => (objs.push(s), objs.length);
   const catalog = add('');
@@ -156,7 +160,7 @@ export function pdf({ pages, outline = [], links = [], openJs = null, fields = [
   const pageIds = [];
   const fieldIds = [];
   pages.forEach((lines, i) => {
-    const text = lines.map((l, k) => `BT /F1 14 Tf 72 ${740 - k * 22} Td (${l.replace(/[()\\]/g, (m) => '\\' + m)}) Tj ET`).join('\n');
+    const text = lines.map((l, k) => `BT /F1 14 Tf 72 ${(sizes[i]?.[1] ?? 792) - 52 - k * 22} Td (${l.replace(/[()\\]/g, (m) => '\\' + m)}) Tj ET`).join('\n');
     const pics = pictures
       .filter((p) => p.page === i)
       .map((p) => ({ ...p, id: add(`<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length 7 >>\nstream\n${p.rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}>\nendstream`) }));
@@ -174,7 +178,7 @@ export function pdf({ pages, outline = [], links = [], openJs = null, fields = [
       annots.push(w);
       fieldIds.push(w);
     }
-    const id = add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${font} 0 R >>${pics.length ? ` /XObject << ${pics.map((p, k) => `/Im${k} ${p.id} 0 R`).join(' ')} >>` : ''} >> /Contents ${content} 0 R${annots.length ? ` /Annots [${annots.map((a) => `${a} 0 R`).join(' ')}]` : ''} >>`);
+    const id = add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${sizes[i]?.[0] ?? 612} ${sizes[i]?.[1] ?? 792}]${rotate[i] ? ` /Rotate ${rotate[i]}` : ''} /Resources << /Font << /F1 ${font} 0 R >>${pics.length ? ` /XObject << ${pics.map((p, k) => `/Im${k} ${p.id} 0 R`).join(' ')} >>` : ''} >> /Contents ${content} 0 R${annots.length ? ` /Annots [${annots.map((a) => `${a} 0 R`).join(' ')}]` : ''} >>`);
     pageIds.push(id);
   });
   let outlinesRef = '';
@@ -199,6 +203,21 @@ export function pdf({ pages, outline = [], links = [], openJs = null, fields = [
     out += `${i + 1} 0 obj\n${o}\nendobj\n`;
   });
   const xref = Buffer.byteLength(out, 'latin1');
+  const before = junk ? Buffer.from(Array.from({ length: junk }, (_, k) => 'Received: from somewhere by a mail program\n'.charCodeAt(k % 43))) : Buffer.alloc(0);
+  if (xrefStream) {
+    // One entry per object: its kind (1 = in the file), where it starts (4 bytes), its generation (2).
+    const n = fixed.length + 2; // object 0, the objects, and this table itself
+    const rows = Buffer.alloc(n * 7);
+    rows[0] = 0;
+    rows.writeUInt16BE(65535, 5);
+    [...offsets, xref].forEach((o, k) => {
+      rows[(k + 1) * 7] = 1;
+      rows.writeUInt32BE(o, (k + 1) * 7 + 1);
+    });
+    const head = `${fixed.length + 1} 0 obj\n<< /Type /XRef /Size ${n} /W [1 4 2] /Root ${catalog} 0 R /Length ${rows.length} >>\nstream\n`;
+    return Buffer.concat([before, Buffer.from(out.replace('%PDF-1.7', '%PDF-1.5') + head, 'latin1'), rows, Buffer.from(`\nendstream\nendobj\nstartxref\n${xref}\n%%EOF\n`, 'latin1')]);
+  }
+  if (junk) return Buffer.concat([before, Buffer.from(out + `xref\n0 ${fixed.length + 1}\n0000000000 65535 f \n${offsets.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${fixed.length + 1} /Root ${catalog} 0 R >>\nstartxref\n${xref}\n%%EOF\n`, 'latin1')]);
   out += `xref\n0 ${fixed.length + 1}\n0000000000 65535 f \n${offsets.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${fixed.length + 1} /Root ${catalog} 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(out, 'latin1');
 }

@@ -436,9 +436,20 @@ export function createPdfView(doc: Doc, second = false): RichView {
     } catch (err) {
       const m = plainError(err);
       if (/ECHANGED|EREWRITE/.test(m)) {
+        // Two different things, said apart. ECHANGED: another program wrote the file meanwhile.
+        // EREWRITE: the viewer could not keep the file's own bytes as its beginning (a PDF with
+        // something before its start, or one it had to mend to read), so adding to its end is
+        // not possible for this file at all.
+        const changedOutside = /ECHANGED/.test(m);
         const yes = await confirmDialog(
-          'The PDF changed on disk',
-          `${doc.title} was changed by another program after Lampnote read it, so this cannot be added to it without losing that change.\n\nSave a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}?`,
+          changedOutside ? 'The PDF changed on disk' : 'This PDF cannot be added to',
+          changedOutside
+            ? `${doc.title} was changed by another program after Lampnote read it, so this cannot be added to it without losing that change.
+
+Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}?`
+            : `${doc.title} is written in an unusual way (it had to be mended to be read), so changes cannot be added to its end without rewriting it. Lampnote never rewrites a PDF in place.
+
+Save a new PDF instead, with ${what.toLowerCase()}? ${doc.title} stays as it is.`,
           'Save as a new PDF…',
         );
         if (!yes || !(await saveNew(bytes, 'with my changes'))) return false;
@@ -460,6 +471,7 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
         return true;
       }
       if (/EPERM|EACCES|read-only/i.test(m)) toast(`${doc.title} is read-only, so nothing was written. Use "Save a clean copy" in the document menu for a new PDF.`);
+      else if (/EBUSY|locked|being used/i.test(m)) toast(`${doc.title} is in use by another program just now, so nothing was written. Your changes are still here: save again when that program has let go of the file.`, undefined, 9000);
       else toast('The PDF could not be saved: ' + m);
       return false;
     }
@@ -1005,6 +1017,7 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
     status() {
       if (failed) return 'Could not be read';
       if (!docId) return 'Opening…';
+      if (!pageCount) return `No pages${changed ? ' · Unsaved changes' : ''}`;
       return `Page ${(page + 1).toLocaleString()} of ${pageCount.toLocaleString()} · ${Math.round(zoom * 100)}%${changed ? ' · Unsaved changes' : ''}`;
     },
     outline() {
