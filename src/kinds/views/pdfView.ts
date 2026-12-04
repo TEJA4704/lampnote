@@ -23,7 +23,8 @@ import { isDark, settings, setSetting } from '../../app/settings';
 import { basename, dirname, norm } from '../../core/path';
 import { jumpingFrom } from '../wayfinding';
 import { mapStrip, type MapBand } from './mapStrip';
-import { runPdfJob, type TextChange, type TextPiece } from '../pdfium/tools';
+import { runPdfJob, type TextChange } from '../pdfium/tools';
+import { linesOf, type TextLine } from './pdfTextLines';
 import { wayMarks } from '../places';
 import { h } from '../../ui/dom';
 import { confirmDialog, openMenu, openModal, openPalette, toast, type MenuItem } from '../../ui/overlays';
@@ -239,6 +240,8 @@ export function createPdfView(doc: Doc, second = false): RichView {
   // Where the app's own record says the file was left: used when the view has no memory of it.
   let leftAt: number | null = null;
   let pendingView: any = null;
+  /** The panels open when the PDF was read again (a change shown, a save): opened again after. */
+  let panelsBefore: { id: string; exclusive?: string; props?: unknown }[] = [];
   let stops: (() => void)[] = [];
   let reads = 0;
   // How this PDF was looked at last time, read once as the view starts.
@@ -490,6 +493,13 @@ export function createPdfView(doc: Doc, second = false): RichView {
       pendingView = null;
     }
     pendingPlace = hereNow();
+    try {
+      panelsBefore = (viewer?.tryGet?.('shell')?.listOpenSurfaces?.() ?? [])
+        .filter((x: any) => x.open !== false && !String(x.id).startsWith('mode:'))
+        .map((x: any) => ({ id: x.id, exclusive: x.exclusive, props: x.props }));
+    } catch {
+      panelsBefore = [];
+    }
     blackedOut = false;
     propertiesChanged = false;
     try {
@@ -868,29 +878,51 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
     });
   }
   // ---- the PDF's own text: Edit text ----
-  // Its pieces of text (PDFium's text objects) are changed in Lampnote's PDF worker: the words of
-  // a piece, a piece removed, a new line added. The PDF with the change is shown at once and is
-  // saved, like every change, by adding to the end of the file.
+  // Its lines (made from PDFium's text objects, which may be single letters: ./pdfTextLines.ts)
+  // are changed in Lampnote's PDF worker: a line's words, a line removed, a new line added. The
+  // PDF with the change is shown at once and is saved, like every change, by adding to the end of
+  // the file. Where nothing can be done exactly, the person is told so, never left with silence.
   let textMode = false;
   let textBar: HTMLElement | null = null;
   let hoverBox: HTMLElement | null = null;
   let editor: HTMLInputElement | null = null;
   let commitEditor: (() => void) | null = null;
   let busy = false;
-  const pieceCache = new Map<number, Promise<TextPiece[]>>();
-  /** The viewer's scrolling area, where its "viewport" points are counted from. */
+  const pieceCache = new Map<number, Promise<TextLine[]>>();
+  /** Pages already said to have no words of their own (a scan): said once. */
+  const toldNoWords = new Set<number>();
+  /** What Edit text can do, and what it leaves to a full PDF editor. */
+  const EXACTLY = "Lampnote changes a PDF's words only where it can do so exactly: one line at a time, in the PDF's own font (or the standard font closest to it). For more (paragraphs that flow again, other alphabets, new fonts), use a full PDF editor.";
+  /**
+   * The viewer's page area, where its "viewport" points are counted from: of the clipped boxes
+   * that hold a page picture, the one the size the stage says its viewport is. (Found from the
+   * first picture alone, it was the Thumbnails panel's list whenever that panel was open, and
+   * Edit text then did nothing at all.)
+   */
+  let viewportKept: HTMLElement | null = null;
   function viewportEl(): HTMLElement | null {
     const sr = element?.shadowRoot;
     if (!sr) return null;
+    const size = stage()?.getViewportSize?.();
+    const fits = (e: HTMLElement) => !!size && Math.abs(e.clientWidth - size.width) <= 2 && Math.abs(e.clientHeight - size.height) <= 2;
+    if (viewportKept?.isConnected && (!size || fits(viewportKept))) return viewportKept;
     const hostBox = sr.host.getBoundingClientRect();
-    let e = sr.querySelector('img[src^="blob:"]')?.parentElement ?? null;
-    while (e) {
-      const r = e.getBoundingClientRect();
-      const cs = getComputedStyle(e);
-      if (r.width > hostBox.width * 0.4 && r.height > hostBox.height * 0.4 && /(auto|scroll|hidden)/.test(cs.overflowY)) return e;
-      e = e.parentElement;
+    const seen = new Set<HTMLElement>();
+    let best: HTMLElement | null = null;
+    let bestArea = 0;
+    for (const img of sr.querySelectorAll('img[src^="blob:"]')) {
+      for (let e = img.parentElement; e && !seen.has(e); e = e.parentElement) {
+        seen.add(e);
+        if (!/(auto|scroll|hidden)/.test(getComputedStyle(e).overflowY)) continue;
+        if (fits(e)) return (viewportKept = e);
+        const r = e.getBoundingClientRect();
+        if (r.width > hostBox.width * 0.4 && r.height > hostBox.height * 0.4 && r.width * r.height > bestArea) {
+          best = e;
+          bestArea = r.width * r.height;
+        }
+      }
     }
-    return null;
+    return (viewportKept = best);
   }
   /** The PDF as it is now: with its text changes, and with the viewer's own changes folded in. */
   /** The viewer holds changes of its own (marks, the title…) not yet in the PDF it shows. */
@@ -903,13 +935,13 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
     }
     return pendingBytes ?? new Uint8Array(await readWhole());
   }
-  function piecesOf(pageIndex: number): Promise<TextPiece[]> {
+  function linesOfPage(pageIndex: number): Promise<TextLine[]> {
     let got = pieceCache.get(pageIndex);
     if (!got) {
       got = (async () => {
         const bytes = await bytesNow();
         const r = await runPdfJob({ bytes: bytes.slice().buffer, password, step: { do: 'textList', page: pageIndex } });
-        return r.pieces ?? [];
+        return linesOf(r.pieces ?? []);
       })();
       got.catch(() => pieceCache.delete(pageIndex));
       pieceCache.set(pageIndex, got);
@@ -936,8 +968,31 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
     const mine = body.getBoundingClientRect();
     return { left: v.left - mine.left + q.x, top: v.top - mine.top + q.y, width: q.width, height: q.height };
   }
-  const hitPiece = (pieces: TextPiece[], x: number, y: number) =>
-    pieces.find((p) => x >= p.x - 2 && x <= p.x + p.width + 2 && y >= p.y - 2 && y <= p.y + p.height + 2) ?? null;
+  const hitLine = (lines: TextLine[], x: number, y: number) =>
+    lines.find((l) => x >= l.x - 2 && x <= l.x + l.width + 2 && y >= l.y - 2 && y <= l.y + l.height + 2) ?? null;
+  /** The lines of a page, or a word to the person when they cannot be read (never silence). */
+  async function linesOrSay(pageIndex: number): Promise<TextLine[] | null> {
+    try {
+      return await linesOfPage(pageIndex);
+    } catch (err) {
+      toast(`The words of this page could not be read: ${plainError(err).replace(/^PASSWORD: /, '')}`, undefined, 8000);
+      return null;
+    }
+  }
+  /** A click on a page in Edit text: the line under it opens to be changed, or a new line. */
+  async function editAt(at: { page: number; x: number; y: number }) {
+    const lines = await linesOrSay(at.page);
+    if (!lines || !textMode) return;
+    if (!lines.length && !toldNoWords.has(at.page)) {
+      toldNoWords.add(at.page);
+      toast(`This page has no words Lampnote can change: its text is a picture (a scanned page, say), not letters. A new line can still be added where you click. ${EXACTLY}`, undefined, 12000);
+    }
+    openEditor(at.page, hitLine(lines, at.x, at.y), at);
+  }
+  /** A click that lands on the pages where no page could be told apart: said, not ignored. */
+  function noPageHere() {
+    toast('Lampnote could not tell which page is under the mouse just now. Scroll a little, or close the side panel, and click the words again.', undefined, 7000);
+  }
   /** Esc and Ctrl+Z while Edit text is on, wherever the keyboard is (the pages never take it). */
   function textKeys(e: KeyboardEvent) {
     if (!textMode || editor || !el.isConnected || el.offsetParent === null) return;
@@ -977,7 +1032,7 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       textBar = h(
         'div',
         { class: 'pdf-text-bar', role: 'toolbar', 'aria-label': 'Editing the PDF\'s own text' },
-        h('span', null, h('b', null, 'Edit text'), ' · click words to change them, a blank spot to add a line'),
+        h('span', { title: EXACTLY }, h('b', null, 'Edit text'), ' · click a line to change it, a blank spot to add one'),
         h('button', { class: 'btn small', title: 'Undo the last change to the text (Ctrl+Z)', onclick: () => void undoText() }, 'Undo'),
         h('button', { class: 'btn small primary', title: 'Stop editing the text (Esc)', onclick: () => textModeOn(false) }, 'Done'),
       );
@@ -995,14 +1050,14 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
     commitEditor = null;
     e?.remove();
   }
-  /** Open the box to type in: over a piece (to change it), or at a point (a new line). */
-  function openEditor(page: number, piece: TextPiece | null, at: { x: number; y: number }) {
+  /** Open the box to type in: over a line (to change it), or at a point (a new line). */
+  function openEditor(page: number, line: TextLine | null, at: { x: number; y: number }) {
     closeEditor();
-    const size = piece?.size ?? 12;
-    const place = piece ?? { x: at.x, y: at.y - size * 0.8, width: size * 12, height: size * 1.2 };
+    const size = line?.size ?? 12;
+    const place = line ?? { x: at.x, y: at.y - size * 0.8, width: size * 12, height: size * 1.2 };
     const b = boxOf(page, place);
-    if (!b) return;
-    const input = h('input', { class: 'pdf-text-editor', type: 'text', value: piece?.text ?? '', 'aria-label': piece ? 'The words of this piece of the PDF' : 'A new line on the page', spellcheck: 'true' }) as HTMLInputElement;
+    if (!b) return noPageHere();
+    const input = h('input', { class: 'pdf-text-editor', type: 'text', value: line?.text ?? '', 'aria-label': line ? 'The words of this line of the PDF' : 'A new line on the page', spellcheck: 'true' }) as HTMLInputElement;
     input.style.left = `${b.left - 3}px`;
     input.style.top = `${b.top - 3}px`;
     const least = Math.max(b.width + 60, 160);
@@ -1022,9 +1077,9 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       const text = input.value;
       closeEditor();
       if (!apply) return;
-      if (piece) {
-        if (text === piece.text) return;
-        void changeText(page, text.trim() ? { do: 'set', index: piece.index, text } : { do: 'remove', index: piece.index });
+      if (line) {
+        if (text === line.text) return;
+        void changeText(page, { do: 'line', indexes: line.indexes, text: text.trim() ? text : '' });
       } else if (text.trim()) {
         void changeText(page, { do: 'add', x: at.x, y: at.y, size, text });
       }
@@ -1066,10 +1121,10 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       pendingBytes = r.bytes;
       setChanged(true);
       await reopen();
-      if (r.fellBack) toast("This PDF's font did not have every letter typed: that piece is now in the standard font closest to it (Times, Helvetica or Courier).", undefined, 7000);
+      if (r.fellBack) toast("This PDF's font did not have every letter typed: that line is now in the standard font closest to it (Times, Helvetica or Courier).", undefined, 7000);
     } catch (err) {
       const m = plainError(err).replace(/^LETTERS: /, '').replace(/^PASSWORD: /, '');
-      toast(`The text was not changed: ${m}`, undefined, 9000);
+      toast(`The text was not changed: ${m} ${EXACTLY}`, undefined, 12000);
     } finally {
       clearTimeout(note);
       busy = false;
@@ -1089,7 +1144,7 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
     if (!prev) setChanged(false);
     await reopen();
   }
-  // In Edit text: the mouse shows the pieces of text, a click opens the box to type in.
+  // In Edit text: the mouse shows the lines, a click opens the box to type in.
   host.addEventListener('mousemove', (e) => {
     if (!textMode || editor || busy) return;
     const at = pageAt(e.clientX, e.clientY);
@@ -1098,9 +1153,9 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       hoverBox = null;
       return;
     }
-    void piecesOf(at.page).then((pieces) => {
+    void linesOfPage(at.page).then((lines) => {
       if (!textMode || editor) return;
-      const p = hitPiece(pieces, at.x, at.y);
+      const p = hitLine(lines, at.x, at.y);
       const b = p && boxOf(at.page, p);
       if (!b) {
         hoverBox?.remove();
@@ -1109,12 +1164,14 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       }
       hoverBox ??= body.appendChild(h('div', { class: 'pdf-text-hover' }));
       Object.assign(hoverBox.style, { left: `${b.left - 2}px`, top: `${b.top - 2}px`, width: `${b.width + 4}px`, height: `${b.height + 4}px` });
-    });
+    }, () => {});
   });
+  /** On one of the viewer's controls: a button, a bar, a menu, a list (the Thumbnails panel). */
+  const onControl = (e: Event) =>
+    (e.composedPath?.() ?? []).some((n) => n instanceof HTMLElement && (n.tagName === 'BUTTON' || /^(toolbar|menu|menuitem|listbox|option|tab|dialog)$/.test(n.getAttribute?.('role') ?? '')));
   const onPages = (e: Event) => {
-    const path = e.composedPath?.() ?? [];
     const vp = viewportEl();
-    return !!vp && path.includes(vp) && !path.some((n) => n instanceof HTMLElement && (n.tagName === 'BUTTON' || n.getAttribute?.('role') === 'toolbar'));
+    return !!vp && (e.composedPath?.() ?? []).includes(vp) && !onControl(e);
   };
   for (const kind of ['pointerdown', 'mousedown']) {
     host.addEventListener(
@@ -1130,15 +1187,21 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
   host.addEventListener(
     'click',
     (e) => {
-      if (!textMode || !onPages(e)) return;
+      if (!textMode) return;
+      if (!onPages(e)) {
+        // The pages' area could not be found: the click is not passed on to nothing in silence.
+        if (!viewportEl() && !onControl(e)) noPageHere();
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       if (busy) return;
       // A click away from the box puts in what was typed (as Enter does), and nothing more.
       if (commitEditor) return commitEditor();
       const at = pageAt(e.clientX, e.clientY);
+      // Between two pages there is nothing to change.
       if (!at) return;
-      void piecesOf(at.page).then((pieces) => openEditor(at.page, hitPiece(pieces, at.x, at.y), at));
+      void editAt(at);
     },
     true,
   );
@@ -1277,6 +1340,23 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
         viewerChangedSinceOpen = false;
         pieceCache.clear();
         hideHover();
+        // The panels the person had open (Thumbnails, Contents, Find…) stay open across it.
+        const panels = panelsBefore;
+        panelsBefore = [];
+        if (panels.length) {
+          setTimeout(() => {
+            const shell = v.tryGet?.('shell');
+            const open = new Set((shell?.listOpenSurfaces?.() ?? []).filter((x: any) => x.open !== false).map((x: any) => x.id));
+            for (const p of panels) {
+              if (open.has(p.id)) continue;
+              try {
+                shell?.open?.(p.id, { ...(p.exclusive ? { exclusive: p.exclusive } : {}), ...(p.props ? { props: p.props } : {}) });
+              } catch {
+                /* a panel that cannot open on this document stays closed */
+              }
+            }
+          }, 0);
+        }
         failed = '';
         problem.hidden = true;
         timing.opened = Math.round(performance.now() - t0);
@@ -1654,7 +1734,7 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
             label: 'Edit the text here…',
             run: () => {
               textModeOn(true);
-              void piecesOf(at.page).then((pieces) => openEditor(at.page, hitPiece(pieces, at.x, at.y), at));
+              void editAt(at);
             },
           });
         }

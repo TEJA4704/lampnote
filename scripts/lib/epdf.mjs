@@ -102,11 +102,19 @@ export function epdf(h) {
     },
     /** The names of the viewer's buttons, tabs and menu rows on screen now. */
     shown: () => SR(`const name = ${NAME}; return [...sr.querySelectorAll('button, [role="menuitem"], [role="tab"]')].filter((b) => b.offsetParent).map(name).filter(Boolean)`),
-    /** Where the pages' own viewport starts on the screen. */
+    /**
+     * Where the pages' own viewport is on the screen: of the clipped boxes holding a page picture,
+     * the one the size the stage says its viewport is (the first picture alone is a thumbnail
+     * when the Thumbnails panel is open).
+     */
     origin: () =>
-      SR(`const host = sr.host.getBoundingClientRect(); let e = sr.querySelector('img[src^="blob:"]')?.parentElement;
-          while (e) { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); if (r.width > host.width * 0.4 && r.height > host.height * 0.4 && /(auto|scroll|hidden)/.test(cs.overflowY)) return { x: r.left, y: r.top, w: r.width, h: r.height }; e = e.parentElement; }
-          return null;`),
+      SR(`let size = null; try { size = sr.host.viewer.get('stage').getViewportSize(); } catch {}
+          const host = sr.host.getBoundingClientRect(); const seen = new Set(); let best = null, area = 0;
+          for (const img of sr.querySelectorAll('img[src^="blob:"]')) for (let e = img.parentElement; e && !seen.has(e); e = e.parentElement) {
+            seen.add(e); if (!/(auto|scroll|hidden)/.test(getComputedStyle(e).overflowY)) continue; const r = e.getBoundingClientRect();
+            if (size && Math.abs(e.clientWidth - size.width) <= 2 && Math.abs(e.clientHeight - size.height) <= 2) return { x: r.left, y: r.top, w: r.width, h: r.height };
+            if (r.width > host.width * 0.4 && r.height > host.height * 0.4 && r.width * r.height > area) { best = r; area = r.width * r.height; } }
+          return best && { x: best.left, y: best.top, w: best.width, h: best.height };`),
     /** Where a page rectangle (PDF points from the page's top-left) is on the screen. */
     async onScreen(pageIndex, rect) {
       const o = await api.origin();

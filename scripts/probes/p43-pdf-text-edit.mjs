@@ -6,6 +6,12 @@
 // with the changes added to its end, and a mark and a changed title made before the text kept
 // too. A turned page (the new line where it was clicked) and a PDF locked with a password (it
 // stays locked).
+//
+// 4 Dec 2026, after the owner's report on his own book ("edit is not working"): with the
+// Thumbnails panel open Edit text did nothing at all, and a book that places every letter apart
+// (a hand-written look) gave single letters to edit. Now: a line written letter by letter, each
+// leaning a little, is changed as one line, with the panel open; a page with no words of its own
+// (a scan) says so; a refusal says what Edit text can do and what a full PDF editor is for.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,8 +30,50 @@ const original = pdf({
   rotate: [0, 90],
 });
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lampnote-textedit-'));
+/** A PDF written object by object (latin1), for what the fixtures do not make. */
+function rawPdf(objects) {
+  let out = '%PDF-1.7\n';
+  const offsets = {};
+  const size = Math.max(...Object.keys(objects).map(Number)) + 1;
+  for (const [n, body] of Object.entries(objects)) {
+    offsets[n] = Buffer.byteLength(out, 'latin1');
+    out += `${n} 0 obj\n${body}\nendobj\n`;
+  }
+  const xref = Buffer.byteLength(out, 'latin1');
+  out += `xref\n0 ${size}\n0000000000 65535 f \n`;
+  for (let n = 1; n < size; n++) out += `${String(offsets[n] ?? 0).padStart(10, '0')} 00000 ${offsets[n] !== undefined ? 'n' : 'f'} \n`;
+  out += `trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
+const stream = (dict, body) => `<< ${dict} /Length ${Buffer.byteLength(body, 'latin1')} >>\nstream\n${body}\nendstream`;
+// "Hello world" written letter by letter, each letter leaning up to 3 degrees and a little up or
+// down (as a hand-written book is made), then a plain line; a second page that is only a picture.
+// (Each letter where Helvetica's own widths put it, in thousandths of the size.)
+const WIDTHS = { H: 722, e: 556, l: 222, o: 556, ' ': 278, w: 722, r: 333, d: 556 };
+let along = 72;
+const leaning = [...'Hello world']
+  .map((ch, i) => {
+    const x = along;
+    along += (WIDTHS[ch] * 18) / 1000;
+    if (ch === ' ') return '';
+    const a = (((i % 3) - 1) * 3 * Math.PI) / 180;
+    const [c, sn] = [Math.cos(a), Math.sin(a)].map((v) => Number(v.toFixed(4)));
+    return `BT /F1 18 Tf ${c} ${sn} ${-sn} ${c} ${x.toFixed(2)} ${700 + (i % 2 ? 0.8 : -0.6)} Tm (${ch}) Tj ET`;
+  })
+  .filter(Boolean)
+  .join('\n');
+const letters = rawPdf({
+  1: '<< /Type /Catalog /Pages 2 0 R >>',
+  2: '<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>',
+  3: '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+  4: stream('', `${leaning}\nBT /F1 14 Tf 72 650 Td (A plain line below) Tj ET`),
+  5: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  6: '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im 8 0 R >> >> /Contents 7 0 R >>',
+  7: stream('', 'q 400 0 0 500 100 150 cm /Im Do Q'),
+  8: stream('/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8', '\x40\x80\xc0\x60'),
+});
 const lockedBytes = lockedPdf(pdf({ pages: [['Locked words here', 'second locked line']] }), PASS, tmp);
-const files = { 'doc.pdf': original, 'marks.pdf': pdf({ pages: [['Marked page text', 'another line']] }), ...(lockedBytes ? { 'locked.pdf': lockedBytes } : {}) };
+const files = { 'doc.pdf': original, 'letters.pdf': letters, 'marks.pdf': pdf({ pages: [['Marked page text', 'another line']] }), ...(lockedBytes ? { 'locked.pdf': lockedBytes } : {}) };
 const h = await launch({ files, open: 'doc.pdf', scale: 1.25, settings: { autosave: false, sidebar: false } });
 const E = epdf(h);
 const { L, V, until } = E;
@@ -120,6 +168,7 @@ try {
   await until(async () => (await toasts()).some((t) => /not changed/.test(t)), 8000);
   const refusal = (await toasts()).find((t) => /not changed/.test(t)) ?? '';
   r.note('letters of another alphabet the font cannot draw: refused, in plain words, naming them', /not changed/.test(refusal) && /letters/.test(refusal) && /త|అ/.test(refusal), refusal.slice(0, 220));
+  r.note('…and it says what Edit text can do, and that a full PDF editor is for more', /only where it can do so exactly/.test(refusal) && /full PDF editor/.test(refusal));
   r.note('…and the words stay as they were', (await has('Second')) && (await E.dirty()));
 
   // ================= Undo: Ctrl+Z (the keyboard is not in a box) and the bar's button
@@ -244,6 +293,43 @@ try {
     const withPw = await pdfInfo(lSaved, PASS);
     r.note('a PDF locked with a password: the words changed, added to its end, and it is still locked', keeps(lockedBytes, lSaved) && !!open.error && /Locked but changed/.test(withPw.pages?.[0]?.text ?? ''), { open: open.error ? 'locked' : 'OPEN', text: withPw.pages?.[0]?.text ?? withPw.error });
   }
+
+  // ================= letters placed one by one, with the Thumbnails panel open; a page of no words
+  await h.open('letters.pdf');
+  await settled();
+  const lettersBefore = fileNow('letters.pdf');
+  await E.click('Thumbnails');
+  await wait(900);
+  await E.click('Edit');
+  await E.click('Edit text');
+  await until(bar, 3000);
+  const opened = await clickWord('Hello');
+  r.note('with the Thumbnails panel open, a click on a line written letter by letter opens the whole line', opened === '' && (await editor()) === 'Hello world', opened || (await editor()));
+  await typeIn('Hello Lampnote');
+  r.note('…changed as one line: the new words on the page', await shows('Lampnote'));
+  await clearToasts();
+  // (After a change the PDF is read again and the view goes back to its place a moment later:
+  // page 2 is asked for until it is the page shown.)
+  await until(async () => {
+    await V(`v.get('stage').goToPage(1, { behavior: 'instant' }); return true`);
+    await wait(400);
+    return /^Page 2 /.test(await E.status());
+  }, 8000, 300);
+  let blank = null;
+  await until(async () => !!(blank = await E.onScreen(1, { x: 300, y: 300, width: 1, height: 1 })), 5000);
+  await h.page.mouse.click(blank.x, blank.y);
+  await until(async () => (await toasts()).some((t) => /no words Lampnote can change/.test(t)), 5000);
+  r.note('a click on a page with no words of its own (a picture of text): it says so, in plain words', (await toasts()).some((t) => /no words Lampnote can change/.test(t) && /scanned/.test(t)), (await toasts()).slice(-1)[0]?.slice(0, 160));
+  r.note('…and a new line can still be added there', (await editor()) === '');
+  await h.page.keyboard.press('Escape');
+  await wait(300);
+  await h.page.keyboard.press('Escape');
+  await until(async () => !(await bar()), 3000);
+  await L(() => void window.__lampnote.run('file.save'));
+  await until(async () => !(await E.dirty()), 15000);
+  const lSaved2 = fileNow('letters.pdf');
+  const lInfo = await pdfInfo(lSaved2);
+  r.note('…saved: the line as one, the rest as it was, added to the end', keeps(lettersBefore, lSaved2) && /Hello Lampnote/.test(lInfo.pages?.[0]?.text ?? '') && !/Hello world/.test(lInfo.pages?.[0]?.text ?? '') && /A plain line below/.test(lInfo.pages?.[0]?.text ?? ''), lInfo.pages?.[0]?.text);
 
   r.note('no errors in the window', h.errors.length === 0, h.errors.slice(0, 4));
 } catch (err) {

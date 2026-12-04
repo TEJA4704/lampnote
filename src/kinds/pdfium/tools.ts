@@ -21,6 +21,12 @@ export interface TextPiece {
 export type TextChange =
   | { do: 'set'; index: number; text: string }
   | { do: 'remove'; index: number }
+  /**
+   * A whole line, made of one or many pieces (a PDF may write each letter apart, for a
+   * hand-written look): its words become `text`, written straight from its first piece on the
+   * line's middle baseline, and the other pieces go. Empty `text` removes the line.
+   */
+  | { do: 'line'; indexes: number[]; text: string }
   /** A new line: its left end on the baseline at (x, y), page space as above. */
   | { do: 'add'; x: number; y: number; size: number; text: string };
 

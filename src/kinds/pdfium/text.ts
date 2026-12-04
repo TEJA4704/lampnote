@@ -1,5 +1,6 @@
 // The PDF's own text, by PDFium (the module `mod` of EmbedPDF's PDFium build): the pieces of a
-// page listed, their words changed, a piece removed, a new line added. Used by the PDF worker
+// page listed, their words changed (a piece, or a whole line of pieces), a piece removed, a new
+// line added. Used by the PDF worker
 // (./worker.ts); kept apart so that it can be checked in Node with the same PDFium.
 import type { TextChange, TextPiece } from './tools';
 
@@ -19,6 +20,9 @@ function memory(mod: any) {
     take,
     floats: (n: number) => take(4 * n),
     float: (p: number, i = 0) => m.HEAPF32[(p >> 2) + i] as number,
+    setFloat: (p: number, i: number, v: number) => {
+      m.HEAPF32[(p >> 2) + i] = v;
+    },
     uint: (p: number) => m.HEAPU32[p >> 2] as number,
     /** Words as PDFium takes them: UTF-16, ending in a zero. */
     wide(text: string) {
@@ -146,16 +150,63 @@ export function editText(mod: any, docPtr: number, pageIndex: number, changes: T
     const objs = new Map<number, number>();
     for (const c of changes) {
       if (c.do === 'add') continue;
-      const obj = mod.FPDFPage_GetObject(page, c.index);
-      if (!obj || mod.FPDFPageObj_GetType(obj) !== TEXT_OBJECT) throw new Error('That text is no longer where it was. Read the page again and try once more.');
-      objs.set(c.index, obj);
+      for (const index of c.do === 'line' ? c.indexes : [c.index]) {
+        const obj = mod.FPDFPage_GetObject(page, index);
+        if (!obj || mod.FPDFPageObj_GetType(obj) !== TEXT_OBJECT) throw new Error('That text is no longer where it was. Read the page again and try once more.');
+        objs.set(index, obj);
+      }
     }
     const remove = (obj: number) => {
       if (mod.FPDFPage_RemoveObject(page, obj)) mod.FPDFPageObj_Destroy(obj);
     };
+    const m6 = mem.floats(6);
+    const matrixOf = (obj: number): number[] | null => (mod.FPDFPageObj_GetMatrix(obj, m6) ? [0, 1, 2, 3, 4, 5].map((i) => mem.float(m6, i)) : null);
+    /**
+     * A line whose letters each lean or sit a little apart (a hand-written look) is written as
+     * one piece: straight along its direction (rounded to a quarter turn when within 10 degrees
+     * of one), on the middle of its letters' baselines, from where its first letter starts.
+     */
+    const straighten = (first: number, all: number[]) => {
+      const fm = matrixOf(first);
+      if (!fm) return;
+      const [a, b, c, d, e, f] = fm;
+      const sx = Math.hypot(a, b);
+      const sy = Math.hypot(c, d);
+      if (!sx || !sy) return;
+      let angle = Math.atan2(b, a);
+      const quarter = Math.round(angle / (Math.PI / 2)) * (Math.PI / 2);
+      if (Math.abs(angle - quarter) <= (10 * Math.PI) / 180) angle = quarter;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      // Across the line: how far each letter's start sits; the middle one is the line's baseline.
+      const across = (x: number, y: number) => -sin * x + cos * y;
+      const offsets = all
+        .map((o) => matrixOf(o))
+        .filter((om): om is number[] => !!om)
+        .map((om) => across(om[4], om[5]))
+        .sort((p, q) => p - q);
+      const middle = offsets.length ? offsets[Math.floor(offsets.length / 2)] : across(e, f);
+      const shift = middle - across(e, f);
+      const values = [sx * cos, sx * sin, -sy * sin, sy * cos, e - sin * shift, f + cos * shift];
+      values.forEach((v, i) => mem.setFloat(m6, i, v));
+      mod.FPDFPageObj_SetMatrix(first, m6);
+    };
     for (const c of changes) {
       if (c.do === 'remove') {
         remove(objs.get(c.index)!);
+        continue;
+      }
+      if (c.do === 'line') {
+        const all = c.indexes.map((i) => objs.get(i)!);
+        if (!c.text.trim()) {
+          all.forEach(remove);
+          continue;
+        }
+        if (all.length > 1) straighten(all[0], all);
+        // The first piece takes the line's words (below, as one piece's words do); the others go
+        // once that has worked.
+        fellBack += setWords(all[0], c.indexes[0], c.text);
+        all.slice(1).forEach(remove);
         continue;
       }
       if (c.do === 'add') {
@@ -180,17 +231,22 @@ export function editText(mod: any, docPtr: number, pageIndex: number, changes: T
         }
         continue;
       }
-      // New words in the piece's own font; read back, and when its font lacks a letter (a font
-      // in a PDF often carries only the letters it used), the closest standard font instead, at
-      // the same place, size and colour.
-      const obj = objs.get(c.index)!;
-      const want = c.text;
+      fellBack += setWords(objs.get(c.index)!, c.index, c.text);
+    }
+    if (!mod.FPDFPage_GenerateContent(page)) throw new Error('The page could not be written again.');
+    return { fellBack };
+
+    /**
+     * New words in a piece's own font; read back, and when its font lacks a letter (a font in a
+     * PDF often carries only the letters it used), the closest standard font instead, at the
+     * same place, size and colour. 1 when the standard font stood in, else 0.
+     */
+    function setWords(obj: number, index: number, want: string): number {
       if (!mod.FPDFText_SetText(obj, mem.wide(want))) throw new Error('The text could not be changed.');
       const check = mod.FPDFText_LoadPage(page);
       const got = check ? textOf(mod, mem, obj, check) : '';
       if (check) mod.FPDFText_ClosePage(check);
-      if (got.replace(/\s+/g, ' ').trim() === want.replace(/\s+/g, ' ').trim()) continue;
-      fellBack++;
+      if (got.replace(/\s+/g, ' ').trim() === want.replace(/\s+/g, ' ').trim()) return 0;
       const f = fontOf(mod, mem, obj);
       const size = mem.floats(1);
       const m = mem.floats(6);
@@ -203,7 +259,7 @@ export function editText(mod: any, docPtr: number, pageIndex: number, changes: T
       if (hasMatrix) mod.FPDFPageObj_SetMatrix(fresh, m);
       if (hasColour) mod.FPDFPageObj_SetFillColor(fresh, mem.uint(rgba), mem.uint(rgba + 4), mem.uint(rgba + 8), mem.uint(rgba + 12));
       else mod.FPDFPageObj_SetFillColor(fresh, 0, 0, 0, 255);
-      mod.FPDFPage_InsertObjectAtIndex(page, fresh, c.index);
+      mod.FPDFPage_InsertObjectAtIndex(page, fresh, index);
       remove(obj);
       // The standard fonts write the Western letters only: anything else would come out as
       // wrong letters. Nothing is written then, and the person is told.
@@ -214,9 +270,8 @@ export function editText(mod: any, docPtr: number, pageIndex: number, changes: T
         const odd = [...new Set([...want].filter((ch) => !/\s/.test(ch) &&!written.includes(ch)))].join(' ');
         throw new Error(`LETTERS: this PDF's font does not have ${odd ? `the letters ${odd}` : 'some of these letters'}, and the standard fonts that stand in for it have only the Western ones. Nothing was changed.`);
       }
+      return 1;
     }
-    if (!mod.FPDFPage_GenerateContent(page)) throw new Error('The page could not be written again.');
-    return { fellBack };
   } finally {
     mod.FPDF_ClosePage(page);
     mem.free();
