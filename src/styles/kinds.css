@@ -309,11 +309,13 @@
 .tv-row.odd .tv-num {
   background: color-mix(in srgb, var(--surface) 55%, var(--bg));
 }
+/* The row under the pointer and the row in hand: a quiet grey of the text's own colour (an accent
+   tint read as a warning on themes whose accent is warm). The cell in hand keeps its accent line. */
 .tv-row:hover {
-  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  background: color-mix(in srgb, var(--text) 3%, transparent);
 }
 .tv-row.here {
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  background: color-mix(in srgb, var(--text) 5.5%, transparent);
 }
 .tv-row.here .tv-num {
   color: var(--accent);

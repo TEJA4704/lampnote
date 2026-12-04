@@ -46,6 +46,8 @@ export function toast(message: string, action?: { label: string; run(): void }, 
 
 export interface PaletteItem {
   label: string;
+  /** Shown before the label in a quieter colour ("AI", "Edit"…), and searched. */
+  group?: string;
   hint?: string;
   icon?: string;
   /** Extra text that is searched but not shown. */
@@ -169,6 +171,7 @@ export function openPalette(opts: PaletteOptions) {
           onclick: () => choose(i),
         },
         s.item.icon ? icon(s.item.icon, 15) : null,
+        s.item.group ? h('span', { class: 'palette-group' }, s.item.group) : null,
         h('span', { class: 'label' }, highlight(s.item.label, s.marks)),
         s.item.hint ? h('span', { class: 'hint' }, s.item.hint) : null,
       );
@@ -195,7 +198,7 @@ export function openPalette(opts: PaletteOptions) {
       const scored: { item: PaletteItem; marks: number[]; score: number }[] = [];
       for (const item of source) {
         const a = fuzzyScore(q, item.label);
-        const b = item.search || item.hint ? fuzzyScore(q, (item.search ?? '') + ' ' + (item.hint ?? '')) : null;
+        const b = item.search || item.hint || item.group ? fuzzyScore(q, (item.group ?? '') + ' ' + (item.search ?? '') + ' ' + (item.hint ?? '')) : null;
         if (a) scored.push({ item, marks: a.marks, score: a.score + 50 });
         else if (b) scored.push({ item, marks: [], score: b.score });
       }

@@ -125,7 +125,7 @@ textarea {
   align-items: flex-end;
   gap: 2px;
   flex: none;
-  height: 37px;
+  height: 34px;
   min-width: 0;
   padding: 0 6px 0 10px;
   border-bottom: 1px solid var(--border);
@@ -169,7 +169,7 @@ textarea {
   flex: 0 0 auto;
   min-width: 104px;
   max-width: 230px;
-  height: 31px;
+  height: 29px;
   padding: 0 5px 0 11px;
   border-radius: 8px 8px 0 0;
   color: var(--muted);
@@ -328,14 +328,50 @@ textarea {
 .app.no-sidebar .resizer.left {
   display: none;
 }
-.side-tabs {
+/* The rail of the sidebar's sections, down the left edge. */
+.rail {
+  flex: none;
+  width: 44px;
   display: flex;
-  gap: 1px;
-  padding: 8px 8px 4px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 0;
+  background: var(--surface);
+  border-right: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 }
-.side-tabs .icon-btn {
-  width: 27px;
+.rail .icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  color: var(--muted);
+  position: relative;
+}
+.rail .icon-btn:hover {
+  color: var(--text);
+}
+.rail .icon-btn.on {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+/* The section shown: a short line on the rail's edge beside it. */
+.rail .icon-btn.on::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 9px;
+  bottom: 9px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.side-head {
+  padding: 12px 14px 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 .side-content {
   flex: 1;
@@ -1967,4 +2003,119 @@ body.printing .print-root {
   35% {
     opacity: 1;
   }
+}
+
+/* Settings → Look → Icons: the pack, a row of its icons, who made it, and adding or removing one. */
+.pack-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pack-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.pack-top select {
+  max-width: 240px;
+}
+.pack-preview {
+  display: flex;
+  gap: 10px;
+  color: var(--text);
+  opacity: 0.85;
+}
+.pack-info {
+  color: var(--muted);
+  font-size: 12px;
+}
+.pack-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pack-actions [hidden] {
+  display: none;
+}
+html.reading-full .rail {
+  display: none;
+}
+
+/* A quiet status bar (4 Dec 2026): what a person needs (words, reading time, the page, Saved)
+   always; the file's details (kind, line and column, line endings, encoding, zoom at 100%) while
+   the pointer is on the bar, or always with Settings → File details in the status bar. */
+.status .status-tech {
+  display: none;
+}
+.status:hover .status-tech,
+.status:focus-within .status-tech,
+.app.status-details .status .status-tech {
+  display: inline;
+  animation: lp-fade-in 160ms ease-out;
+}
+@keyframes lp-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* The view switch on the tab row, at the right, in its middle. */
+.tabbar .seg {
+  align-self: center;
+  margin-right: 4px;
+}
+
+/* The command palette: a command's group before its name, quieter. */
+.palette-group {
+  flex: none;
+  min-width: 54px;
+  margin-right: 6px;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+/* Settings: its sections listed on the left (the one in view marked), a search above them. */
+.settings-layout {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.settings-nav {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 2px;
+}
+.settings-find {
+  margin-bottom: 8px;
+}
+.settings-link {
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: 13px var(--font-ui);
+  padding: 6px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.settings-link:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.settings-link.on {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.settings-content.nothing-found::after {
+  content: 'No setting has these words.';
+  color: var(--muted);
+  font-size: 13px;
 }

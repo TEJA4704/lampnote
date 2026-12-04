@@ -1000,6 +1000,60 @@ const api = {
     }
     return out;
   },
+  // Icon packs (Settings → Look → Icons): JSON files of path data in the data folder's
+  // icon-packs folder. Here a file is only fetched, size-checked and read as JSON; the page checks
+  // every drawing before it uses one (src/ui/icons.ts, checkPack).
+  async listIconPacks() {
+    const dir = path.join(userData(), 'icon-packs');
+    const out = [];
+    try {
+      for (const f of await fsp.readdir(dir)) {
+        if (!/\.json$/i.test(f)) continue;
+        const full = path.join(dir, f);
+        if ((await fsp.stat(full)).size > ICON_PACK_MAX) continue;
+        out.push({ id: f.replace(/\.json$/i, ''), json: await fsp.readFile(full, 'utf8') });
+      }
+    } catch {
+      /* no icon-packs folder yet */
+    }
+    return out;
+  },
+  async installIconPackFile() {
+    const r = await dialog.showOpenDialog(win, { title: 'Add an icon pack', filters: [{ name: 'Lampnote icon pack', extensions: ['json'] }], properties: ['openFile'] });
+    if (r.canceled || !r.filePaths?.length) return { canceled: true };
+    try {
+      const st = await fsp.stat(r.filePaths[0]);
+      if (st.size > ICON_PACK_MAX) return { error: 'That file is too large to be an icon pack (over 2 MB).' };
+      return await keepIconPack(await fsp.readFile(r.filePaths[0], 'utf8'));
+    } catch (err) {
+      return { error: 'The file could not be read: ' + (err?.message ?? err) };
+    }
+  },
+  async installIconPackUrl(url) {
+    let address = String(url ?? '').trim();
+    // A GitHub page of a file is read as the file itself.
+    const gh = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/blob\/(.+)$/.exec(address);
+    if (gh) address = `https://raw.githubusercontent.com/${gh[1]}/${gh[2]}/${gh[3]}`;
+    if (!/^https:\/\/[^\s]+$/i.test(address)) return { error: 'The address must start with https://.' };
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), 20000);
+    try {
+      const res = await fetch(address, { signal: stop.signal, redirect: 'follow' });
+      if (!res.ok) return { error: `The address answered ${res.status}: no icon pack there.` };
+      if (Number(res.headers.get('content-length') ?? 0) > ICON_PACK_MAX) return { error: 'That file is too large to be an icon pack (over 2 MB).' };
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length > ICON_PACK_MAX) return { error: 'That file is too large to be an icon pack (over 2 MB).' };
+      return await keepIconPack(buf.toString('utf8'));
+    } catch (err) {
+      return { error: stop.signal.aborted ? 'The address did not answer in 20 seconds.' : 'The pack could not be fetched: ' + (err?.message ?? err) };
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+  async removeIconPack(id) {
+    if (!/^[a-z0-9-]{1,60}$/.test(String(id))) return;
+    await fsp.rm(path.join(userData(), 'icon-packs', `${id}.json`), { force: true });
+  },
   async listThemes() {
     const dir = path.join(userData(), 'themes');
     const out = [];
@@ -1013,6 +1067,27 @@ const api = {
     return out;
   },
 };
+
+// ---------------------------------------------------------------- icon packs
+const ICON_PACK_MAX = 2 * 1024 * 1024;
+/** A pack's text, if it reads as one: kept in the icon-packs folder under a name made from its own. */
+async function keepIconPack(text) {
+  let obj;
+  try {
+    obj = JSON.parse(text);
+  } catch {
+    return { error: 'It is not an icon pack (not JSON).' };
+  }
+  if (!obj || obj['lampnote-icon-pack'] !== 1 || typeof obj.name !== 'string' || !obj.icons || typeof obj.icons !== 'object') {
+    return { error: 'It is not a Lampnote icon pack ("lampnote-icon-pack": 1, a name and icons are needed).' };
+  }
+  const id = obj.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'pack';
+  if (id === 'lucide') return { error: 'Lucide is built in; this pack needs a name of its own.' };
+  const dir = path.join(userData(), 'icon-packs');
+  await fsp.mkdir(dir, { recursive: true });
+  await fsp.writeFile(path.join(dir, `${id}.json`), text, 'utf8');
+  return { id, json: text };
+}
 
 // ---------------------------------------------------------------- app
 

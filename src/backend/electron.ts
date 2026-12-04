@@ -29,6 +29,7 @@ export function createElectronBackend(): Backend {
     'largeClearView', 'largeStats', 'largeJob', 'largeCancelJob', 'largeSave', 'largeRefresh', 'largeClose',
     'readerOpen', 'readBytes', 'readerSiblings', 'sevenOpen', 'sevenRead', 'sevenClose',
     'pdfAppend', 'pdfWriteNew', 'pdfGoBack', 'pickPdf', 'pdfRangeUrl', 'saveBytesAs',
+    'listIconPacks', 'installIconPackFile', 'installIconPackUrl', 'removeIconPack',
   ];
   const api: any = { kind: 'electron' };
   for (const m of methods) api[m] = call(m);

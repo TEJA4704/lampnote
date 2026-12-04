@@ -398,6 +398,16 @@ export function createWebBackend(): Backend {
     async listThemes() {
       return [];
     },
+    async listIconPacks() {
+      return [];
+    },
+    async installIconPackFile() {
+      return { error: 'Icon packs are added in the desktop app.' };
+    },
+    async installIconPackUrl() {
+      return { error: 'Icon packs are added in the desktop app.' };
+    },
+    async removeIconPack() {},
   };
 
   // Test hook: pretend another program (such as an AI agent) changed a file.

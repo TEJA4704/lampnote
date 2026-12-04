@@ -5,7 +5,8 @@ import { backend, type AiProviderInfo } from '../backend/api';
 import { register } from '../app/commands';
 import { defaults, runtime, setSetting, settings, type Settings } from '../app/settings';
 import { h, icon } from './dom';
-import { openModal, toast } from './overlays';
+import { openModal, promptDialog, toast } from './overlays';
+import { addPack, listPacks, removePack } from './iconPacks';
 import { applyTheme } from './shell';
 import { THEMES } from '../app/themes';
 import { ZOOM_STEPS } from './zoom';
@@ -19,7 +20,7 @@ export function setCustomThemes(list: { name: string; dark: boolean }[]) {
 
 function openSettings(section?: string) {
   const m = openModal('Settings', { wide: true });
-  m.box.style.width = 'min(760px, 94vw)';
+  m.box.style.width = 'min(940px, 94vw)';
   const body = m.body;
 
   const sectionEl = (title: string, id: string) => {
@@ -95,11 +96,58 @@ function openSettings(section?: string) {
   ]) as HTMLSelectElement;
   appearance.addEventListener('change', () => setTimeout(drawCards, 0));
   row('Light or dark', appearance, 'With "Follow Windows", your last light theme and last dark theme are used.');
+  // The icons: Lucide (built in) or a pack from the data folder's icon-packs folder.
+  const packSel = h('select', { class: 'field', 'aria-label': 'Icon pack' }) as HTMLSelectElement;
+  const packInfo = h('div', { class: 'pack-info' });
+  const preview = h('div', { class: 'pack-preview', 'aria-hidden': 'true' });
+  const removeBtn = h('button', { class: 'btn small', onclick: async () => (await removePack(packSel.value), drawPacks()) }, 'Remove this pack');
+  const drawPacks = async () => {
+    const packs = await listPacks();
+    packSel.textContent = '';
+    for (const p of packs) packSel.append(h('option', { value: p.id, selected: settings.iconPack === p.id, disabled: !!p.problem }, p.id === 'lucide' ? 'Lucide (built in)' : p.problem ? `${p.name} (cannot be used)` : p.name));
+    const cur = packs.find((p) => p.id === settings.iconPack) ?? packs[0];
+    packInfo.textContent = [cur.author, cur.license ? `${cur.license} licence` : '', cur.id !== 'lucide' && cur.count ? `${cur.count} icons, the rest drawn by Lucide` : ''].filter(Boolean).join(' · ');
+    removeBtn.hidden = cur.id === 'lucide';
+    preview.replaceChildren(...['folder', 'search', 'settings', 'highlighter', 'pencilLine', 'type', 'comment', 'image', 'signature', 'zoomIn', 'undo', 'trash'].map((n) => icon(n, 18)));
+  };
+  packSel.onchange = () => {
+    setSetting('iconPack', packSel.value);
+    setTimeout(drawPacks, 60);
+  };
+  void drawPacks();
+  row(
+    'Icons',
+    h(
+      'div',
+      { class: 'pack-row' },
+      h('div', { class: 'pack-top' }, packSel, preview),
+      packInfo,
+      h(
+        'div',
+        { class: 'pack-actions' },
+        h('button', { class: 'btn small', onclick: async () => ((await addPack('file')) && drawPacks()) }, 'Add from a file…'),
+        h(
+          'button',
+          {
+            class: 'btn small',
+            onclick: async () => {
+              const url = await promptDialog('Add an icon pack from a link', 'The address of a Lampnote icon pack (.json), for example a file on GitHub', '');
+              if (url && url.trim()) (await addPack({ url: url.trim() })) && drawPacks();
+            },
+          },
+          'Add from a link…',
+        ),
+        removeBtn,
+      ),
+    ),
+    "One family of icons for the whole app, the PDF bar included. A pack is a file of drawings only; how to make one is in docs/ICON_PACKS.md in Lampnote's repository.",
+  );
   const zoomSel = h('select', { class: 'field' });
   for (const z of [...new Set([...ZOOM_STEPS, settings.zoom])].sort((a, b) => a - b)) zoomSel.append(h('option', { value: String(z), selected: settings.zoom === z }, z + '%'));
   zoomSel.onchange = () => setSetting('zoom', parseInt(zoomSel.value, 10));
   row('Zoom', zoomSel, 'Makes everything larger or smaller. 100% is the size Windows asks for on this screen. Also Ctrl+Shift+= and Ctrl+Shift+-, or Ctrl + mouse wheel.');
   row('Text size', slider('fontSize', 13, 24, 1, (v) => v + ' px'), 'The size of the document text only.');
+  row('File details in the status bar', toggle('statusDetails'), 'The kind of file, line and column, line endings, encoding and zoom. Off: they show while the pointer is on the status bar.');
   row('Line height', slider('lineHeight', 1.3, 2.1, 0.05, (v) => v.toFixed(2)));
   row(
     'Text width',
@@ -347,8 +395,59 @@ function openSettings(section?: string) {
   css.addEventListener('keydown', (e) => e.stopPropagation());
   body.append(css, h('div', { class: 'help', style: { color: 'var(--faint)', fontSize: '12px', marginTop: '6px' } }, 'Themes are plain CSS. Whole theme files can be placed in the app\'s "themes" folder.'));
 
+  // ----- the sections listed on the left, and a search over every setting -----
+  const content = h('div', { class: 'settings-content' });
+  content.append(...[...body.childNodes]);
+  const sections = [...content.querySelectorAll<HTMLElement>('.form-section')];
+  const find = h('input', { type: 'search', class: 'field settings-find', placeholder: 'Find a setting', 'aria-label': 'Find a setting', spellcheck: false }) as HTMLInputElement;
+  const links = sections.map((s) => h('button', { class: 'settings-link', onclick: () => s.scrollIntoView({ block: 'start', behavior: 'smooth' }) }, s.textContent ?? ''));
+  const nav = h('nav', { class: 'settings-nav', 'aria-label': 'Sections of the settings' }, find, ...links);
+  body.classList.add('settings-layout');
+  body.append(nav, content);
+  // The section in view is marked in the list.
+  const mark = () => {
+    const top = body.getBoundingClientRect().top + 40;
+    let at = 0;
+    sections.forEach((s, i) => s.getBoundingClientRect().top <= top && (at = i));
+    links.forEach((l, i) => l.classList.toggle('on', i === at));
+  };
+  body.addEventListener('scroll', mark, { passive: true });
+  setTimeout(mark, 0);
+  // A search shows the settings whose name or help has the words, and their sections' titles.
+  find.addEventListener('input', () => {
+    const q = find.value.trim().toLowerCase();
+    let section: HTMLElement | null = null;
+    let any = false;
+    const shown = new Set<HTMLElement>();
+    for (const el of [...content.children] as HTMLElement[]) {
+      if (el.classList.contains('form-section')) {
+        section = el;
+        continue;
+      }
+      const hit = !q || (el.textContent ?? '').toLowerCase().includes(q);
+      el.style.display = hit ? '' : 'none';
+      if (hit && section) shown.add(section);
+      any ||= hit;
+    }
+    for (const s of sections) s.style.display = !q || shown.has(s) ? '' : 'none';
+    links.forEach((l, i) => (l.style.display = !q || shown.has(sections[i]) ? '' : 'none'));
+    content.classList.toggle('nothing-found', !any);
+  });
+  // The keys are the search's (not the app's shortcuts), but Esc: it empties the search, and
+  // with nothing typed it closes Settings as everywhere (it was kept here, and Settings stayed).
+  find.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (!find.value) return;
+      find.value = '';
+      find.dispatchEvent(new Event('input'));
+      e.preventDefault();
+    }
+    e.stopPropagation();
+  });
+
   m.foot.append(h('button', { class: 'btn primary', onclick: () => m.close() }, 'Done'));
   if (section) setTimeout(() => document.getElementById('set-' + section)?.scrollIntoView({ block: 'start' }), 30);
+  else setTimeout(() => find.focus(), 30);
 }
 
 export function registerSettings() {

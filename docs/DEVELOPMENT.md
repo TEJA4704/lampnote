@@ -331,6 +331,18 @@ Things to know before touching it:
 - **Not in the second view** (side by side, read-only).
 - `p43-pdf-text-edit` (33 checks) does all of it with the real mouse and keyboard, then reads the saved file with a fresh PDFium; since 4 Dec also a line written letter by letter with the Thumbnails panel open, and a page that is only a picture.
 
+## The calm UI (5 December 2026)
+
+The owner's design brief and decisions are in [UI_DESIGN_PROPOSAL.md](UI_DESIGN_PROPOSAL.md); what was built:
+
+- **Icons** come from `src/ui/icons.ts`: Lampnote's names (`LUCIDE`, plus two drawings of our own in `OWN`), each as path data; `icon()` in `dom.ts` asks it. The PDF viewer's icon names map to ours in `VIEWER_ICONS`; `viewerIcons()` is given to the viewer, which is made again (`lookKey`, with the page colours) on `icons:changed`, emitted only once a new pack is in use (the setting changes first, the pack loads after: listening to the setting made the viewer again too early, with the old icons, found by `p45`).
+- **Icon packs** (`src/ui/iconPacks.ts`, main process `listIconPacks`, `installIconPackFile`, `installIconPackUrl`, `removeIconPack`): files in the data folder's `icon-packs` folder; `checkPack` keeps a pack only if every drawing is path data. Pack makers: [ICON_PACKS.md](ICON_PACKS.md).
+- **The rail** replaces the row of sidebar icons (`.rail` in `shell.ts`); `FOLDER_ONLY` sections are left off without a folder.
+- **The status bar**: spans with `status-tech` show only on hover (or with `statusDetails`). p0 hovers the bar before clicking the zoom.
+- **Settings**: the section list and the search are built after the sections (`settings-layout`); the search box is the dialog's first field now.
+- **The palette** keeps `recentCommands` (six, latest first).
+- **Found by the full run after it:** Esc did not close Settings once its search box had the keyboard (it now empties the search, then closes); and **a book lost its place when its room changed size** (the window resized, the sidebar shown or folded): Foliate.js went back to the chapter's start, and its own CFI address could not bring it back in the new layout. The book view keeps the reader's own `place` (moves made by a resize are not counted) and, when a resize has settled (320 ms), goes to the same share of the same chapter (`keepPlace` in `bookView.ts`). It had been hidden: p36's check sat at the book's end until the rail changed the room. The next full run showed that move costing the reader their selection: opening the AI chat beside a book is such a resize, and the question went out without the passage (p27). Now the book stays put when it kept its place itself, and a passage selected before the move is selected again after it.
+
 ## What the automated run covers
 
 `npm run test:app` starts the real app (the packaged one when `LAMPNOTE_EXE` is set) and checks:

@@ -53,6 +53,10 @@ export interface Settings {
   pdfOriginalColours: boolean;
   /** Page by page: the pages slide when they turn (off: they change at once). */
   pdfSlide: boolean;
+  /** The icon pack: 'lucide' (built in) or the id of a pack in the data folder's icon-packs folder. */
+  iconPack: string;
+  /** The status bar always shows the file's details (kind, line and column, line endings, encoding, zoom); else they show while the pointer is on it. */
+  statusDetails: boolean;
   showAuthorship: boolean;
   lineNumbersInSource: boolean;
   defaultEol: 'lf' | 'crlf';
@@ -89,6 +93,8 @@ export interface Settings {
   customCss: string;
   /** Plugins are off until switched on here, one by one. */
   enabledPlugins: string[];
+  /** The commands last run from the command palette, the latest first (shown first there). */
+  recentCommands: string[];
 }
 
 /** Facts about this run that are not saved. */
@@ -132,6 +138,8 @@ export const defaults: Settings = {
   comicSpread: 'one',
   pdfOriginalColours: false,
   pdfSlide: false,
+  iconPack: 'lucide',
+  statusDetails: false,
   showAuthorship: true,
   lineNumbersInSource: true,
   defaultEol: 'lf',
@@ -165,6 +173,7 @@ export const defaults: Settings = {
   pdfPageNumbers: true,
   customCss: '',
   enabledPlugins: [],
+  recentCommands: [],
 };
 
 export const settings: Settings = { ...defaults };

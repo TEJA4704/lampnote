@@ -1,6 +1,7 @@
 // Start-up: pick the backend, build the window, register the core commands,
 // then restore the last session.
 
+import { initIconPacks } from './ui/iconPacks';
 import '@fontsource-variable/literata/wght.css';
 import '@fontsource-variable/literata/wght-italic.css';
 import '@fontsource-variable/inter/wght.css';
@@ -194,13 +195,31 @@ async function openWiki(doc: Doc, target: string) {
 // ---------- palettes ----------
 
 function commandPalette() {
+  // The ones used last come first (with a clock), then all, by group and name; the group is shown
+  // apart, in a quieter colour (it was the start of each name: "AI: Act on…").
+  const recent = settings.recentCommands.filter((id) => commands.has(id));
+  const item = (c: typeof commands extends Map<string, infer C> ? C : never, isRecent: boolean): PaletteItem => ({
+    label: c.title,
+    group: c.group,
+    icon: isRecent ? 'clock' : undefined,
+    hint: c.keys?.split(/,\s+/)[0],
+    run: () => {
+      setSetting('recentCommands', [c.id, ...settings.recentCommands.filter((x) => x !== c.id)].slice(0, 6));
+      run(c.id);
+    },
+  });
   const items: PaletteItem[] = [];
-  for (const c of commands.values()) {
-    if (c.title.startsWith('_') || !available(c)) continue;
-    items.push({ label: c.group ? `${c.group}: ${c.title}` : c.title, hint: c.keys?.split(',')[0], run: () => run(c.id) });
+  for (const id of recent) {
+    const c = commands.get(id)!;
+    if (!c.title.startsWith('_') && available(c)) items.push(item(c, true));
   }
-  items.sort((a, b) => a.label.localeCompare(b.label));
-  openPalette({ placeholder: 'Type a command', items });
+  const rest: PaletteItem[] = [];
+  for (const c of commands.values()) {
+    if (c.title.startsWith('_') || !available(c) || recent.includes(c.id)) continue;
+    rest.push(item(c, false));
+  }
+  rest.sort((a, b) => (a.group ?? '').localeCompare(b.group ?? '') || a.label.localeCompare(b.label));
+  openPalette({ placeholder: 'Type a command', items: [...items, ...rest] });
 }
 
 function filePalette() {
@@ -347,6 +366,8 @@ async function start() {
   runtime.safeMode = !!init.safeMode;
   runtime.version = init.version;
   applyTheme();
+  // The icon pack chosen (Lucide unless another), before the first icons are drawn.
+  await initIconPacks().catch(() => {});
   registerCorePanels();
   registerCoreCommands();
   initZoom();

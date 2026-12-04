@@ -438,15 +438,21 @@ function paintChip(doc: Doc) {
   const crumbs = doc.host.classList.contains('active') ? crumbsNow(doc) : [];
   // (A view that draws its own bars, as the PDF viewer does, says how tall they are.)
   const own = richShown(doc) ? Number(richViewOf(doc)?.el.dataset.topBar) || 0 : 0;
-  const sig = crumbs.map((c) => c.label + '@' + (c.at ?? '')).join('|') + '#' + own;
+  const vbShown = !!(richShown(doc) && richViewOf(doc)?.el.querySelector<HTMLElement>('.vb:not([hidden])'));
+  const sig = crumbs.map((c) => c.label + '@' + (c.at ?? '')).join('|') + '#' + own + (vbShown ? '+vb' : '');
   if (sig === w.chipSig) return;
   w.chipSig = sig;
   clear(w.chip);
   w.chip.hidden = !crumbs.length;
   if (!crumbs.length) return;
   // Below the bar of a table, tree or log; at the very top of the text.
-  const bar = richShown(doc) ? (richViewOf(doc)?.el.querySelector<HTMLElement>('.tv-bar') ?? null) : null;
-  w.chip.style.top = (own ? own + 8 : bar ? bar.offsetHeight + 8 : 8) + 'px';
+  // (Below the value bar too, when it is shown: the chip sat over its right end, on the facts of
+  // the value in hand, found in the UI sweep of 4 Dec 2026.)
+  const view = richShown(doc) ? richViewOf(doc)?.el : null;
+  const bar = view?.querySelector<HTMLElement>('.tv-bar') ?? null;
+  const vbar = view?.querySelector<HTMLElement>('.vb') ?? null;
+  const under = (bar?.offsetHeight ?? 0) + (vbar && !vbar.hidden ? vbar.offsetHeight : 0);
+  w.chip.style.top = (own ? own + 8 : under ? under + 8 : 8) + 'px';
   crumbs.slice(-5).forEach((c, i) => {
     if (i) w.chip.append(h('span', { class: 'way-sep', 'aria-hidden': 'true' }, '›'));
     const label = c.label.length > 48 ? c.label.slice(0, 46) + '…' : c.label;

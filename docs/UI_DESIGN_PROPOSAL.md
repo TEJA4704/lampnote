@@ -13,7 +13,17 @@ Read from screenshots of every main screen as they are today (Markdown, a table,
 5. **Motion that explains, never decorates.** 160 to 220 ms, ease-out, no bounce; things slide from where they live; reduced motion gets a fade.
 6. **Same sizes everywhere.** An 8 px grid; UI text at 12, 13 and 14 px; corners of 6 px on controls and 10 px on panels; hairline borders.
 
-## Done today
+## Built (5 December 2026, on the owner's word: "Yes to all and Lucide + icon packs")
+
+- **One icon family.** `src/ui/icons.ts` knows Lampnote's 160 icon names and draws them from the pack in use; Lucide is built in. The PDF viewer's 113 icons are given to it from the same pack (`viewerIcons()`, its `icons` setting), so its bar and the app look alike.
+- **Icon packs.** Settings → Look → Icons: the pack, a preview, who made it and its licence; "Add from a file…", "Add from a link…" (https only; a GitHub page address of the file is read as the file), "Remove this pack". A pack is checked before use (path data only, at most 1,000 icons, 2 MB); one that fails is refused with the reason. Format, names and a generator for SVG folders: [ICON_PACKS.md](ICON_PACKS.md), `scripts/make-icon-pack.mjs`. Built-in Fluent and Phosphor packs wait for the owner's go-ahead to download their icon sets (Phosphor 6.5 MB, Fluent 12.9 MB, both MIT), from which the two packs would be made.
+- **The sidebar's rail** (44 px, left edge): the sections one under another, the one shown marked; a click on it folds the sidebar, the rail stays; without a folder, only the sections that work without one. The panel's name is at its top.
+- **A quiet status bar**: words, reading time, the page, Saved; the details while the pointer is on it, or always (Settings → File details in the status bar).
+- **The chrome**: the tab row 3 px lower, the view switch (Write, Read, Source…) on it.
+- **The smaller things**: the log's date chip below the value bar; the command palette with the last six commands first and groups in a quieter colour; Settings with its sections listed and a search; the reading-mode and full-screen hints said once; the table's row in hand in a quiet grey.
+- Checked by `p45-calm-ui` (20 checks).
+
+## Done on 4 December
 
 - **The PDF's tools in the main bar itself**, no Edit button (as asked).
 - **Reading mode and full screen: the bar glides** over the pages (in 160 to 180 ms, and the pages never move or redraw).

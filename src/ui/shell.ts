@@ -20,6 +20,7 @@ import { append, clear, h, icon, iconButton } from './dom';
 import { openMenu } from './overlays';
 import { buildMenuBar } from './menubar';
 import { APP_NAME } from '../app/name';
+import { workspace } from '../app/workspace';
 
 export interface PanelDef {
   id: string;
@@ -36,6 +37,7 @@ let els: {
   tabs: HTMLElement;
   docTitle: HTMLElement;
   sideTabs: HTMLElement;
+  sideHead: HTMLElement;
   sideContent: HTMLElement;
   right: HTMLElement;
   status: HTMLElement;
@@ -73,6 +75,9 @@ export function buildShell(root: HTMLElement) {
     },
     { passive: false },
   );
+  // (The view switch, Write / Read / Source or Table / Source…, sits on the tab row beside the
+  // file it is for; until 4 Dec 2026 it was in the title bar.)
+  const modes = h('div', { class: 'seg', role: 'group', 'aria-label': 'View mode' });
   const tabbar = h(
     'div',
     {
@@ -84,25 +89,28 @@ export function buildShell(root: HTMLElement) {
     tabs,
     iconButton('plus', 'New document (Ctrl+N)', () => run('file.new'), 'tab-new'),
     h('span', { class: 'grow' }),
+    modes,
     iconButton('chevDown', 'All open documents', (e) => allTabsMenu(e.currentTarget as HTMLElement), 'tab-all'),
   );
   const docTitle = h('div', { class: 'titlebar-title' });
-  const modes = h('div', { class: 'seg', role: 'group', 'aria-label': 'View mode' });
   const titlebar = h(
     'header',
     { class: 'titlebar' },
     iconButton('panelLeft', 'Show or hide the sidebar (Ctrl+\\)', () => run('view.sidebar')),
     buildMenuBar(),
     docTitle,
-    modes,
     iconButton('sparkles', 'AI helper (Ctrl+J)', () => run('ai.panel')),
     iconButton('command', 'All commands (Ctrl+Shift+P)', () => run('palette.commands')),
     iconButton('settings', 'Settings (Ctrl+,)', () => run('app.settings')),
   );
 
-  const sideTabs = h('nav', { class: 'side-tabs', 'aria-label': 'Sidebar sections' });
+  // The sidebar's sections are a slim rail down the left edge (until 4 Dec 2026 a row of small
+  // icons at the top of the sidebar): one icon under another, its name on hover, the one shown
+  // marked. A click on the one shown folds the sidebar away; the rail stays.
+  const sideTabs = h('nav', { class: 'rail', 'aria-label': 'Sidebar sections' });
+  const sideHead = h('div', { class: 'side-head' });
   const sideContent = h('div', { class: 'side-content' });
-  const sidebar = h('aside', { class: 'sidebar', 'aria-label': 'Sidebar' }, sideTabs, sideContent);
+  const sidebar = h('aside', { class: 'sidebar', 'aria-label': 'Sidebar' }, sideHead, sideContent);
   const banners = h('div', { class: 'banner-host' });
   const editors = h('div', { class: 'editors' });
   const empty = h(
@@ -123,12 +131,14 @@ export function buildShell(root: HTMLElement) {
   const right = h('aside', { class: 'right-panel', 'aria-label': 'Side panel' });
   const leftResizer = h('div', { class: 'resizer left' });
   const rightResizer = h('div', { class: 'resizer right' });
-  const body = h('div', { class: 'body' }, sidebar, leftResizer, stage, rightResizer, right);
+  const body = h('div', { class: 'body' }, sideTabs, sidebar, leftResizer, stage, rightResizer, right);
   const status = h('footer', { class: 'status' });
   const overlayHost = h('div', { class: 'overlay-host' });
   const app = h('div', { class: 'app no-docs' }, titlebar, body, status, overlayHost);
   root.appendChild(app);
-  els = { app, tabs, docTitle, sideTabs, sideContent, right, status, banners, editors, modes, overlayHost };
+  els = { app, tabs, docTitle, sideTabs, sideHead, sideContent, right, status, banners, editors, modes, overlayHost };
+  // A folder opened or closed: the sections that need one come or go.
+  on('workspace:changed', () => renderSideTabs());
 
   drag(leftResizer, (dx, start) => setSetting('sidebarWidth', Math.max(190, Math.min(520, start + dx))), () => settings.sidebarWidth);
   drag(rightResizer, (dx, start) => setSetting('rightWidth', Math.max(260, Math.min(760, start - dx))), () => settings.rightWidth);
@@ -178,7 +188,7 @@ export function buildShell(root: HTMLElement) {
   // A PDF or a book says where the reader is ("Page 12 of 2,288") as the pages go by.
   on('rich:where', (d: Doc) => isReader(d) && d === active() && renderStatusSoon());
   on('settings', (key: string) => {
-    if (['sidebar', 'sidebarWidth', 'rightWidth', 'sidebarTab', 'rightPanel'].includes(key)) applyLayout();
+    if (['sidebar', 'sidebarWidth', 'rightWidth', 'sidebarTab', 'rightPanel', 'statusDetails'].includes(key)) applyLayout();
   });
   applyLayout();
   renderTabs();
@@ -210,6 +220,7 @@ export function applyLayout() {
   const { app } = els;
   app.classList.toggle('no-sidebar', !settings.sidebar);
   app.classList.toggle('has-right', !!settings.rightPanel);
+  app.classList.toggle('status-details', settings.statusDetails);
   app.style.setProperty('--sidebar-width', settings.sidebarWidth + 'px');
   app.style.setProperty('--right-width', settings.rightWidth + 'px');
   renderSideTabs();
@@ -217,12 +228,25 @@ export function applyLayout() {
   if (shownRight !== settings.rightPanel) renderRight();
 }
 
+/** Sections that need a folder open: not on the rail without one (Files stays: it offers to open one). */
+const FOLDER_ONLY = new Set(['search', 'links', 'tags', 'changes', 'git']);
 function renderSideTabs() {
   clear(els.sideTabs);
   for (const p of sidePanels) {
-    els.sideTabs.append(
-      iconButton(p.icon, p.title, () => setSetting('sidebarTab', p.id), settings.sidebarTab === p.id ? 'on' : ''),
+    if (!workspace.folder && FOLDER_ONLY.has(p.id)) continue;
+    const shown = settings.sidebar && settings.sidebarTab === p.id;
+    const b = iconButton(
+      p.icon,
+      p.title,
+      () => {
+        if (shown) return setSetting('sidebar', false);
+        setSetting('sidebarTab', p.id);
+        if (!settings.sidebar) setSetting('sidebar', true);
+      },
+      shown ? 'on' : '',
     );
+    b.setAttribute('aria-pressed', String(shown));
+    els.sideTabs.append(b);
   }
 }
 
@@ -238,6 +262,7 @@ function renderSide(again = false) {
     return;
   }
   const p = sidePanels.find((x) => x.id === settings.sidebarTab) ?? sidePanels[0];
+  els.sideHead.textContent = p?.title ?? '';
   if (p) sideCleanup = p.render(els.sideContent, again);
 }
 
@@ -573,14 +598,14 @@ function renderStatus() {
   // A PDF, a book, a comic, a picture: what it is and where the reader is; nothing about saving.
   if (isReader(d)) {
     append(status, [
-      h('span', { class: 'status-kind', title: d.kind.id === 'pdf' ? 'Changed only when you save a change, and only by adding to its end' : 'Only read: Lampnote never changes this file' }, d.kind.name),
+      h('span', { class: 'status-kind status-tech', title: d.kind.id === 'pdf' ? 'Changed only when you save a change, and only by adding to its end' : 'Only read: Lampnote never changes this file' }, d.kind.name),
       h('span', null, richViewOf(d)?.status?.() ?? ''),
       ...pens.map((pen) => h('span', { role: 'button', class: 'status-pen', style: `--pen-color: var(--pen-${pen.color})`, title: `“${pen.word}” is lit up. Click to put this pen away.`, onclick: () => togglePen(pen.word) }, pen.word.length > 18 ? pen.word.slice(0, 17) + '…' : pen.word)),
       h('span', { class: 'grow' }),
       d.kind.id === 'pdf'
         ? h('span', { title: "A saved change is added to the end of the file; the PDF's menu (☰) → Earlier saves goes back" }, d.dirty ? 'Unsaved changes' : 'Saved')
         : h('span', { title: 'Lampnote has no way to write this file' }, 'Read only'),
-      h('span', { role: 'button', class: 'status-zoom', title: 'Zoom of the whole window (the pages have their own, beside the page number). Click to change.', onclick: (e: MouseEvent) => run('view.zoomMenu', { x: e.clientX - 40, y: e.clientY }) }, `Window ${settings.zoom}%`),
+      h('span', { role: 'button', class: 'status-zoom' + (settings.zoom === 100 ? ' status-tech' : ''), title: 'Zoom of the whole window (the pages have their own, beside the page number). Click to change.', onclick: (e: MouseEvent) => run('view.zoomMenu', { x: e.clientX - 40, y: e.clientY }) }, `Window ${settings.zoom}%`),
     ]);
     return;
   }
@@ -596,8 +621,8 @@ function renderStatus() {
     h(
       'span',
       big
-        ? { class: 'status-kind', title: 'A very large file: Lampnote reads only the part on screen' }
-        : { role: 'button', class: 'status-kind', title: 'What kind of file this is. Click to show it as another kind.', onclick: (e: MouseEvent) => run('view.showAs', { x: e.clientX - 20, y: e.clientY }) },
+        ? { class: 'status-kind status-tech', title: 'A very large file: Lampnote reads only the part on screen' }
+        : { role: 'button', class: 'status-kind status-tech', title: 'What kind of file this is. Click to show it as another kind.', onclick: (e: MouseEvent) => run('view.showAs', { x: e.clientX - 20, y: e.clientY }) },
       d.kind.name + syntax,
     ),
   );
@@ -614,11 +639,11 @@ function renderStatus() {
         h('span', null, `${Math.max(1, Math.round(words / 230))} min read`),
       );
     } else left.push(h('span', null, 'Counting words…'));
-    left.push(h('span', null, `Line ${line.number}, column ${sel.head - line.from + 1}`));
+    left.push(h('span', { class: 'status-tech' }, `Line ${line.number}, column ${sel.head - line.from + 1}`));
   } else {
-    left.push(h('span', null, `${state.doc.lines.toLocaleString()} lines`));
+    left.push(h('span', { class: 'status-tech' }, `${state.doc.lines.toLocaleString()} lines`));
     // In a table or a tree the view says where you are; in the text, the line and column do.
-    if (!richShown(d)) left.push(h('span', null, `Line ${line.number}, column ${sel.head - line.from + 1}`));
+    if (!richShown(d)) left.push(h('span', { class: 'status-tech' }, `Line ${line.number}, column ${sel.head - line.from + 1}`));
   }
   // Marker pens in use: each word in its colour; a click puts that pen away.
   for (const pen of pens) {
@@ -630,13 +655,13 @@ function renderStatus() {
     h('span', { class: 'grow' }),
     d.conflict !== null || d.encodingBlocked ? h('span', { style: { color: 'var(--warn)' } }, 'Needs your choice') : null,
     h('span', null, unsaved ? (!big && settings.autosave && d.path && !d.encodingBlocked && d.conflict === null ? 'Saving…' : 'Not saved') : d.path ? 'Saved' : 'New'),
-    big ? null : h('span', { title: 'Line endings are kept exactly as the file has them' }, describeEol(eol.dominant) + (eol.marks.size ? ' (mixed)' : '')),
+    big ? null : h('span', { class: 'status-tech', title: 'Line endings are kept exactly as the file has them' }, describeEol(eol.dominant) + (eol.marks.size ? ' (mixed)' : '')),
     h(
       'span',
-      { role: 'button', class: 'status-zoom', title: 'Zoom. Click to change (Ctrl+Shift+= and Ctrl+Shift+-, or Ctrl + mouse wheel).', onclick: (e: MouseEvent) => run('view.zoomMenu', { x: e.clientX - 40, y: e.clientY }) },
+      { role: 'button', class: 'status-zoom' + (settings.zoom === 100 ? ' status-tech' : ''), title: 'Zoom. Click to change (Ctrl+Shift+= and Ctrl+Shift+-, or Ctrl + mouse wheel).', onclick: (e: MouseEvent) => run('view.zoomMenu', { x: e.clientX - 40, y: e.clientY }) },
       `${settings.zoom}%`,
     ),
-    h('span', { title: 'Text encoding' }, (d.encoding === 'utf8' ? 'UTF-8' : d.encoding === 'latin1' ? 'Bytes kept' : 'UTF-16') + (d.bom ? ' BOM' : '')),
+    h('span', { class: 'status-tech', title: 'Text encoding' }, (d.encoding === 'utf8' ? 'UTF-8' : d.encoding === 'latin1' ? 'Bytes kept' : 'UTF-16') + (d.bom ? ' BOM' : '')),
   ]);
 }
 

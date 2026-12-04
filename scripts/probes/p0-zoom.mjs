@@ -48,6 +48,7 @@ try {
   s = await state();
   r.note('Ctrl + wheel down twice: 90%', s.setting === 90 && s.factor === 90, s);
   // status bar button
+  await h.page.hover('footer.status');
   await h.page.click('.status-zoom');
   await wait(300);
   const items = await h.page.evaluate(() => [...document.querySelectorAll('.menu .menu-item, .menu [role="menuitem"]')].map((e) => e.textContent.trim()));
@@ -90,6 +91,7 @@ try {
   r.note('zoom out stops at 25%', s.setting === 25 && s.factor === 25, s);
   await h.run('view.zoom200');
   await wait(400);
+  await h.page.hover('footer.status');
   await h.page.click('.status-zoom');
   await wait(300);
   const tall = await h.page.evaluate(() => { const m = [...document.querySelectorAll('.menu')].pop(); const b = m?.getBoundingClientRect(); return b && { top: Math.round(b.top), bottom: Math.round(b.bottom), win: innerHeight }; });

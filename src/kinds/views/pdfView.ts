@@ -23,6 +23,7 @@ import { isDark, settings, setSetting } from '../../app/settings';
 import { basename, dirname, norm } from '../../core/path';
 import { jumpingFrom } from '../wayfinding';
 import { mapStrip, type MapBand } from './mapStrip';
+import { activePackId, viewerIcons } from '../../ui/icons';
 import { runPdfJob, type TextChange } from '../pdfium/tools';
 import { linesOf, type TextLine } from './pdfTextLines';
 import { wayMarks } from '../places';
@@ -46,11 +47,8 @@ const EVERYDAY = [
   { tool: 'signature', mode: 'insert', label: 'Signature', icon: 'signature', in: 'panel', panel: 'signatures' },
   { tool: 'redact', mode: 'redact', label: 'Black out', icon: 'redact', in: 'row' },
 ] as const;
-/** Icons of Lampnote's own, 24 x 24 line drawings (Tabler's "zoom-reset" and "text-recognition"). */
-const OWN_ICONS = {
-  zoomDefault: ['M21 21l-6 -6', 'M3.268 12.043a7.017 7.017 0 0 0 6.634 4.957a7.012 7.012 0 0 0 7.043 -6.131a7 7 0 0 0 -5.314 -7.672a7.021 7.021 0 0 0 -8.241 4.403', 'M3 4v4h4'],
-  editText: ['M4 8v-2a2 2 0 0 1 2 -2h2', 'M4 16v2a2 2 0 0 0 2 2h2', 'M16 4h2a2 2 0 0 1 2 2v2', 'M16 20h2a2 2 0 0 0 2 -2v-2', 'M12 16v-7', 'M9 9h6'],
-};
+/** Hints already given this session (each is said once). */
+const HINTS = new Set<string>();
 /** The six kinds of tools, each a row of its own. */
 const KINDS_OF_TOOLS = ['annotate', 'shapes', 'insert', 'form', 'redact', 'measure'];
 const MB = 1024 * 1024;
@@ -311,15 +309,17 @@ export function createPdfView(doc: Doc, second = false): RichView {
     return { background: rgb(c.bg), foreground: rgb(c.fg) };
   }
   const keyOf = (c: ReturnType<typeof pageColoursNow>) => (c ? c.background.join(',') + '/' + c.foreground.join(',') : '');
-  let shownColours = ''; // the colours the engine now running draws in
+  let shownColours = ''; // the colours (and the icon pack) the viewer now running draws in
+  /** The look now chosen: the pages' colours and the icon pack (a change makes the viewer again). */
+  const lookKey = () => keyOf(pageColoursNow()) + '|' + activePackId();
   /** The pages in the colours now chosen, if they are not already. */
   function applyPageColours() {
     if (!element || destroyed) return;
-    if (keyOf(pageColoursNow()) === shownColours) return;
+    if (lookKey() === shownColours) return;
     // Changes not saved yet live in the viewer that would be made again: they are kept, and
     // the pages take the colours when they are saved (see reopen()).
     if (changed) {
-      toast('The pages take the new colours once your changes are saved (or undone).');
+      toast('The PDF takes the new look once your changes are saved (or undone).');
       return;
     }
     void reopen();
@@ -518,7 +518,7 @@ export function createPdfView(doc: Doc, second = false): RichView {
     propertiesChanged = false;
     try {
       const src = await sourceOf();
-      if (keyOf(pageColoursNow()) !== shownColours) {
+      if (lookKey() !== shownColours) {
         // Other page colours: the viewer is made again, with an engine that draws in them.
         docId = null;
         element.config = { ...baseConfig(), src, onReady: wire };
@@ -729,14 +729,21 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
   function fullScreen(next: boolean) {
     document.documentElement.classList.toggle('reading-full', next);
     backend().setWindow({ fullscreen: next }).catch(() => {});
-    if (next) toast('Full screen. The bars come back when the mouse goes to the top. Esc leaves it.');
+    // (Said the first time only: a hint repeated every time is noise.)
+    if (next && !HINTS.has('full')) {
+      HINTS.add('full');
+      toast('Full screen: the bars come at the top. Esc leaves.');
+    }
     showBars(false);
     setTimeout(() => focusViewer(), 200);
   }
   function readingMode(next: boolean) {
     reading = next;
     el.classList.toggle('reading', next);
-    if (next) toast('Reading mode: only the pages. The bars come back when the mouse goes to the top. Esc (or Alt+R) leaves it.');
+    if (next && !HINTS.has('reading')) {
+      HINTS.add('reading');
+      toast('Reading mode: the bars come at the top. Esc or Alt+R leaves.');
+    }
     showBars(false);
     setTimeout(() => focusViewer(), 120);
   }
@@ -1286,14 +1293,15 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
   function baseConfig(): any {
     // (What the engine about to be made draws in is noted as it is made.)
     const colours = pageColoursNow();
-    shownColours = keyOf(colours);
+    shownColours = keyOf(colours) + '|' + activePackId();
     return {
       theme: themeOf(),
       // Everything EmbedPDF can do is on. Its own Open and its own tabs are off: files are
       // opened in Lampnote, each in a tab of Lampnote's.
       features: { measurement: true, redaction: true, snapshots: true, 'forms.building': true, 'documents.open': false, 'documents.tabs': false, ...((window as any).__lampnoteFeatures ?? {}) },
       warnBeforeLeaving: false,
-      icons: OWN_ICONS,
+      // Every icon of the viewer drawn by Lampnote's icon pack (one family with the app's).
+      icons: viewerIcons(),
       ...(second ? { readOnly: true } : {}),
       locale: 'en',
       engine: { memory: (window as any).__lampnoteEngineMemory ?? ENGINE_MEMORY, ...(colours ? { pageColors: colours } : {}) },
@@ -1857,6 +1865,8 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       element.theme = themeOf();
       applyPageColours();
     }),
+    // Another icon pack in use: the viewer is made again with its icons (as for new colours).
+    on('icons:changed', () => applyPageColours()),
     on('settings', (k: string) => {
       if (k === 'pdfOriginalColours') applyPageColours();
       if (k === 'pdfSlide') applySlide();

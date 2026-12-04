@@ -56,6 +56,46 @@ export function createBookView(doc: Doc): RichView {
   let place = 0;
   let loc: any = null; // Foliate.js's last "relocate"
   let ready = false;
+  // Where the reader is (`place`, the page's own share of the book), from their own reading: kept
+  // through a resize. Foliate.js lost it when the book's room changed size (the window made
+  // narrow or wide, the sidebar shown or folded): the page jumped to the chapter's start, then
+  // elsewhere (found 5 Dec 2026 by p36 once the sidebar's rail changed the room). Its own exact
+  // address (a CFI) could not bring it back either, in the new layout. So when a resize has
+  // settled, the book goes to the same share of the same chapter: the same words, give or take
+  // a few lines.
+  let readerPlace: number | null = null;
+  let lastResize = 0;
+  let settleTimer = 0;
+  let firstSize = true;
+  const keepPlace = new ResizeObserver(() => {
+    if (firstSize) return void (firstSize = false);
+    lastResize = Date.now();
+    window.clearTimeout(settleTimer);
+    settleTimer = window.setTimeout(async () => {
+      lastResize = Date.now();
+      if (readerPlace === null || !view || !ready) return;
+      // Still where the reader was (the book kept its place itself): nothing to move.
+      if (Math.abs(place - readerPlace) <= 1) return;
+      // A passage the reader selected stays selected (asked about in the AI chat beside the book,
+      // whose opening is itself such a resize: found 5 Dec 2026 by p27).
+      const kept = keptSelection();
+      await goFraction(readerPlace / SCALE);
+      if (kept?.range.startContainer.isConnected) {
+        const sel = kept.doc.getSelection();
+        if (sel && sel.toString() !== kept.text) {
+          sel.removeAllRanges();
+          sel.addRange(kept.range);
+        }
+      }
+    }, 320);
+  });
+  function keptSelection(): { doc: Document; range: Range; text: string } | null {
+    for (const { doc: d } of (view?.renderer?.getContents?.() ?? []) as { doc: Document }[]) {
+      const sel = d?.getSelection();
+      if (sel && sel.rangeCount && !sel.isCollapsed) return { doc: d, range: sel.getRangeAt(0).cloneRange(), text: sel.toString() };
+    }
+    return null;
+  }
   let failed = '';
   let opening: Promise<void> | null = null;
   let closeArchive: (() => void) | null = null;
@@ -212,6 +252,9 @@ export function createBookView(doc: Doc): RichView {
       view.className = 'book-foliate';
       stage.replaceChildren(view);
       view.addEventListener('relocate', (e: CustomEvent) => relocated(e.detail));
+      keepPlace.disconnect();
+      firstSize = true;
+      keepPlace.observe(stage);
       view.addEventListener('load', (e: CustomEvent) => loaded(e.detail.doc));
       // A link to another place in the book: where the reader is becomes a step for Back.
       view.addEventListener('link', () => jumpingFrom(doc));
@@ -300,6 +343,8 @@ export function createBookView(doc: Doc): RichView {
     } catch {
       /* the place stays the plain one */
     }
+    // (A move made by a resize, or by the return after one, is not the reader's.)
+    if (Date.now() - lastResize > 700) readerPlace = place;
     const chapter = d.tocItem?.label ? String(d.tocItem.label).trim() : '';
     where.textContent = comic ? (d.section ? `Page ${d.section.current + 1} of ${d.section.total}` : '') : chapter.slice(0, 80);
     paintMap();
@@ -517,6 +562,8 @@ export function createBookView(doc: Doc): RichView {
     },
     find,
     destroy() {
+      keepPlace.disconnect();
+      window.clearTimeout(settleTimer);
       offs.forEach((f) => f());
       closeFindBar(el);
       try {

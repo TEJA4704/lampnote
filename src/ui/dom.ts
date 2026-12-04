@@ -1,15 +1,6 @@
 // DOM helpers: a small hyperscript function and the icon set.
 
-import {
-  createElement as lucide,
-  ALargeSmall, AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, BookOpen, Bot, Check, ChevronDown, ChevronRight,
-  Clock, Code, Columns2, Copy, Download, Eye, File, FileText, Folder, FolderOpen, GitBranch, GitCommitHorizontal,
-  Hash, History, Image, Link2, List, ListTree, Maximize2, MessageSquare, Minus, Network, PanelLeft, PanelRight,
-  Pencil, Play, Plus, RefreshCw, Search, Settings as SettingsIcon, Sparkles, Square, StickyNote, Table, Tag, Trash2,
-  Type, Undo2, Volume2, Waypoints, X, ChartColumn, Presentation, ShieldAlert, Send, CircleStop, Rows2, Menu as MenuIcon,
-  Braces, Globe, Pin, Map as MapIcon, Funnel as Filter, Highlighter, ArrowUpDown, Footprints, EyeOff, ChevronLeft, ChevronUp, TextWrap as WrapText, ArrowDownToLine,
-  MousePointer2, Signature, Redo2, Save, Lock, Files, SquareDashed, Brush, Command,
-} from 'lucide';
+import { iconSvg } from './icons';
 
 type Child = Node | string | number | null | undefined | false | Child[];
 
@@ -48,30 +39,10 @@ export function clear(el: Element) {
   while (el.firstChild) el.removeChild(el.firstChild);
 }
 
-const ICONS: Record<string, any> = {
-  text: ALargeSmall, alignCenter: AlignCenter, alignLeft: AlignLeft, alignRight: AlignRight, down: ArrowDown, up: ArrowUp,
-  book: BookOpen, bot: Bot, check: Check, chevDown: ChevronDown, chevRight: ChevronRight, clock: Clock, code: Code,
-  columns: Columns2, copy: Copy, download: Download, eye: Eye, file: File, fileText: FileText, folder: Folder,
-  folderOpen: FolderOpen, branch: GitBranch, commit: GitCommitHorizontal, hash: Hash, history: History, image: Image,
-  link: Link2, list: List, outline: ListTree, expand: Maximize2, comment: MessageSquare, minus: Minus, graph: Network,
-  panelLeft: PanelLeft, panelRight: PanelRight, pencil: Pencil, play: Play, plus: Plus, refresh: RefreshCw,
-  search: Search, settings: SettingsIcon, sparkles: Sparkles, square: Square, note: StickyNote, table: Table, tag: Tag,
-  trash: Trash2, type: Type, undo: Undo2, volume: Volume2, mindmap: Waypoints, x: X, chart: ChartColumn,
-  present: Presentation, shield: ShieldAlert, github: GitBranch, send: Send, stop: CircleStop, rows: Rows2, menu: MenuIcon,
-  braces: Braces, globe: Globe, pin: Pin, map: MapIcon, filter: Filter, highlighter: Highlighter, split: Columns2, arrowUpDown: ArrowUpDown,
-  arrowUp: ArrowUp, arrowDown: ArrowDown, footprints: Footprints, eyeOff: EyeOff, chevLeft: ChevronLeft, chevUp: ChevronUp, wrap: WrapText, follow: ArrowDownToLine,
-  pointer: MousePointer2, signature: Signature, redo: Redo2, save: Save, lock: Lock, pages: Files, blackout: SquareDashed, brush: Brush, command: Command,
-};
 
+/** An icon of the icon pack in use (Lucide unless another is chosen): see ./icons.ts. */
 export function icon(name: string, size = 16): SVGElement {
-  const node = ICONS[name] ?? ICONS.file;
-  const el = lucide(node) as unknown as SVGElement;
-  el.setAttribute('width', String(size));
-  el.setAttribute('height', String(size));
-  el.setAttribute('stroke-width', '1.75');
-  el.setAttribute('aria-hidden', 'true');
-  el.classList.add('icon');
-  return el;
+  return iconSvg(name, size);
 }
 
 export function iconButton(name: string, title: string, onClick: (e: MouseEvent) => void, cls = ''): HTMLButtonElement {

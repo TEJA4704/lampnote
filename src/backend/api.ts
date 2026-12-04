@@ -294,6 +294,13 @@ export interface Backend {
   runCode(lang: string, code: string, cwd: string): Promise<{ ok: boolean; output: string }>;
   listPlugins(): Promise<{ name: string; code: string }[]>;
   listThemes(): Promise<{ name: string; css: string }[]>;
+  /** The icon packs in the data folder's icon-packs folder, as text (checked by the page). */
+  listIconPacks(): Promise<{ id: string; json: string }[]>;
+  /** A pack chosen with Windows' Open box, copied in. */
+  installIconPackFile(): Promise<{ id?: string; json?: string; canceled?: boolean; error?: string }>;
+  /** A pack fetched from an https address (a GitHub page address is read as its raw file). */
+  installIconPackUrl(url: string): Promise<{ id?: string; json?: string; error?: string }>;
+  removeIconPack(id: string): Promise<void>;
 }
 
 let current: Backend;
