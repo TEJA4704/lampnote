@@ -17,7 +17,9 @@ const E = epdf(h);
 const { L, SR, V, until } = E;
 const tool = () => V(`return v.get('interaction').getActiveToolId()`);
 const surfaces = () => V(`return v.get('shell').listOpenSurfaces().map((s) => s.id).sort().join(',')`);
-const barH = () => SR(`const b = sr.querySelector('[data-bar="main"]'); return b ? Math.round(b.getBoundingClientRect().height) : 0`);
+// The main bar's height as a person sees it: 0 while it is out of sight (since 4 Dec 2026 it
+// floats over the pages in reading mode and full screen, and glides out rather than going).
+const barH = () => SR(`const b = sr.querySelector('[data-bar="main"]'); if (!b) return 0; const r = b.getBoundingClientRect(); const top = sr.host.getBoundingClientRect().top; const cs = getComputedStyle(b); if (cs.display === 'none' || Number(cs.opacity) < 0.5 || r.bottom <= top + 2) return 0; return Math.round(r.height)`);
 const menuRows = () => SR(`return [...sr.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]')].filter((b) => b.offsetParent).map((b) => (b.getAttribute('aria-label') || b.textContent.trim()))`);
 const calm = async () => {
   for (let i = 0; i < 4; i++) {
@@ -45,11 +47,11 @@ try {
 
   // ================= the bar
   const bar = await E.shown();
-  const want = ['Menu', 'Thumbnails', 'Outline', 'Layout', 'Original colours', 'Edit', 'Search', 'Comments', 'Reading mode', 'Full screen'];
-  r.note('the bar across the top: the menu, pages, contents, Layout, Original colours, Edit, find, comments, reading mode, full screen', want.every((n) => bar.includes(n)), want.filter((n) => !bar.includes(n)));
-  r.note('…and the six kinds of tools are not spread across it (they are under Edit)', !['Annotate', 'Shapes', 'Insert', 'Form', 'Redact', 'Measure'].some((n) => bar.includes(n)), bar.filter((n) => ['Annotate', 'Shapes', 'Insert', 'Form', 'Redact', 'Measure'].includes(n)));
+  const want = ['Menu', 'Thumbnails', 'Outline', 'Layout', 'Original colours', 'Edit text', 'Highlight', 'Draw', 'Text', 'Note', 'More tools', 'Search', 'Comments', 'Reading mode', 'Full screen'];
+  r.note('the one bar across the top: the menu, pages, contents, Layout, Original colours, Edit text and the everyday tools, More tools, find, comments, reading mode, full screen (no Edit button)', want.every((n) => bar.includes(n)) && !bar.includes('Edit'), want.filter((n) => !bar.includes(n)));
+  r.note('…and the six kinds of tools are not spread across it (they are under More tools)', !['Annotate', 'Shapes', 'Insert', 'Form', 'Redact', 'Measure'].some((n) => bar.includes(n)), bar.filter((n) => ['Annotate', 'Shapes', 'Insert', 'Form', 'Redact', 'Measure'].includes(n)));
   const labelled = await SR(`const b = [...sr.querySelectorAll('[data-bar="main"] button')].find((x) => x.getAttribute('aria-label') === 'Layout' || x.textContent.trim() === 'Layout'); return b ? b.textContent.trim() : null`);
-  r.note('Layout and Edit show their names, not only an icon', labelled === 'Layout' && (await SR(`return [...sr.querySelectorAll('[data-bar="main"] button')].some((x) => x.textContent.trim() === 'Edit')`)), labelled);
+  r.note('Layout, Edit text and More tools show their names, not only an icon', labelled === 'Layout' && (await SR(`return ['Edit text', 'More tools'].every((n) => [...sr.querySelectorAll('[data-bar="main"] button')].some((x) => x.textContent.trim() === n))`)), labelled);
 
   // ================= everything 1.1.0 had, within two clicks
   const paths = [
@@ -67,13 +69,13 @@ try {
     ['Outline', null, 'the contents'],
     ['Thumbnails', null, 'the pages, to turn, remove, move, add, copy'],
     ['Search', null, 'find'],
-    ['Edit', 'Highlight', 'highlight'],
-    ['Edit', 'Draw', 'draw'],
-    ['Edit', 'Text', 'type on the page'],
-    ['Edit', 'Note', 'a note'],
-    ['Edit', 'Picture', 'a picture'],
-    ['Edit', 'Signature', 'sign'],
-    ['Edit', 'Black out', 'black out'],
+    ['Highlight', null, 'highlight'],
+    ['Draw', null, 'draw'],
+    ['Text', null, 'type on the page'],
+    ['Note', null, 'a note'],
+    ['Picture', null, 'a picture'],
+    ['Signature', null, 'sign'],
+    ['Black out', null, 'black out'],
     ['Menu', 'Save a clean copy', 'a clean copy'],
     ['Menu', 'Earlier saves', 'earlier saves'],
     ['Menu', 'Protect a copy', 'a copy with a password'],
@@ -89,22 +91,22 @@ try {
   r.note(`all ${paths.length} things of 1.1.0's PDF view (and three EmbedPDF never showed) are within two clicks of the bar`, missed.length === 0, missed);
   await calm();
 
-  // ================= the everyday tools: open their row, a second click and Esc put them down
+  // ================= the everyday tools, on the bar itself: taken by their icon (no row needed),
+  // Esc puts them down; Signature opens its panel; Black out opens its row (marks are applied there)
   const tools = [['Highlight', 'highlight'], ['Draw', 'ink'], ['Text', 'free-text'], ['Note', 'note'], ['Picture', 'image'], ['Signature', 'signature'], ['Black out', 'redact']];
   const bad = [];
   for (const [label, id] of tools) {
     await calm();
-    await E.click('Edit');
     await E.click(label);
     await wait(500);
     const inHand = await tool();
     const row = (await surfaces()).includes('mode:');
     // (Signature first opens its panel, where the signature is drawn or typed.)
     if (id === 'signature') {
-      if (!row || !(await surfaces()).includes('signatures')) bad.push(`Signature: row ${row}, panel ${await surfaces()}`);
+      if (!(await surfaces()).includes('signatures')) bad.push(`Signature: panel ${await surfaces()}`);
       continue;
     }
-    if (inHand !== id || !row) {
+    if (inHand !== id || (id === 'redact' && !row)) {
       bad.push(`${label}: in hand "${inHand}", row ${row}`);
       continue;
     }
@@ -113,7 +115,7 @@ try {
     await wait(300);
     if ((await tool()) !== 'pointer') bad.push(`${label}: Esc left it in hand`);
   }
-  r.note('Edit → a tool: its row opens with the tool in hand; Esc puts it down (all seven everyday tools)', bad.length === 0, bad);
+  r.note('a tool on the bar: its icon takes it (Black out with its row, Signature its panel); Esc puts it down (all seven everyday tools)', bad.length === 0, bad);
   // A second click on the tool in its row.
   const again = [];
   for (const [kind, labels] of [['Annotate', ['Comment', 'Highlight', 'Strikeout', 'Underline', 'Squiggly', 'Draw', 'Ink Highlighter', 'Text', 'Callout']], ['Shapes', ['Rectangle', 'Circle', 'Line', 'Arrow', 'Polygon', 'Polyline']], ['Measure', ['Distance', 'Perimeter', 'Area']]]) {
@@ -143,7 +145,6 @@ try {
   await h.page.keyboard.press('Escape');
   await wait(250);
   r.note('Esc puts the tool down first, then a second Esc leaves the row of tools', t1 === 'pointer' && s1 === 'mode:annotate' && (await surfaces()) === '', `${t1} / ${s1} / ${await surfaces()}`);
-  await E.click('Edit');
   await E.click('Shapes');
   await wait(300);
   await E.click('Done');

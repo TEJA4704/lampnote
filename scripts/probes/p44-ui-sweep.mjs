@@ -66,14 +66,13 @@ try {
   await until(() => SR(`return !!sr.querySelector('img[src^="blob:"]')`), 8000);
   await wait(600);
 
-  // ================= the Edit row
-  await E.click('Edit');
-  await wait(400);
-  const row = await E.shown();
-  const want = ['Edit text', 'Highlight', 'Draw', 'Text', 'Note', 'Picture', 'Signature', 'Black out', 'More tools', 'Done'];
-  r.note('Edit opens a row of icons (not a menu): Edit text, the everyday tools, More tools, Done', (await rows()) === 'mode:edit' && (await menusOpen()) === 0 && want.every((n) => row.includes(n)), { rows: await rows(), missing: want.filter((n) => !row.includes(n)) });
+  // ================= the tools in the one bar (since 4 Dec 2026, no Edit button: the owner's
+  // "keep all these items in the bar itself while removing the Edit icon")
+  const bar = await E.shown();
+  const want = ['Edit text', 'Highlight', 'Draw', 'Text', 'Note', 'Picture', 'Signature', 'Black out', 'Style', 'Undo', 'Redo', 'More tools'];
+  r.note('the main bar holds Edit text, the everyday tools, Style, Undo, Redo and More tools, and no Edit button', want.every((n) => bar.includes(n)) && !bar.includes('Edit') && (await rows()) === '', { missing: want.filter((n) => !bar.includes(n)), rows: await rows() });
 
-  // each everyday tool: its icon takes it, a second click puts it down; taken, used, Esc
+  // each everyday tool: its icon takes it, a second click puts it down
   for (const name of ['Highlight', 'Draw', 'Text', 'Note']) {
     await E.click(name);
     const inHand = await tool();
@@ -88,39 +87,29 @@ try {
   for (const word of ['second', 'third', 'fourth', 'fifth']) await across(word);
   const m1 = await marks();
   r.note('four lines marked one after another with Highlight: all four marks land', m1 - m0 === 4, `${m0} → ${m1}`);
-  // the keyboard on the window itself: Esc still puts the tool down, then closes the row
+  // the keyboard on the window itself: Esc still puts the tool down
   await toBody();
   await h.page.keyboard.press('Escape');
   await wait(300);
-  const afterEsc = await tool();
-  await toBody();
-  await h.page.keyboard.press('Escape');
-  await wait(300);
-  r.note('the keyboard left on the window (as after a mark): Esc puts the tool down, Esc again closes the row', afterEsc === 'pointer' && (await rows()) === '', { afterEsc, rows: await rows() });
+  r.note('the keyboard left on the window (as after a mark): Esc puts the tool down', (await tool()) === 'pointer', await tool());
 
-  // Edit text from the row: the row stays; Esc leaves Edit text, Esc again closes the row
-  await E.click('Edit');
+  // Edit text from the bar; Esc leaves it
   await E.click('Edit text');
   await until(() => L(() => !!document.querySelector('.pdf-text-bar')), 3000);
-  r.note('Edit text from the Edit row: the row stays open, Edit text on', (await rows()) === 'mode:edit' && (await pressed('Edit text')) === 'true');
+  const textOn = (await pressed('Edit text')) === 'true';
   await toBody();
   await h.page.keyboard.press('Escape');
   await wait(300);
-  const textOff = !(await L(() => !!document.querySelector('.pdf-text-bar')));
-  await h.page.keyboard.press('Escape');
-  await wait(300);
-  r.note('…Esc leaves Edit text, Esc again closes the row', textOff && (await rows()) === '');
+  r.note('Edit text from the bar: on (pressed); Esc leaves it', textOn && !(await L(() => !!document.querySelector('.pdf-text-bar'))));
 
-  // from a kind's row, Edit goes back to the Edit row; on the Edit row, Edit closes it
+  // a kind of tools from More tools: its row opens under the bar, the bar keeps its tools, Done closes the row
   await E.click('Shapes');
   await wait(300);
   const inShapes = await rows();
-  await E.click('Edit');
+  const barStill = (await E.shown()).includes('Highlight');
+  await E.click('Done');
   await wait(300);
-  const back = await rows();
-  await E.click('Edit');
-  await wait(300);
-  r.note('in the Shapes row, Edit goes back to the Edit row; Edit again closes it', inShapes === 'mode:shapes' && back === 'mode:edit' && (await rows()) === '', { inShapes, back, now: await rows() });
+  r.note('More tools → Shapes: its row opens under the bar (the bar keeps its tools); Done closes it', inShapes === 'mode:shapes' && barStill && (await rows()) === '', { inShapes, barStill, now: await rows() });
 
   // ================= Default size beside the zoom
   await calm();
@@ -170,9 +159,32 @@ try {
     await wait(700);
     r.note(`${name}: on by its icon; with the pointer at the top the bar comes back, and its icon turns it off`, on && clicked && !(await isOn()), { on, clicked, still: await isOn() });
   }
+  // The bar floats over the pages and glides in: quick, and the pages' area keeps its size (a
+  // change of size had every page laid out and drawn again: "stuck and slow").
+  {
+    await calm();
+    await E.click('Reading mode');
+    await wait(800);
+    const hostTop = await L(() => document.querySelector('.editor-host.active .epdf-host')?.getBoundingClientRect().top ?? 0);
+    await h.page.mouse.move(700, hostTop + 300, { steps: 3 });
+    await wait(500);
+    const area0 = JSON.stringify(await V(`return v.get('stage').getViewportSize()`));
+    const mainOpacity = () => SR(`return getComputedStyle(sr.querySelector('[data-bar="main"]')).opacity`);
+    await h.page.mouse.move(700, hostTop + 20, { steps: 6 });
+    const t0 = Date.now();
+    await until(async () => (await mainOpacity()) === '1', 2000, 10);
+    const inMs = Date.now() - t0;
+    const area1 = JSON.stringify(await V(`return v.get('stage').getViewportSize()`));
+    await h.page.mouse.move(700, hostTop + 500, { steps: 6 });
+    await until(async () => (await mainOpacity()) === '0', 3000, 20);
+    const area2 = JSON.stringify(await V(`return v.get('stage').getViewportSize()`));
+    r.note('reading mode: the bar glides in within 300 ms and out again, and the pages\' area never changes size', inMs < 300 && area0 === area1 && area1 === area2, { inMs, area0, area1, area2 });
+    await E.click('Reading mode').catch(() => {});
+    await calm();
+    await L(() => document.querySelector('.editor-host.active .epdf-view')?.classList.contains('reading')) && (await E.view('return v.readingMode?.()'));
+  }
 
   // ================= the status bar
-  await E.click('Edit');
   await E.click('Note');
   const spot = await E.onScreen(0, { x: 420, y: 520, width: 1, height: 1 });
   await h.page.mouse.click(spot.x, spot.y);
@@ -186,7 +198,6 @@ try {
   await until(async () => !(await E.dirty()), 15000);
   await E.ready();
   await wait(600);
-  await E.click('Edit');
   await E.click('Edit text');
   await until(() => L(() => !!document.querySelector('.pdf-text-bar')), 3000);
   const w = await E.word('alpha');

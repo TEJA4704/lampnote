@@ -117,8 +117,7 @@ try {
 
   // ================= the viewer's own tools: all there, Lampnote's among them
   const names = await E.shown();
-  // (Edit opens the Edit row; the six kinds are under its More tools.)
-  await E.click('Edit');
+  // (The six kinds of tools are under More tools, on the main bar.)
   await wait(300);
   await E.click('More tools');
   await wait(300);
@@ -127,7 +126,7 @@ try {
   await wait(200);
   await h.page.keyboard.press('Escape');
   await wait(200);
-  const want = ['Menu', 'Thumbnails', 'Edit', 'Search', 'Comments'];
+  const want = ['Menu', 'Thumbnails', 'Edit text', 'Highlight', 'More tools', 'Search', 'Comments'];
   const wantKinds = ['Annotate', 'Shapes', 'Insert', 'Form', 'Redact', 'Measure'];
   r.note('its tools are all on: marking, shapes, stamps and signatures, forms, blacking out, measuring (under Edit), comments', want.every((w) => names.includes(w)) && wantKinds.every((k) => kinds.includes(k)), { bar: want.filter((w) => !names.includes(w)), edit: wantKinds.filter((k) => !kinds.includes(k)) });
   r.note('its own "Open" and its own document tabs are off (files open in Lampnote, each in a tab of Lampnote\'s)', !names.includes('Open') && !names.some((n) => /^book(\.pdf)?$/.test(n)), names.filter((n) => /open|book/i.test(n)));

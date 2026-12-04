@@ -743,20 +743,28 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
   let barsTimer = 0;
   function showBars(on: boolean) {
     window.clearTimeout(barsTimer);
+    barsTimer = 0;
+    if (el.classList.contains('bars-shown') === on) return;
     el.classList.toggle('bars-shown', on);
-    requestAnimationFrame(() => measureBars());
   }
   /** A menu or a box of the viewer's is open: the bars stay while it is. */
   const viewerMenuOpen = () =>
     !!element?.shadowRoot && [...element.shadowRoot.querySelectorAll('[role="menu"], [role="dialog"]')].some((m: Element) => (m as HTMLElement).getBoundingClientRect().width > 0);
+  // The bars come as soon as the pointer is near the top (a band of 40 px), stay while it is over
+  // them or just below, and go a moment after it moves on down (they float over the pages, so
+  // coming and going moves nothing else).
   host.addEventListener('mousemove', (e) => {
     if (!pagesOnly()) return;
     const top = host.getBoundingClientRect().top;
     const y = (e as MouseEvent).clientY - top;
-    if (y < 28) return showBars(true);
-    if (!el.classList.contains('bars-shown') || y < 150 || viewerMenuOpen()) return window.clearTimeout(barsTimer);
-    window.clearTimeout(barsTimer);
-    barsTimer = window.setTimeout(() => !viewerMenuOpen() && showBars(false), 600);
+    if (y < 40) return showBars(true);
+    const barsBottom = Number(el.style.getPropertyValue('--lp-bars-bottom').replace('px', '')) || 60;
+    if (!el.classList.contains('bars-shown') || y < barsBottom + 36 || viewerMenuOpen()) return window.clearTimeout(barsTimer);
+    if (barsTimer) return;
+    barsTimer = window.setTimeout(() => {
+      barsTimer = 0;
+      if (!viewerMenuOpen()) showBars(false);
+    }, 380);
   });
   host.addEventListener('mouseleave', () => {
     if (pagesOnly() && !viewerMenuOpen()) {
@@ -778,6 +786,12 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       const r = b.getBoundingClientRect();
       if (r.height > 0 && r.width > host.clientWidth * 0.5 && r.top - top < 160) bottom = Math.max(bottom, r.bottom - top);
     }
+    // (Heights, not places: floating out of sight, the bars still have them.)
+    const main = element?.shadowRoot?.querySelector('[data-bar="main"]') as HTMLElement | null;
+    const mainH = main?.offsetHeight ?? 0;
+    if (mainH) el.style.setProperty('--lp-main-bar', `${mainH}px`);
+    const rowsH = bars.filter((b) => b.dataset.bar !== 'pager' && b.dataset.bar !== 'main' && b.offsetHeight > 0 && b.offsetWidth > host.clientWidth * 0.5).reduce((n, b) => Math.max(n, b.offsetHeight), 0);
+    el.style.setProperty('--lp-bars-bottom', `${mainH + rowsH}px`);
     const next = String(Math.round(bottom));
     if (el.dataset.topBar !== next) {
       el.dataset.topBar = next;
@@ -1238,17 +1252,6 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
   };
   const openSurfaces = (): any[] => (viewer?.tryGet?.('shell')?.listOpenSurfaces?.() ?? []).filter((x: any) => x.open !== false);
   const panelOpen = (id: string) => openSurfaces().some((x: any) => x.id === id);
-  /** A row of tools is open (the Edit row or one of the six kinds). */
-  const toolRowOpen = () => openSurfaces().some((x: any) => x.exclusive === 'mode' && x.id !== 'mode:view');
-  /** Edit: the Edit row opens (also from one of the six kinds' rows); on the Edit row, it closes. */
-  function toggleEditRow() {
-    if (openSurfaces().some((x: any) => x.id === 'mode:edit')) {
-      textModeOn(false);
-      run('tool:pointer');
-      run('mode:view');
-      focusViewer();
-    } else run('mode:edit');
-  }
   /** An everyday tool's icon: taken where it is, or put down when it is the one in hand. */
   async function everyday(t: (typeof EVERYDAY)[number]) {
     if (!viewer) return;
@@ -1328,20 +1331,20 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
         { id: 'lampnote:slide', label: 'Slide when turning pages', run: () => setSetting('pdfSlide', !settings.pdfSlide), active: () => settings.pdfSlide },
         // How the pages are laid out, in one menu with its name on the button.
         { id: 'lampnote:layout', label: 'Layout', icon: 'doublePage', menu: 'lampnote-layout' },
-        // Marking and changing the PDF: one Edit button, as in 1.1.0. It opens the Edit row (the
-        // everyday tools as icons, Edit text, the six kinds under More tools, Done) and closes
-        // whatever row of tools is open.
-        { id: 'lampnote:edit', label: 'Edit', icon: 'pencilMarker', run: () => toggleEditRow(), active: () => toolRowOpen(), visible: () => !second },
-        // The everyday tools on the Edit row: a click takes one, a second click puts it down.
+        // Marking and changing the PDF, in the main bar itself (the owner, 4 Dec 2026: "keep all
+        // these items in the bar itself while removing the Edit icon"): Edit text, the everyday
+        // tools as icons (a click takes one, a second click puts it down), Style, Undo, Redo, and
+        // the six kinds under More tools. None of them in the second view, which only reads.
         ...EVERYDAY.map((t) => ({
           id: `lampnote:take-${t.tool}`,
           label: t.label,
           icon: t.icon,
           run: () => void everyday(t),
           active: () => (t.in === 'panel' ? panelOpen(t.panel) : activeTool() === t.tool),
+          visible: () => !second,
         })),
-        { id: 'lampnote:edit-text', label: 'Edit text', icon: 'editText', run: () => textModeOn(!textMode), active: () => textMode },
-        { id: 'lampnote:more-tools', label: 'More tools', icon: 'dots', menu: 'lampnote-more' },
+        { id: 'lampnote:edit-text', label: 'Edit text', icon: 'editText', run: () => textModeOn(!textMode), active: () => textMode, visible: () => !second },
+        { id: 'lampnote:more-tools', label: 'More tools', icon: 'dots', menu: 'lampnote-more', visible: () => !second },
         // Back to the size a PDF opens at, beside the zoom's minus and plus.
         { id: 'lampnote:zoom-default', label: 'Default size', icon: 'zoomDefault', shortcut: 'Ctrl+0', run: () => run('zoom:automatic') },
         { id: 'mode:view', label: 'Done', icon: 'check' },
@@ -1364,23 +1367,11 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
             { title: 'Turn', items: ['view:rotate-clockwise', 'view:rotate-counterclockwise'] },
           ])
           .addMenu('lampnote-more', [{ title: 'All the tools, by kind', items: KINDS_OF_TOOLS.map((k) => `mode:${k}`) }])
-          // The Edit row: what is changed most, as icons; Done at its end.
-          .addBar('edit', {
-            place: 'top',
-            mode: 'edit',
-            title: 'Edit',
-            center: [
-              { id: 'edit-text', items: [{ command: 'lampnote:edit-text', variants: ['icon+label', 'icon'], importance: 5 }], importance: 5 },
-              { id: 'everyday', items: EVERYDAY.map((t) => ({ command: `lampnote:take-${t.tool}`, importance: 5 })), importance: 5 },
-              { id: 'style', items: ['panel:style'], importance: 3 },
-              { id: 'history', items: ['history:undo', 'history:redo'], importance: 4 },
-              { id: 'more', items: [{ command: 'lampnote:more-tools', variants: ['icon+label', 'icon'], importance: 4 }], importance: 4 },
-              { id: 'done', items: [{ command: 'mode:view', variants: ['icon+label', 'icon'], importance: 5, emphasis: 'primary' }], importance: 5 },
-            ],
-          })
-          // The bar across the top, calm: the document's menu, the page list and contents, the
-          // size; how the pages look (layout, colours); Edit; finding and comments; reading
-          // mode and full screen.
+          // The one bar across the top: the document's menu, the page list and contents, the
+          // size; how the pages look (layout, colours); in the middle what changes the PDF
+          // (Edit text, the everyday tools, Style, Undo, Redo, More tools); finding and
+          // comments; reading mode and full screen. When the window is narrow the least needed
+          // go into the bar's own overflow menu first (importance 2 before 5).
           .addBar('main', {
             place: 'top',
             start: [
@@ -1390,7 +1381,13 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
               { id: 'look', items: [{ command: 'lampnote:layout', variants: ['icon+label', 'icon'], importance: 4 }, { command: 'lampnote:colours', importance: 2 }], importance: 3 },
               { id: 'tools', items: ['tool:pan', 'tool:pointer'], importance: 2 },
             ],
-            center: [{ id: 'edit', items: [{ command: 'lampnote:edit', variants: ['icon+label', 'icon'], importance: 5 }], importance: 5 }],
+            center: [
+              { id: 'edit-text', items: [{ command: 'lampnote:edit-text', variants: ['icon+label', 'icon'], importance: 4 }], importance: 4 },
+              { id: 'everyday', items: EVERYDAY.map((t) => ({ command: `lampnote:take-${t.tool}`, importance: t.in === 'place' ? 4 : 3 })), importance: 4 },
+              { id: 'style', items: [{ command: 'panel:style', importance: 2 }], importance: 2 },
+              { id: 'history', items: [{ command: 'history:undo', importance: 3 }, { command: 'history:redo', importance: 2 }], importance: 3 },
+              { id: 'more', items: [{ command: 'lampnote:more-tools', variants: ['icon+label', 'icon'], importance: 3 }], importance: 3 },
+            ],
             end: [
               { id: 'panels', items: ['panel:search', 'panel:comments'], importance: 5 },
               { id: 'reading', items: ['lampnote:reading', 'lampnote:fullscreen'], importance: 4 },

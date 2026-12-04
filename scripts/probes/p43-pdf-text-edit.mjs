@@ -117,7 +117,6 @@ try {
 
   // ================= in: Edit → Edit text
   const rows = await (async () => {
-    await E.click('Edit');
     await wait(300);
     return E.shown();
   })();
@@ -207,7 +206,6 @@ try {
   // ================= a turned page: the new line where it was clicked
   await V(`v.get('stage').goToPage(1, { behavior: 'instant' }); return true`);
   await wait(900);
-  await E.click('Edit');
   await E.click('Edit text');
   await until(bar, 3000);
   const turned = await E.word('Turned', 1);
@@ -231,7 +229,6 @@ try {
   r.note('Save: the file as it was, with the changes added to its end', keeps(original, saved) && saved.length > original.length, `${original.length} → ${saved.length}`);
   r.note('…read by a fresh PDFium: the new words, the emptied line gone, the rest as it was', /Hello Lampnote/.test(text0) && !/Third line/.test(text0) && /alpha beta gamma/.test(text0) && /keep this line/.test(text0) && /Sideways/.test(info.pages?.[1]?.text ?? ''), text0);
   await settled();
-  await E.click('Edit');
   await E.click('Edit text');
   await until(bar, 3000);
   await clearToasts();
@@ -255,7 +252,6 @@ try {
     [...document.querySelectorAll('.modal button')].find((b) => b.textContent.trim() === 'Change').click();
   });
   await wait(500);
-  await E.click('Edit');
   await E.click('Edit text');
   await until(bar, 3000);
   await clickWord('Marked');
@@ -279,7 +275,6 @@ try {
     await pw.fill(PASS);
     await L(() => document.querySelector('.modal button.primary')?.click());
     await settled();
-    await E.click('Edit');
     await E.click('Edit text');
     await until(bar, 3000);
     await clickWord('Locked');
@@ -300,7 +295,6 @@ try {
   const lettersBefore = fileNow('letters.pdf');
   await E.click('Thumbnails');
   await wait(900);
-  await E.click('Edit');
   await E.click('Edit text');
   await until(bar, 3000);
   const opened = await clickWord('Hello');

@@ -1463,7 +1463,13 @@ html.reading-full .app {
   display: none;
 }
 /* Reading mode and full screen: only the pages. The viewer's bars (reached through their
-   `::part` names) are hidden, and come back over the pages while the mouse is at the top. */
+   `::part` names) float over the pages, out of sight, and glide in while the pointer is at the
+   top: a short slide and a fade, and nothing else moves. (Until 4 Dec 2026 they were switched
+   off and on: each time the pages' area changed size and every page was laid out and drawn
+   again, which the owner felt as "stuck and slow".) */
+.epdf-view .epdf-host > embedpdf-viewer {
+  position: relative;
+}
 html.reading-full .epdf-view embedpdf-viewer::part(toolbar-main),
 html.reading-full .epdf-view embedpdf-viewer::part(toolbar-annotate),
 html.reading-full .epdf-view embedpdf-viewer::part(toolbar-shapes),
@@ -1478,7 +1484,33 @@ html.reading-full .epdf-view embedpdf-viewer::part(toolbar-measure),
 .epdf-view.reading embedpdf-viewer::part(toolbar-form),
 .epdf-view.reading embedpdf-viewer::part(toolbar-redact),
 .epdf-view.reading embedpdf-viewer::part(toolbar-measure) {
-  display: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  transform: translateY(-104%);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 160ms ease-out;
+  will-change: transform, opacity;
+}
+/* A row of tools sits just under the main bar. */
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-annotate),
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-shapes),
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-insert),
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-form),
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-redact),
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-measure),
+.epdf-view.reading embedpdf-viewer::part(toolbar-annotate),
+.epdf-view.reading embedpdf-viewer::part(toolbar-shapes),
+.epdf-view.reading embedpdf-viewer::part(toolbar-insert),
+.epdf-view.reading embedpdf-viewer::part(toolbar-form),
+.epdf-view.reading embedpdf-viewer::part(toolbar-redact),
+.epdf-view.reading embedpdf-viewer::part(toolbar-measure) {
+  top: var(--lp-main-bar, 48px);
 }
 html.reading-full .epdf-view.bars-shown embedpdf-viewer::part(toolbar-main),
 html.reading-full .epdf-view.bars-shown embedpdf-viewer::part(toolbar-annotate),
@@ -1494,7 +1526,29 @@ html.reading-full .epdf-view.bars-shown embedpdf-viewer::part(toolbar-measure),
 .epdf-view.reading.bars-shown embedpdf-viewer::part(toolbar-form),
 .epdf-view.reading.bars-shown embedpdf-viewer::part(toolbar-redact),
 .epdf-view.reading.bars-shown embedpdf-viewer::part(toolbar-measure) {
-  display: flex;
+  transform: none;
+  opacity: 1;
+  pointer-events: auto;
+  box-shadow: 0 10px 28px -12px rgb(0 0 0 / 0.35);
+}
+@media (prefers-reduced-motion: reduce) {
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-main),
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-annotate),
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-shapes),
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-insert),
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-form),
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-redact),
+html.reading-full .epdf-view embedpdf-viewer::part(toolbar-measure),
+.epdf-view.reading embedpdf-viewer::part(toolbar-main),
+.epdf-view.reading embedpdf-viewer::part(toolbar-annotate),
+.epdf-view.reading embedpdf-viewer::part(toolbar-shapes),
+.epdf-view.reading embedpdf-viewer::part(toolbar-insert),
+.epdf-view.reading embedpdf-viewer::part(toolbar-form),
+.epdf-view.reading embedpdf-viewer::part(toolbar-redact),
+.epdf-view.reading embedpdf-viewer::part(toolbar-measure) {
+    transition: opacity 120ms linear;
+    transform: none;
+  }
 }
 
 /* Edit text: the PDF's own words. A thin box shows the piece under the mouse; a click opens a
