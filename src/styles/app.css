@@ -2011,6 +2011,13 @@ body.printing .print-root {
   flex-direction: column;
   gap: 8px;
 }
+/* A tall control: its name level with its first line (the pack's list), as in the other rows. */
+.form-row:has(> .pack-row) {
+  align-items: start;
+}
+.form-row:has(> .pack-row) > .lbl {
+  padding-top: 9px;
+}
 .pack-top {
   display: flex;
   align-items: center;

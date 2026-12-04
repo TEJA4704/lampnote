@@ -635,7 +635,7 @@ function renderStatus() {
     const goal = settings.wordGoal > 0 ? ` / ${settings.wordGoal}` : '';
     if (words !== null) {
       left.push(
-        h('span', { role: 'button', title: 'Word count. Click to set a goal.', onclick: () => run('write.goal') }, `${words.toLocaleString()}${goal} words${selected}`),
+        h('span', { role: 'button', title: 'Word count. Click to set a goal.', onclick: () => run('write.goal') }, `${words.toLocaleString()}${goal} ${goal || words !== 1 ? 'words' : 'word'}${selected}`),
         h('span', null, `${Math.max(1, Math.round(words / 230))} min read`),
       );
     } else left.push(h('span', null, 'Counting words…'));
