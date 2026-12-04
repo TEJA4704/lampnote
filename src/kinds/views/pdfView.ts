@@ -32,16 +32,27 @@ import type { Crumb, RichView } from '../host';
 import { askNewPassword, askPassword } from './readerDialogs';
 
 const PER_PAGE = 1000;
-/** The tools of the Edit menu's first part, as in 1.1.0's Edit bar. */
+/**
+ * The everyday tools, as icons on the Edit row (as in 1.1.0's Edit bar). `in: 'place'`: the tool
+ * is taken where it is, and a second click puts it down. A signature is chosen or drawn first,
+ * in its panel. Blacking out goes to its own row, where the marks are also applied.
+ */
 const EVERYDAY = [
-  { tool: 'highlight', mode: 'annotate', label: 'Highlight', icon: 'highlight' },
-  { tool: 'ink', mode: 'annotate', label: 'Draw', icon: 'pencilMarker' },
-  { tool: 'free-text', mode: 'annotate', label: 'Text', icon: 'freeText' },
-  { tool: 'note', mode: 'annotate', label: 'Note', icon: 'comment' },
-  { tool: 'image', mode: 'insert', label: 'Picture', icon: 'photo' },
-  { tool: 'signature', mode: 'insert', label: 'Signature', icon: 'signature' },
-  { tool: 'redact', mode: 'redact', label: 'Black out', icon: 'redact' },
+  { tool: 'highlight', mode: 'annotate', label: 'Highlight', icon: 'highlight', in: 'place' },
+  { tool: 'ink', mode: 'annotate', label: 'Draw', icon: 'pencilMarker', in: 'place' },
+  { tool: 'free-text', mode: 'annotate', label: 'Text', icon: 'freeText', in: 'place' },
+  { tool: 'note', mode: 'annotate', label: 'Note', icon: 'comment', in: 'place' },
+  { tool: 'image', mode: 'insert', label: 'Picture', icon: 'photo', in: 'place' },
+  { tool: 'signature', mode: 'insert', label: 'Signature', icon: 'signature', in: 'panel', panel: 'signatures' },
+  { tool: 'redact', mode: 'redact', label: 'Black out', icon: 'redact', in: 'row' },
 ] as const;
+/** Icons of Lampnote's own, 24 x 24 line drawings (Tabler's "zoom-reset" and "text-recognition"). */
+const OWN_ICONS = {
+  zoomDefault: ['M21 21l-6 -6', 'M3.268 12.043a7.017 7.017 0 0 0 6.634 4.957a7.012 7.012 0 0 0 7.043 -6.131a7 7 0 0 0 -5.314 -7.672a7.021 7.021 0 0 0 -8.241 4.403', 'M3 4v4h4'],
+  editText: ['M4 8v-2a2 2 0 0 1 2 -2h2', 'M4 16v2a2 2 0 0 0 2 2h2', 'M16 4h2a2 2 0 0 1 2 2v2', 'M16 20h2a2 2 0 0 0 2 -2v-2', 'M12 16v-7', 'M9 9h6'],
+};
+/** The six kinds of tools, each a row of its own. */
+const KINDS_OF_TOOLS = ['annotate', 'shapes', 'insert', 'form', 'redact', 'measure'];
 const MB = 1024 * 1024;
 // What the engine keeps in its memory between jobs (the fork's setting). EmbedPDF's defaults
 // (384 MB of parsed pages, 128 MB of decoded pictures) suit a server; on a 2,288-page book they
@@ -313,7 +324,10 @@ export function createPdfView(doc: Doc, second = false): RichView {
     }
     void reopen();
   }
+  /** The keyboard was in this PDF when it was read again (new colours): it goes back there. */
+  let refocusAfterOpen = false;
   function toggleOriginalColours() {
+    refocusAfterOpen = true;
     setSetting('pdfOriginalColours', !settings.pdfOriginalColours);
   }
   /** Page by page: whether the pages slide when they turn. */
@@ -1028,7 +1042,6 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
     hoverBox = null;
     if (on) {
       run('tool:pointer');
-      run('mode:view');
       textBar = h(
         'div',
         { class: 'pdf-text-bar', role: 'toolbar', 'aria-label': 'Editing the PDF\'s own text' },
@@ -1216,6 +1229,47 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
     }
   }
   /** Open a kind of tools (its row shows) and take one of its tools in hand. */
+  const activeTool = (): string => {
+    try {
+      return viewer?.tryGet?.('interaction')?.getActiveToolId?.() ?? 'pointer';
+    } catch {
+      return 'pointer';
+    }
+  };
+  const openSurfaces = (): any[] => (viewer?.tryGet?.('shell')?.listOpenSurfaces?.() ?? []).filter((x: any) => x.open !== false);
+  const panelOpen = (id: string) => openSurfaces().some((x: any) => x.id === id);
+  /** A row of tools is open (the Edit row or one of the six kinds). */
+  const toolRowOpen = () => openSurfaces().some((x: any) => x.exclusive === 'mode' && x.id !== 'mode:view');
+  /** Edit: the Edit row opens (also from one of the six kinds' rows); on the Edit row, it closes. */
+  function toggleEditRow() {
+    if (openSurfaces().some((x: any) => x.id === 'mode:edit')) {
+      textModeOn(false);
+      run('tool:pointer');
+      run('mode:view');
+      focusViewer();
+    } else run('mode:edit');
+  }
+  /** An everyday tool's icon: taken where it is, or put down when it is the one in hand. */
+  async function everyday(t: (typeof EVERYDAY)[number]) {
+    if (!viewer) return;
+    if (t.in === 'panel') {
+      const shell = viewer.tryGet?.('shell');
+      if (panelOpen(t.panel)) shell?.close?.(t.panel);
+      else {
+        textModeOn(false);
+        shell?.open?.(t.panel);
+      }
+      return;
+    }
+    if (t.in === 'row') return void takeTool(t.mode, `tool:${t.tool}`);
+    if (activeTool() === t.tool) return run('tool:pointer');
+    textModeOn(false);
+    try {
+      await viewer.commands.execute(`tool:${t.tool}`);
+    } catch {
+      /* not allowed for this PDF (a protected one, say): its own message is shown */
+    }
+  }
   async function takeTool(mode: string, tool: string) {
     if (!viewer) return;
     try {
@@ -1236,6 +1290,7 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       // opened in Lampnote, each in a tab of Lampnote's.
       features: { measurement: true, redaction: true, snapshots: true, 'forms.building': true, 'documents.open': false, 'documents.tabs': false, ...((window as any).__lampnoteFeatures ?? {}) },
       warnBeforeLeaving: false,
+      icons: OWN_ICONS,
       ...(second ? { readOnly: true } : {}),
       locale: 'en',
       engine: { memory: (window as any).__lampnoteEngineMemory ?? ENGINE_MEMORY, ...(colours ? { pageColors: colours } : {}) },
@@ -1244,6 +1299,11 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
         // Undo keeps every step since the PDF was read (it is read again after each save), so
         // that "nothing left to undo" means "as saved" (see the history below).
         history: { limit: 100000 },
+        // A new mark is not selected: its small menu of actions would sit over the next lines,
+        // and the next drag with the tool in hand landed on that menu instead of the words (the
+        // owner's report, 4 Dec 2026: "click to disable not working", marks that did not come).
+        // The tool stays in hand; a text box is typed in at once.
+        annotation: { afterCreate: { select: false, tool: 'stay', editText: true } },
         // A PDF's own scripts never run in Lampnote (they are off by default; said here too).
         actions: { javascript: { enabled: false } },
         ...((window as any).__lampnoteRenderFormat ? { render: { format: (window as any).__lampnoteRenderFormat } } : {}),
@@ -1268,13 +1328,22 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
         { id: 'lampnote:slide', label: 'Slide when turning pages', run: () => setSetting('pdfSlide', !settings.pdfSlide), active: () => settings.pdfSlide },
         // How the pages are laid out, in one menu with its name on the button.
         { id: 'lampnote:layout', label: 'Layout', icon: 'doublePage', menu: 'lampnote-layout' },
-        // Marking and changing the PDF: one Edit button, as in 1.1.0. Its kinds of tools in a
-        // menu; the tools of the kind picked show in a row with Done at its end.
-        { id: 'lampnote:edit', label: 'Edit', icon: 'pencilMarker', menu: 'lampnote-edit', visible: () => !second },
-        // The everyday tools, two clicks away as in 1.1.0 (Edit, then the tool): each opens its
-        // row of tools with the tool in hand.
-        ...EVERYDAY.map((t) => ({ id: `lampnote:take-${t.tool}`, label: t.label, icon: t.icon, run: () => void takeTool(t.mode, `tool:${t.tool}`) })),
-        { id: 'lampnote:edit-text', label: 'Edit text', icon: 'text', run: () => textModeOn(!textMode), active: () => textMode },
+        // Marking and changing the PDF: one Edit button, as in 1.1.0. It opens the Edit row (the
+        // everyday tools as icons, Edit text, the six kinds under More tools, Done) and closes
+        // whatever row of tools is open.
+        { id: 'lampnote:edit', label: 'Edit', icon: 'pencilMarker', run: () => toggleEditRow(), active: () => toolRowOpen(), visible: () => !second },
+        // The everyday tools on the Edit row: a click takes one, a second click puts it down.
+        ...EVERYDAY.map((t) => ({
+          id: `lampnote:take-${t.tool}`,
+          label: t.label,
+          icon: t.icon,
+          run: () => void everyday(t),
+          active: () => (t.in === 'panel' ? panelOpen(t.panel) : activeTool() === t.tool),
+        })),
+        { id: 'lampnote:edit-text', label: 'Edit text', icon: 'editText', run: () => textModeOn(!textMode), active: () => textMode },
+        { id: 'lampnote:more-tools', label: 'More tools', icon: 'dots', menu: 'lampnote-more' },
+        // Back to the size a PDF opens at, beside the zoom's minus and plus.
+        { id: 'lampnote:zoom-default', label: 'Default size', icon: 'zoomDefault', shortcut: 'Ctrl+0', run: () => run('zoom:automatic') },
         { id: 'mode:view', label: 'Done', icon: 'check' },
       ],
       layout: (layout: any) => {
@@ -1294,11 +1363,21 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
             { title: 'Size', items: ['zoom:fit-width', 'zoom:fit-page', 'zoom:automatic'] },
             { title: 'Turn', items: ['view:rotate-clockwise', 'view:rotate-counterclockwise'] },
           ])
-          .addMenu('lampnote-edit', [
-            ['lampnote:edit-text'],
-            EVERYDAY.map((t) => `lampnote:take-${t.tool}`),
-            { title: 'All the tools', items: ['mode:annotate', 'mode:shapes', 'mode:insert', 'mode:form', 'mode:redact', 'mode:measure'] },
-          ])
+          .addMenu('lampnote-more', [{ title: 'All the tools, by kind', items: KINDS_OF_TOOLS.map((k) => `mode:${k}`) }])
+          // The Edit row: what is changed most, as icons; Done at its end.
+          .addBar('edit', {
+            place: 'top',
+            mode: 'edit',
+            title: 'Edit',
+            center: [
+              { id: 'edit-text', items: [{ command: 'lampnote:edit-text', variants: ['icon+label', 'icon'], importance: 5 }], importance: 5 },
+              { id: 'everyday', items: EVERYDAY.map((t) => ({ command: `lampnote:take-${t.tool}`, importance: 5 })), importance: 5 },
+              { id: 'style', items: ['panel:style'], importance: 3 },
+              { id: 'history', items: ['history:undo', 'history:redo'], importance: 4 },
+              { id: 'more', items: [{ command: 'lampnote:more-tools', variants: ['icon+label', 'icon'], importance: 4 }], importance: 4 },
+              { id: 'done', items: [{ command: 'mode:view', variants: ['icon+label', 'icon'], importance: 5, emphasis: 'primary' }], importance: 5 },
+            ],
+          })
           // The bar across the top, calm: the document's menu, the page list and contents, the
           // size; how the pages look (layout, colours); Edit; finding and comments; reading
           // mode and full screen.
@@ -1307,7 +1386,7 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
             start: [
               { id: 'document', items: ['menu:document'], importance: 5 },
               { id: 'view', items: [{ command: 'panel:thumbnails', importance: 5 }, 'panel:outline'], importance: 3 },
-              { id: 'zoom', items: [{ custom: 'zoom', command: 'menu:zoom', variants: ['inline', 'button'] }], importance: 4 },
+              { id: 'zoom', items: [{ custom: 'zoom', command: 'menu:zoom', variants: ['inline', 'button'] }, { command: 'lampnote:zoom-default', importance: 3 }], importance: 4 },
               { id: 'look', items: [{ command: 'lampnote:layout', variants: ['icon+label', 'icon'], importance: 4 }, { command: 'lampnote:colours', importance: 2 }], importance: 3 },
               { id: 'tools', items: ['tool:pan', 'tool:pointer'], importance: 2 },
             ],
@@ -1381,6 +1460,10 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
         }
         stored = {};
         applySlide();
+        if (refocusAfterOpen) {
+          refocusAfterOpen = false;
+          setTimeout(() => !destroyed && focusViewer(), 60);
+        }
         keep(s?.onSettingsChanged?.(viewChanged));
         keep(s?.onZoomChanged?.(viewChanged));
         keep(s?.onMotionEnded?.(viewChanged));
@@ -1599,9 +1682,9 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
     },
     true,
   );
-  host.addEventListener(
-    'keydown',
-    (e) => {
+  /** Esc on a PDF tab: one thing at a time (below). */
+  function onEsc(e: KeyboardEvent) {
+    {
       if (e.key !== 'Escape') return;
       // Esc in the find box closes it, as it does in every reader (the viewer leaves it open).
       const inFind = (() => {
@@ -1671,9 +1754,22 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
         readingMode(false);
         return done();
       }
-    },
-    true,
-  );
+    }
+  }
+  host.addEventListener('keydown', onEsc, true);
+  // After a tool is used the keyboard is often left on the window itself (not in the pages), and
+  // Esc then reached nothing (the owner's report, 4 Dec 2026). So while this PDF is the tab in
+  // front, an Esc that no field, dialog or menu has is the PDF's too.
+  const onWindowEsc = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || textMode || destroyed) return;
+    if (!el.isConnected || el.offsetParent === null || !el.closest('.editor-host')?.classList.contains('active')) return;
+    if (e.target instanceof Node && host.contains(e.target)) return;
+    const a = document.activeElement;
+    if (a && a !== document.body && a !== document.documentElement && !host.contains(a)) return;
+    if (document.querySelector('.overlay, .menu[role="menu"]')) return;
+    onEsc(e);
+  };
+  window.addEventListener('keydown', onWindowEsc, true);
 
   // A second click on the tool in hand puts it down (back to the pointer), as in 1.1.0.
   host.addEventListener(
@@ -1830,7 +1926,9 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
     save,
     fullScreen: () => fullScreen(!isFull()),
     readingMode: () => readingMode(!reading),
-    undo: () => run('history:undo'),
+    // The last change, whichever it was: a change to the text (Edit text) when nothing was
+    // marked after it, else the viewer's own.
+    undo: () => (textUndo.length && !viewerUnfolded() ? void undoText() : run('history:undo')),
     redo: () => run('history:redo'),
     here: () => hereNow(),
     reveal(at: number) {
@@ -1853,14 +1951,16 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       if (waitingLocked) return 'Protected with a password';
       if (failed) return 'Could not be read';
       if (!docId) return 'Opening…';
-      if (!pageCount) return `No pages${changed ? ' · Unsaved changes' : ''}`;
-      return `Page ${(page + 1).toLocaleString()} of ${pageCount.toLocaleString()} · ${Math.round(zoom * 100)}%${changed ? ' · Unsaved changes' : ''}`;
+      // (Saved or not is said once, at the right of the status bar.)
+      if (!pageCount) return 'No pages';
+      return `Page ${(page + 1).toLocaleString()} of ${pageCount.toLocaleString()} · ${Math.round(zoom * 100)}%`;
     },
     outline() {
       return outline.map((o) => ({ label: o.label, level: o.level, at: o.at }));
     },
     destroy() {
       window.removeEventListener('keydown', textKeys, true);
+      window.removeEventListener('keydown', onWindowEsc, true);
       saveViewNow();
       barsWatch.disconnect();
       window.clearTimeout(viewTimer);

@@ -117,9 +117,14 @@ try {
 
   // ================= the viewer's own tools: all there, Lampnote's among them
   const names = await E.shown();
+  // (Edit opens the Edit row; the six kinds are under its More tools.)
   await E.click('Edit');
   await wait(300);
+  await E.click('More tools');
+  await wait(300);
   const kinds = (await SR(`return [...sr.querySelectorAll('[role="menuitem"]')].filter((b) => b.offsetParent).map((b) => b.textContent.trim())`)) ?? [];
+  await h.page.keyboard.press('Escape');
+  await wait(200);
   await h.page.keyboard.press('Escape');
   await wait(200);
   const want = ['Menu', 'Thumbnails', 'Edit', 'Search', 'Comments'];

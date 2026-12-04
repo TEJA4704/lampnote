@@ -96,7 +96,7 @@ export function buildShell(root: HTMLElement) {
     docTitle,
     modes,
     iconButton('sparkles', 'AI helper (Ctrl+J)', () => run('ai.panel')),
-    iconButton('search', 'All commands (Ctrl+Shift+P)', () => run('palette.commands')),
+    iconButton('command', 'All commands (Ctrl+Shift+P)', () => run('palette.commands')),
     iconButton('settings', 'Settings (Ctrl+,)', () => run('app.settings')),
   );
 
@@ -578,9 +578,9 @@ function renderStatus() {
       ...pens.map((pen) => h('span', { role: 'button', class: 'status-pen', style: `--pen-color: var(--pen-${pen.color})`, title: `“${pen.word}” is lit up. Click to put this pen away.`, onclick: () => togglePen(pen.word) }, pen.word.length > 18 ? pen.word.slice(0, 17) + '…' : pen.word)),
       h('span', { class: 'grow' }),
       d.kind.id === 'pdf'
-        ? h('span', { title: 'A saved change is added to the end of the file; More → Earlier saves goes back' }, d.dirty ? 'Unsaved changes' : 'Saved')
+        ? h('span', { title: "A saved change is added to the end of the file; the PDF's menu (☰) → Earlier saves goes back" }, d.dirty ? 'Unsaved changes' : 'Saved')
         : h('span', { title: 'Lampnote has no way to write this file' }, 'Read only'),
-      h('span', { role: 'button', class: 'status-zoom', title: 'Zoom of the whole window. Click to change.', onclick: (e: MouseEvent) => run('view.zoomMenu', { x: e.clientX - 40, y: e.clientY }) }, `${settings.zoom}%`),
+      h('span', { role: 'button', class: 'status-zoom', title: 'Zoom of the whole window (the pages have their own, beside the page number). Click to change.', onclick: (e: MouseEvent) => run('view.zoomMenu', { x: e.clientX - 40, y: e.clientY }) }, `Window ${settings.zoom}%`),
     ]);
     return;
   }

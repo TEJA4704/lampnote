@@ -658,6 +658,10 @@ function makeTree(doc: Doc, lang: 'json' | 'xml'): RichView {
 
   return {
     el,
+    copy() {
+      const node = flat[active];
+      if (node) void navigator.clipboard.writeText(node.children ? text.slice(node.from, node.to) : (node.value ?? '')).then(() => toast('Copied.'));
+    },
     refresh() {
       if (doc.view.state.doc.toString() === text) return;
       parse();

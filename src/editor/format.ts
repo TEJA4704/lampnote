@@ -4,6 +4,7 @@
 import { EditorSelection } from '@codemirror/state';
 import type { ChangeSpec } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
+import { emit } from '../app/bus';
 
 type Cmd = (view: EditorView) => boolean;
 
@@ -246,8 +247,10 @@ export function suggestChange(kind: 'insert' | 'delete' | 'replace'): Cmd {
     const sel = view.state.selection.main;
     const text = view.state.sliceDoc(sel.from, sel.to);
     if (kind === 'insert') insertText(view, '{++++}', 3);
-    else if (kind === 'delete' && text) insertText(view, `{--${text}--}`);
-    else if (kind === 'replace' && text) insertText(view, `{~~${text}~>~~}`, text.length + 5);
+    // Nothing selected: said, not done in silence.
+    else if (!text) emit('toast', `Select the words to suggest ${kind === 'delete' ? 'deleting' : 'replacing'} first.`);
+    else if (kind === 'delete') insertText(view, `{--${text}--}`);
+    else insertText(view, `{~~${text}~>~~}`, text.length + 5);
     return true;
   };
 }
@@ -266,6 +269,7 @@ export function resolveSuggestions(accept: boolean): Cmd {
       .replace(/\{==([\s\S]*?)==\}/g, '$1')
       .replace(/\{>>[\s\S]*?<<\}/g, '');
     if (out !== text) view.dispatch({ changes: { from, to, insert: out }, userEvent: 'input.review' });
+    else emit('toast', sel.empty ? 'There are no suggestions in this document.' : 'There are no suggestions in the selected words.');
     view.focus();
     return true;
   };

@@ -798,6 +798,13 @@ export function createTableView(doc: Doc): RichView {
 
   return {
     el,
+    copy: () => copyCell(),
+    async cut() {
+      if (readOnly) return copyCell();
+      await copyCell();
+      await setValue(active.at, active.col, '');
+    },
+    paste: () => pasteCell(),
     refresh() {
       source.refresh();
       schedule();

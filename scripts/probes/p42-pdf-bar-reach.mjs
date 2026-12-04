@@ -192,10 +192,11 @@ try {
   await V(`return v.commands.execute('history:undo').then(() => true)`);
   await until(async () => !(await E.dirty()), 3000);
   await wait(900);
-  r.note('…and Undo takes it back: nothing left unsaved (the tab and the status line both say so)', !(await E.dirty()) && !/Unsaved/.test(await E.status()) && (await V(`return v.get('annotation').list().length`)) === 0, await E.status());
+  const statusLine = () => L(() => document.querySelector('footer.status')?.textContent ?? '');
+  r.note('…and Undo takes it back: nothing left unsaved (the tab and the status line both say so)', !(await E.dirty()) && !/Unsaved/.test(await statusLine()) && (await V(`return v.get('annotation').list().length`)) === 0, await E.status());
   await V(`return v.commands.execute('history:redo').then(() => true)`);
   await until(() => E.dirty(), 3000);
-  r.note('…and Redo brings it back, unsaved again', (await E.dirty()) && /Unsaved/.test(await E.status()), await E.status());
+  r.note('…and Redo brings it back, unsaved again', (await E.dirty()) && /Unsaved/.test(await statusLine()), await statusLine());
   await V(`return v.commands.execute('history:undo').then(() => true)`);
   await until(async () => !(await E.dirty()), 3000);
 

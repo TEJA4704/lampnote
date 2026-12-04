@@ -68,7 +68,11 @@ export function epdf(h) {
       let p = null;
       // As a person finds them: the kinds of tools are in the Edit menu, and "View" (back to
       // reading) is the Done button at the end of a row of tools.
-      if (KINDS.includes(label) && !(await control(label))) await api.click('Edit');
+      // (Since 4 Dec 2026: Edit opens the Edit row, and the six kinds are under its More tools.)
+      if (KINDS.includes(label) && !(await control(label))) {
+        if (!(await control('More tools'))) await api.click('Edit');
+        await api.click('More tools');
+      }
       if (label === 'View' && !(await control('View'))) label = 'Done';
       await until(async () => (p = await control(label)) !== null, 2500);
       if (!p) return false;

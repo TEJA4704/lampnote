@@ -23,7 +23,7 @@ import { createElectronBackend, hasElectron } from './backend/electron';
 import { createWebBackend } from './backend/web';
 import { emit, on } from './app/bus';
 import { available, commands, handleKey, register, run, setBeforeRun, setCommandGate, setErrorSink } from './app/commands';
-import { commitRichEdits, findInRich, focusDoc, initRichViews, richViewOf } from './kinds/host';
+import { commitRichEdits, findInRich, focusDoc, initRichViews, richShown, richViewOf } from './kinds/host';
 import { pens, placesOf } from './kinds/places';
 import { initWayfinding, keepPlacesBeforeClose, outlineOf, placeNow, revealPlace, setTrailHook } from './kinds/wayfinding';
 import { editCount, isLarge, largeOf, redoLarge, restoreLargeEdits, undoLarge } from './kinds/large';
@@ -225,6 +225,22 @@ function filePalette() {
   });
 }
 
+/** Commands made for Markdown: not offered for other kinds of file. */
+const MARKDOWN_ONLY = new Set([
+  'view.numbers', 'view.narrow', 'view.widen', 'view.foldAll', 'view.unfoldAll', 'view.mindmap', 'share.github', 'refactor.heading',
+  'review.comment', 'review.suggestInsert', 'review.suggestDelete', 'review.suggestReplace', 'review.acceptSuggestions', 'review.rejectSuggestions', 'ai.comments',
+  'view.syntaxHidden', 'view.syntaxDimmed', 'view.syntaxShown',
+]);
+/** The Edit menu's clipboard rows, and the view's own action for each. */
+const CLIPBOARD: Record<string, string> = { 'edit.copy': 'copy', 'edit.cut': 'cut', 'edit.paste': 'paste', 'edit.pastePlain': 'paste', 'edit.selectAll': 'selectAll' };
+/** For files of words only. */
+const WORDS_ONLY = new Set(['write.grammar', 'write.goal', 'read.aloud', 'read.stop']);
+/** Not for what is only read (a PDF, a book, a comic, a picture). */
+const NOT_FOR_READERS = new Set([
+  'edit.cut', 'edit.paste', 'edit.pastePlain', 'edit.selectAll', 'view.focus', 'view.typewriter', 'view.authorship',
+  'view.widthFull', 'view.widthWide', 'view.widthColumn', 'view.width', 'view.bigger', 'view.smaller',
+]);
+
 function headingPalette() {
   const d = active();
   if (!d) return;
@@ -237,7 +253,7 @@ function headingPalette() {
       keepOrder: false,
       items: items.map((it) => ({
         label: '  '.repeat(Math.max(0, it.level - 1)) + it.label,
-        hint: isLarge(d) ? '' : `line ${d.view.state.doc.lineAt(it.at).number}`,
+        hint: isLarge(d) || isReader(d) ? '' : `line ${d.view.state.doc.lineAt(it.at).number}`,
         icon: 'hash',
         search: it.label,
         run: () => {
@@ -353,6 +369,20 @@ async function start() {
     // A PDF, a book, a comic, a picture: only read. Nothing that writes, exports or changes text applies.
     // (The AI chat stays: it is sent only the passage selected, see features/ai.ts.)
     // (A PDF can be marked and changed: Undo and Redo then act on its marks.)
+    // Things made for Markdown (headings, sections, its marks for comments and suggestions):
+    // nothing to do in other kinds of file, so not offered there. (Add a comment wrote
+    // Markdown's comment marks into a log file.)
+    if (d.kind.id !== 'markdown' && MARKDOWN_ONLY.has(c.id)) return false;
+    // Writing words: for files of words (Markdown, plain text), not data, code or logs.
+    if (!d.kind.prose && WORDS_ONLY.has(c.id)) return false;
+    // A PDF, a book, a comic, a picture: no text to cut, paste, fold, dim or widen.
+    if (isReader(d) && NOT_FOR_READERS.has(c.id)) return false;
+    // A table, a tree or a log shown: Copy, Cut, Paste and Select all are the view's own, where
+    // it has them (a tree has no Paste, a log only Copy).
+    if (!isReader(d) && richShown(d) && CLIPBOARD[c.id]) {
+      const v = richViewOf(d) as any;
+      if (typeof v?.[CLIPBOARD[c.id]] !== 'function') return false;
+    }
     if (isReader(d) && d.kind.id === 'pdf' && (c.id === 'edit.undo' || c.id === 'edit.redo')) return true;
     if (isReader(d) && c.id !== 'ai.panel' && (['Share', 'Review', 'Write', 'Read', 'AI', 'Notes'].includes(c.group ?? '') || ['file.saveAs', 'view.mode', 'view.showAs', 'edit.undo', 'edit.redo', 'view.valueBar'].includes(c.id))) return false;
     return true;

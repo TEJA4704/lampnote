@@ -25,6 +25,14 @@ export interface RichView {
   find?(): boolean;
   /** Select all of the view's own text (Ctrl+A), where the view draws all of it. */
   selectAll?(): void;
+  /**
+   * The Edit menu's Copy, Cut and Paste in a view with a selection of its own (a cell, a key, a
+   * line), as its Ctrl+C, Ctrl+X and Ctrl+V do. A view without one of them: that menu row is not
+   * offered while the view is shown.
+   */
+  copy?(): void | Promise<void>;
+  cut?(): void | Promise<void>;
+  paste?(): void | Promise<void>;
   /** Where the reader is, outermost first ("orders", "[12]", "customer"), for the "you are here" bar. */
   where?(): Crumb[];
   /** Go to a place in the file's text (a pin, a trail stop): the view shows the row, the key… that holds it. */

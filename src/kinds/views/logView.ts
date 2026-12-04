@@ -714,6 +714,7 @@ function makeView(doc: Doc, isLog: boolean): RichView {
 
   return {
     el,
+    copy: () => copyLine(),
     refresh() {
       if (!large) {
         rebuild();

@@ -71,7 +71,8 @@ try {
   await E.click('Highlight');
   await until(E.dirty, 4000);
   r.note('Highlight: the tab says it has unsaved changes', await E.dirty());
-  r.note('…and so does the status bar', /Unsaved changes/.test(await status()), await status());
+  const bar = () => E.L(() => document.querySelector('footer.status')?.textContent ?? '');
+  r.note('…and so does the status bar', /Unsaved changes/.test(await bar()), await bar());
   r.note('…and nothing is written before Save', bytes('mark.pdf').equals(original));
   await view('v.reveal(1300)');
   await wait(500);

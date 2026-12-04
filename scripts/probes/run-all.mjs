@@ -31,8 +31,13 @@ for (const f of files) {
   const secs = Math.round((Date.now() - t0) / 1000);
   if (!m) {
     bad++;
-    failed.push(`${f}: did not finish (${run.error?.message ?? 'no summary line'})`);
+    failed.push(`${f}: did not finish (${run.error?.message ?? 'no summary line'}; exit ${run.status ?? run.signal ?? '?'})`);
     console.log(`??    ${f.padEnd(28)} did not finish after ${secs} s`);
+    // What it printed up to there, kept too: the last step it reached says where it stopped.
+    const keep = path.join(dir, '..', 'out', `${f.replace(/\.mjs$/, '')}-unfinished-${Date.now()}.log`);
+    fs.mkdirSync(path.dirname(keep), { recursive: true });
+    fs.writeFileSync(keep, out || '(nothing printed)');
+    failed.push(`${f}: what it printed in ${path.relative(path.join(dir, '..', '..'), keep)}`);
     continue;
   }
   ok += +m[2];

@@ -10,6 +10,7 @@ import { backend } from '../backend/api';
 import { on } from '../app/bus';
 import { available, commands, register, run } from '../app/commands';
 import { active } from '../app/docs';
+import { richShown, richViewOf } from '../kinds/host';
 import { APP_NAME } from '../app/name';
 import { activeTheme, runtime, setSetting, settings } from '../app/settings';
 import { THEMES, themeCommandId } from '../app/themes';
@@ -165,7 +166,7 @@ const MENUS: TopMenu[] = [
       t('view.sidebar', 'Sidebar', () => settings.sidebar),
       {
         label: 'Sidebar panels',
-        sub: [c('files.show'), c('outline.show'), c('search.folder'), c('links.show'), c('tags.show'), c('links.graph'), c('history.show'), c('changes.show'), c('git.show')],
+        sub: [c('files.show'), c('outline.show'), c('links.show'), c('tags.show'), c('links.graph'), c('git.show')],
       },
       c('view.mindmap'),
       c('share.github'),
@@ -199,7 +200,7 @@ const MENUS: TopMenu[] = [
       c('view.unfoldAll'),
       'sep',
       {
-        label: 'Zoom',
+        label: 'Zoom (the whole window)',
         sub: [
           c('view.zoomIn'),
           c('view.zoomOut'),
@@ -248,13 +249,12 @@ const MENUS: TopMenu[] = [
       c('review.outside'),
       'sep',
       c('folder.compat'),
-      c('share.check'),
     ],
   },
   {
     label: 'Help',
     key: 'h',
-    items: () => [c('palette.commands'), c('app.settings'), c('app.pluginsFolder', 'Open the data folder'), 'sep', c('app.about')],
+    items: () => [c('palette.commands'), 'sep', c('app.about')],
   },
 ];
 
@@ -292,8 +292,17 @@ let altAlone = false;
 const isCompact = () => getComputedStyle(compactButton).display !== 'none';
 
 function closeLevels(from = 0) {
+  clearTimeout(switchTimer);
   for (const l of levels.splice(from)) l.el.remove();
 }
+
+/** A menu with nothing that applies to the file in front (Paragraph on a PDF) is not shown. */
+function refreshTops() {
+  MENUS.forEach((m, i) => {
+    if (topButtons[i]) topButtons[i].hidden = !visible(m.items()).length;
+  });
+}
+const shown = (i: number) => !topButtons[i]?.hidden;
 
 function closeAll() {
   closeLevels();
@@ -308,8 +317,9 @@ function paintBar() {
 }
 
 function visible(items: Item[]): Item[] {
-  // Drop entries whose command does not exist in this build, then tidy the dividers.
-  const kept = items.filter((it) => it === 'sep' || 'sub' in it || commands.has(it.cmd));
+  // Drop entries whose command does not exist in this build, or does nothing for the file in
+  // front (Bold on a PDF, Fold all sections on a book), then tidy the dividers.
+  const kept = items.filter((it) => it === 'sep' || 'sub' in it || (commands.has(it.cmd) && available(commands.get(it.cmd)!)));
   const out: Item[] = [];
   for (const it of kept) {
     if (it === 'sep' && (!out.length || out[out.length - 1] === 'sep')) continue;
@@ -343,7 +353,7 @@ function buildLevel(items: Item[], depth: number): Level {
     const cmd = leaf ? commands.get(leaf.cmd) : undefined;
     const off = !!cmd && !available(cmd);
     const label = leaf ? (leaf.label ?? cmd!.title.replace(/^_/, '')) : (it as { label: string }).label;
-    const hint = leaf ? (leaf.hint ?? cmd!.keys?.split(',')[0]?.trim() ?? '') : '';
+    const hint = leaf ? (leaf.hint ?? cmd!.keys?.split(/,\s+/)[0]?.trim() ?? '') : '';
     const ticked = !!leaf?.checked?.();
     const row = h(
       'div',
@@ -362,8 +372,17 @@ function buildLevel(items: Item[], depth: number): Level {
     (row as any)._item = it;
     row.addEventListener('mouseenter', () => {
       setAt(depth, index);
-      if ('sub' in it) openSub(it.sub, depth, row, false);
-      else closeLevels(depth + 1);
+      clearTimeout(switchTimer);
+      // A submenu is open and the pointer crosses other rows on its way there (people move
+      // across at a slant): the switch waits a moment, and is let go if the pointer arrives.
+      const open = levels[depth + 1];
+      const switching = !!open && (open as any)._from !== row;
+      const go = () => {
+        if ('sub' in it) openSub(it.sub, depth, row, false);
+        else closeLevels(depth + 1);
+      };
+      if (switching) switchTimer = window.setTimeout(go, SWITCH_GRACE_MS);
+      else go();
     });
     row.addEventListener('click', () => choose(it, depth, row, false));
     level.rows.push(row);
@@ -389,11 +408,17 @@ function setAt(depth: number, index: number) {
   l.rows[index]?.scrollIntoView({ block: 'nearest' });
 }
 
+/** How long a submenu stays while the pointer crosses other rows on its way to it. */
+const SWITCH_GRACE_MS = 260;
+let switchTimer = 0;
+
 function openSub(items: Item[], depth: number, row: HTMLElement, byKeyboard: boolean) {
   if (levels[depth + 1] && (levels[depth + 1] as any)._from === row) return;
   closeLevels(depth + 1);
   const level = buildLevel(items, depth + 1);
   (level as any)._from = row;
+  // The pointer has reached this submenu: a switch waiting for it is let go.
+  level.el.addEventListener('mouseenter', () => clearTimeout(switchTimer));
   levels.push(level);
   const r = row.getBoundingClientRect();
   place(level.el, r.right + 2, r.top - 5, r.left - 2);
@@ -421,7 +446,8 @@ function step(delta: number) {
 
 function stepTop(delta: number, open: boolean) {
   if (top === -2) return;
-  const next = (top + delta + MENUS.length) % MENUS.length;
+  let next = (top + delta + MENUS.length) % MENUS.length;
+  for (let k = 0; k < MENUS.length && !shown(next); k++) next = (next + delta + MENUS.length) % MENUS.length;
   if (open) openTop(next, true);
   else {
     top = next;
@@ -440,7 +466,7 @@ function onKey(e: KeyboardEvent) {
     altAlone = false;
     if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && /^Key[A-Z]$/.test(e.code)) {
       const i = MENUS.findIndex((m) => m.key === e.code.slice(3).toLowerCase());
-      if (i >= 0) {
+      if (i >= 0 && (isCompact() || shown(i))) {
         e.preventDefault();
         e.stopImmediatePropagation();
         if (isCompact()) openTop(-2, true);
@@ -565,6 +591,11 @@ export function buildMenuBar(): HTMLElement {
     icon('menu'),
   );
   bar = h('nav', { class: 'menubar', role: 'menubar', 'aria-label': 'Menu bar' }, compactButton, topButtons);
+  // Which menus apply changes with the file in front, and with the settings.
+  on('doc:active', refreshTops);
+  on('docs:changed', refreshTops);
+  on('settings', refreshTops);
+  queueMicrotask(refreshTops);
 
   window.addEventListener('keydown', onKey, true);
   window.addEventListener('keyup', onKeyUp, true);
@@ -595,7 +626,14 @@ export function buildMenuBar(): HTMLElement {
 }
 
 function registerMenuCommands() {
-  const edit = (name: 'cut' | 'copy' | 'paste' | 'pastePlain' | 'selectAll') => () => backend().editAction(name);
+  const edit = (name: 'cut' | 'copy' | 'paste' | 'pastePlain' | 'selectAll') => () => {
+    // A table, a tree or a log shown: their own selection (a cell, a key, a line), as their keys do.
+    const d = active();
+    const v = d && richShown(d) ? richViewOf(d) : null;
+    const own = v && (name === 'pastePlain' ? v.paste : name === 'selectAll' ? v.selectAll : v[name]);
+    if (v && typeof own === 'function') return void own.call(v);
+    return backend().editAction(name);
+  };
   register(
     // No `keys` here on purpose: the editor and Windows already handle these shortcuts.
     { id: 'edit.cut', title: 'Cut', group: 'Edit', run: edit('cut') },

@@ -1529,6 +1529,10 @@ body.printing .print-root {
   flex: none;
   margin-left: 2px;
 }
+/* A menu with nothing for the file in front (Paragraph on a PDF) is not shown. */
+.menubar-btn[hidden] {
+  display: none !important;
+}
 .menubar-btn {
   border: none;
   background: transparent;
