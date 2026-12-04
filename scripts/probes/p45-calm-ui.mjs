@@ -96,8 +96,13 @@ try {
   await L(() => void window.__lampnote.run('palette.commands'));
   await wait(400);
   const firstNow = await L(() => { const x = document.querySelector('.palette-item'); return { label: x?.querySelector('.label')?.textContent ?? '', clock: !!x?.querySelector('svg[data-icon="clock"]') }; });
+  // (Every name starts at the same place, the clock's row and the rest alike: a screenshot showed
+  // them out of line, 5 Dec.)
+  const lefts = await L(() => [...new Set([...document.querySelectorAll('.palette-item .label')].slice(0, 30).map((x) => Math.round(x.getBoundingClientRect().left)))]);
+  const groupless = await L(() => [...document.querySelectorAll('.palette-item')].filter((x) => !x.querySelector('.palette-group')?.textContent).map((x) => x.querySelector('.label')?.textContent));
   await calm();
   r.note('the command palette: groups apart in a quieter colour, and the command used last comes first (with a clock)', rowsBefore.some((x) => x.group) && !!ran && firstNow.label === ran && firstNow.clock, { rowsBefore, ran, firstNow });
+  r.note('…every name in one column, and every command in a group', lefts.length === 1 && groupless.length === 0, { lefts, groupless: groupless.slice(0, 5) });
 
   // ================= Settings: its sections and a search
   await L(() => void window.__lampnote.run('app.settings'));

@@ -451,5 +451,5 @@ function openSettings(section?: string) {
 }
 
 export function registerSettings() {
-  register({ id: 'app.settings', title: 'Settings', keys: 'Ctrl+,', run: (section?: string) => openSettings(typeof section === 'string' ? section : undefined) });
+  register({ id: 'app.settings', title: 'Settings', group: 'App', keys: 'Ctrl+,', run: (section?: string) => openSettings(typeof section === 'string' ? section : undefined) });
 }

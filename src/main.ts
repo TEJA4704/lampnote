@@ -544,7 +544,7 @@ async function start() {
 
 function registerCoreCommands() {
   register(
-    { id: 'palette.commands', title: 'Show all commands', keys: 'Ctrl+Shift+P', run: commandPalette },
+    { id: 'palette.commands', title: 'Show all commands', group: 'App', keys: 'Ctrl+Shift+P', run: commandPalette },
     { id: 'palette.files', title: 'Find a document', group: 'Go', keys: 'Ctrl+P', run: filePalette },
     { id: 'palette.headings', title: 'Jump to a section', group: 'Go', keys: 'Ctrl+Shift+O', run: headingPalette, when: () => !!active() },
     { id: 'nav.back', title: 'Back', group: 'Go', keys: 'Alt+ArrowLeft', run: () => jump(backStack, fwdStack) },

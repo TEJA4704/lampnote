@@ -2077,6 +2077,10 @@ html.reading-full .rail {
 }
 
 /* The command palette: a command's group before its name, quieter. */
+.palette-icon-room {
+  flex: none;
+  width: 15px;
+}
 .palette-group {
   flex: none;
   min-width: 54px;

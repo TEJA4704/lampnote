@@ -155,6 +155,10 @@ export function openPalette(opts: PaletteOptions) {
       list.append(h('div', { class: 'palette-empty' }, 'Nothing found'));
       return;
     }
+    // The names stay in one column: when some rows have an icon (the commands used last, with a
+    // clock) or a group, the others keep the room for them (found in a screenshot, 5 Dec 2026).
+    const anyIcon = shown.some((s) => s.item.icon);
+    const anyGroup = shown.some((s) => s.item.group);
     shown.forEach((s, i) => {
       const row = h(
         'div',
@@ -170,8 +174,8 @@ export function openPalette(opts: PaletteOptions) {
           },
           onclick: () => choose(i),
         },
-        s.item.icon ? icon(s.item.icon, 15) : null,
-        s.item.group ? h('span', { class: 'palette-group' }, s.item.group) : null,
+        s.item.icon ? icon(s.item.icon, 15) : anyIcon ? h('span', { class: 'palette-icon-room', 'aria-hidden': 'true' }) : null,
+        s.item.group || anyGroup ? h('span', { class: 'palette-group' }, s.item.group ?? '') : null,
         h('span', { class: 'label' }, highlight(s.item.label, s.marks)),
         s.item.hint ? h('span', { class: 'hint' }, s.item.hint) : null,
       );
