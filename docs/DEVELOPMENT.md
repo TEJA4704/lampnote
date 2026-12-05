@@ -345,6 +345,12 @@ The owner's design brief and decisions are in [UI_DESIGN_PROPOSAL.md](UI_DESIGN_
 - **The palette** keeps `recentCommands` (six, latest first).
 - **Found by the full run after it:** Esc did not close Settings once its search box had the keyboard (it now empties the search, then closes); and **a book lost its place when its room changed size** (the window resized, the sidebar shown or folded): Foliate.js went back to the chapter's start, and its own CFI address could not bring it back in the new layout. The book view keeps the reader's own `place` (moves made by a resize are not counted) and, when a resize has settled (320 ms), goes to the same share of the same chapter (`keepPlace` in `bookView.ts`). It had been hidden: p36's check sat at the book's end until the rail changed the room. The next full run showed that move costing the reader their selection: opening the AI chat beside a book is such a resize, and the question went out without the passage (p27). Now the book stays put when it kept its place itself, and a passage selected before the move is selected again after it.
 
+## A PDF's text selected in reading order (5 December 2026)
+
+The owner's report on his own book: a selection took in the diagonal watermark and skipped a whole box. A PDF keeps its text in the order it was drawn (the sample's page 16, as PDFium reads it: the watermark first, then the header and the foot, the main text, and the two boxes last), and EmbedPDF's selection is a range of character numbers in that order. Fork change 9 (`@embedpdf/plugin-selection`, `src/reading.ts`) works out each page's reading order once per text layout and makes the selection cover what lies between its ends in that order; text turned off the page's axes is decoration (never hit, highlighted or copied). Highlights made from a selection follow, since they are built from the selection's line boxes; `readText` (Copy, the AI chat) gives the same order. Details and limits in [EMBEDPDF_FORK.md](EMBEDPDF_FORK.md) (change 9). Probe `p46-pdf-reading-order` (11 checks) drags with the real mouse on a page made like the book and on the owner's page 16; it reads the text from the viewer, never the clipboard.
+
+A watermark that is upright but faint is not caught (the geometry the selection gets has no colour); a diagonal one is.
+
 ## What the automated run covers
 
 `npm run test:app` starts the real app (the packaged one when `LAMPNOTE_EXE` is set) and checks:

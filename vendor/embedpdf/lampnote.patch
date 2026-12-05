@@ -1768,10 +1768,18 @@ index 6f1255c0..a0af1ee2 100644
      const { kernel, hub } = await boot();
      const log: string[] = [];
 diff --git a/packages/plugin/selection/src/controller.ts b/packages/plugin/selection/src/controller.ts
-index 0248a5cc..6811bbc1 100644
+index 0248a5cc..1e79b3d0 100644
 --- a/packages/plugin/selection/src/controller.ts
 +++ b/packages/plugin/selection/src/controller.ts
-@@ -51,6 +51,15 @@ const TEXT_READ_CONCURRENCY = 8;
+@@ -29,6 +29,7 @@ import type {
+ } from './contract';
+ import type { SelectionSegment } from './geometry';
+ import type { SelectionHostCapability } from './host-contract';
++import { readableCharAt, readingOf, readingRanges } from './reading';
+ import {
+   clearSelection,
+   contentChangedPagesOf,
+@@ -51,6 +52,15 @@ const TEXT_READ_CONCURRENCY = 8;
  /** An open-ended focus: settles to the page's real last character once its geometry loads. */
  const OPEN_END = Number.MAX_SAFE_INTEGER;
  
@@ -1787,7 +1795,7 @@ index 0248a5cc..6811bbc1 100644
  /** Everything the read model derives from one state object, built once per state. */
  interface ReadModel {
    readonly snapshot: SelectionSnapshot;
-@@ -110,6 +119,7 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
+@@ -110,6 +120,7 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
        const current = state().selection;
        if (current) recompute(current);
      },
@@ -1795,7 +1803,57 @@ index 0248a5cc..6811bbc1 100644
    });
  
    /** A page's snapshot while it is loaded and current: a page whose re-read
-@@ -132,6 +142,41 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
+@@ -120,7 +131,48 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
+   /** A page's text layout while it is loaded and current. */
+   const geometryFor = snapshotOf;
+ 
+-  const glyphAt = (layout: TextLayout, point: Point): number | null => layout.charAt(point);
++  /** The character at a point. A watermark's letters (decoration) are passed
++   *  over for the text under them, so the pointer never lands on them
++   *  (Lampnote: see ./reading.ts). */
++  const glyphAt = (layout: TextLayout, point: Point): number | null => {
++    const glyph = layout.charAt(point);
++    if (glyph == null) return null;
++    const reading = readingOf(layout);
++    return reading.decor[glyph] ? readableCharAt(reading, point) : glyph;
++  };
++
++  /**
++   * Where a character comes in its page's reading order: the page's first
++   * character stands for its start and its last for its end (select all, a
++   * page), and while the page's geometry is not loaded, its own number.
++   */
++  const readingKey = (position: GlyphPosition): number => {
++    const layout = geometryFor(position.page);
++    if (!layout) return position.glyph;
++    if (position.glyph <= 0) return -1;
++    if (position.glyph >= layout.charCount - 1) return Infinity;
++    return readingOf(layout).pos[position.glyph] ?? position.glyph;
++  };
++
++  /**
++   * The characters a page gives to the selection, as runs of consecutive
++   * characters in reading order (decoration left out); `start` and `end` are
++   * the selection's ends when they are on this page.
++   */
++  function pageRangesOf(
++    textLayout: TextLayout,
++    start: GlyphPosition | null,
++    end: GlyphPosition | null,
++  ): Array<[number, number]> {
++    const reading = readingOf(textLayout);
++    if (reading.readable === 0) return [];
++    const last = reading.readable - 1;
++    const at = (position: GlyphPosition): number => {
++      const key = readingKey(position);
++      return key < 0 ? 0 : key === Infinity ? last : Math.min(key, last);
++    };
++    return readingRanges(reading, start ? at(start) : 0, end ? at(end) : last);
++  }
+ 
+   /** Warm a page's geometry; the returned promise never rejects (see the host contract). */
+   function ensureLoaded(page: PageRef): Promise<void> {
+@@ -132,6 +184,41 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
      });
    }
  
@@ -1837,7 +1895,39 @@ index 0248a5cc..6811bbc1 100644
    // ── the range model ──
    function orderedEnds(selection: SelectionRange): {
      start: GlyphPosition;
-@@ -283,6 +328,7 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
+@@ -140,9 +227,11 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
+   } {
+     const anchorPageIndex = pageIndexOf(selection.anchor.page);
+     const focusPageIndex = pageIndexOf(selection.focus.page);
++    // On one page, the one that comes first in reading order (Lampnote).
+     const anchorFirst =
+       anchorPageIndex < focusPageIndex ||
+-      (anchorPageIndex === focusPageIndex && selection.anchor.glyph <= selection.focus.glyph);
++      (anchorPageIndex === focusPageIndex &&
++        readingKey(selection.anchor) <= readingKey(selection.focus));
+     return anchorFirst
+       ? { start: selection.anchor, end: selection.focus, direction: 'forward' }
+       : { start: selection.focus, end: selection.anchor, direction: 'backward' };
+@@ -181,9 +270,15 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
+         void ensureLoaded(page); // recomputes on arrival
+         continue;
+       }
+-      const from = i === startPageIndex ? start.glyph : 0;
+-      const to = i === endPageIndex ? end.glyph : textLayout.charCount - 1;
+-      segments[page.objectNumber] = textLayout.segments({ start: from, count: to - from + 1 });
++      // What lies between the ends in reading order, line by line (Lampnote).
++      const ranges = pageRangesOf(
++        textLayout,
++        i === startPageIndex ? start : null,
++        i === endPageIndex ? end : null,
++      );
++      segments[page.objectNumber] = ranges.flatMap(([from, to]) =>
++        textLayout.segments({ start: from, count: to - from + 1 }),
++      );
+     }
+     ctx.state.update(setSelection, clamped, segments);
+   }
+@@ -283,6 +378,7 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
  
    // ── events, derived from each state change ──
    ctx.state.onChange(({ previous, next }) => {
@@ -1845,7 +1935,71 @@ index 0248a5cc..6811bbc1 100644
      if (previous.selection === next.selection && previous.segments === next.segments) return;
      const model = readModel();
      changed.emit({ range: model.snapshot.range, pages: model.pages });
-@@ -520,6 +566,7 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
+@@ -397,8 +493,61 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
+ 
+   async function readText(options?: OperationOptions): Promise<string> {
+     ctx.assertAllowed(COPY_SCOPE, 'selection.readText');
+-    const range = readModel().snapshot.range;
+-    return range ? readRange(range, options) : '';
++    const selection = state().selection;
++    return selection ? readSelection(selection, options) : '';
++  }
++
++  /**
++   * The selection's text in reading order, as it is highlighted (Lampnote):
++   * each page's lines between the ends, watermark left out. A page whose
++   * geometry is not loaded gives its text in the order it was drawn.
++   */
++  async function readSelection(
++    selection: SelectionRange,
++    options?: OperationOptions,
++  ): Promise<string> {
++    const { start, end } = orderedEnds(selection);
++    const startPageIndex = pageIndexOf(start.page);
++    const endPageIndex = pageIndexOf(end.page);
++    if (startPageIndex < 0 || endPageIndex < 0) return '';
++    const spans: Array<{ page: PageRef; ranges: Array<[number, number]> }> = [];
++    for (let i = startPageIndex; i <= endPageIndex; i++) {
++      const page = pageAtIndex(i);
++      if (!page) continue;
++      const textLayout = geometryFor(page);
++      const from = i === startPageIndex ? start : null;
++      const to = i === endPageIndex ? end : null;
++      spans.push({
++        page,
++        ranges: textLayout
++          ? pageRangesOf(textLayout, from, to)
++          : [[from ? Math.max(0, from.glyph) : 0, to ? to.glyph : OPEN_END - 1]],
++      });
++    }
++    const signal = options?.signal;
++    const parts: string[] = new Array(spans.length);
++    for (let base = 0; base < spans.length; base += TEXT_READ_CONCURRENCY) {
++      if (signal?.aborted) {
++        throw new PluginError('operation-cancelled', 'selection', 'reading the text was cancelled');
++      }
++      const batch = spans.slice(base, base + TEXT_READ_CONCURRENCY);
++      const snapshots = await ctx.cancellable(
++        signal,
++        Promise.all(batch.map((span) => pageText(span.page))),
++      );
++      snapshots.forEach((snapshot, index) => {
++        let text = '';
++        for (const [from, to] of batch[index].ranges) {
++          const piece = sliceText(snapshot, { start: from, count: to - from + 1 });
++          if (!piece) continue;
++          // Lines that were not drawn one after the other: each on a line of its own.
++          if (text && !/[\r\n]$/.test(text)) text += '\r\n';
++          text += piece;
++        }
++        parts[base + index] = text;
++      });
++    }
++    return parts.join('\n');
+   }
+ 
+   async function readTextInRange(range: TextRange, options?: OperationOptions): Promise<string> {
+@@ -520,6 +669,7 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
  
      // ── host lens ──
      ensureLoaded,
@@ -1872,6 +2026,421 @@ index 3df55e9c..8b1638a8 100644
    /** Whether the page's text geometry is loaded and current. */
    isLoaded(page: PageRef): boolean;
    /** Is a page-space point on (or near) text? Drives the I-beam cursor. */
+diff --git a/packages/plugin/selection/src/reading.ts b/packages/plugin/selection/src/reading.ts
+new file mode 100644
+index 00000000..973759e7
+--- /dev/null
++++ b/packages/plugin/selection/src/reading.ts
+@@ -0,0 +1,300 @@
++/**
++ * A page's characters in reading order (Lampnote).
++ *
++ * A PDF stores its text in the order it was drawn, and a selection that
++ * follows that order jumps: a browser that prints a page draws the boxes
++ * (a bordered note, a code block) after the text around them, and a
++ * watermark first. Dragging from a box up into the text around it then
++ * selected everything drawn in between and skipped the box itself; a
++ * pointer over the watermark's letters started the selection on them.
++ *
++ * Here the page's lines are put in the order a reader takes them: a line
++ * comes after every line that stands above it in the same column (above it,
++ * and overlapping it from side to side). Lines with no such tie keep the
++ * order they were drawn in, so columns, tables and anything already in
++ * order stay as they are. Text turned off the page's axes (a diagonal
++ * watermark or stamp) is set apart as decoration: it is never hit by the
++ * pointer, selected or copied, unless it is most of the page's text.
++ */
++import type { TextLayout } from '@embedpdf/engine-core/runtime';
++
++export interface PageReading {
++  /** The reading position of each character (decoration after all the rest). */
++  readonly pos: Int32Array;
++  /** The character at each reading position. */
++  readonly at: Int32Array;
++  /** 1 for a character of decoration (a diagonal watermark or stamp). */
++  readonly decor: Uint8Array;
++  /** Characters that are not decoration: reading positions 0 to `readable - 1`. */
++  readonly readable: number;
++  /** Each character's box in page space (left, top, right, bottom; NaN for none). */
++  readonly boxes: Float64Array;
++  /** The average height of a character with a box. */
++  readonly avgHeight: number;
++}
++
++interface Piece {
++  start: number;
++  end: number;
++  left: number;
++  top: number;
++  right: number;
++  bottom: number;
++  /** The last character with a box: where the line goes on from. */
++  lastLeft: number;
++  lastRight: number;
++  /** For text turned by a right angle: its run (such a run is one piece, in its own order). */
++  run: number;
++}
++
++/** Diagonal: more than 10° from every axis of the page. */
++const isDiagonal = (rotation: number): boolean => {
++  const off = ((rotation % 90) + 90) % 90;
++  return off > 10 && off < 80;
++};
++/** Pages with more lines than this keep the order they were drawn in (the ordering is quadratic). */
++const MAX_PIECES = 4000;
++
++const cache = new WeakMap<TextLayout, PageReading>();
++
++/** The page's reading order, worked out once per text layout. */
++export function readingOf(layout: TextLayout): PageReading {
++  let r = cache.get(layout);
++  if (!r) {
++    r = buildReading(layout);
++    cache.set(layout, r);
++  }
++  return r;
++}
++
++function buildReading(layout: TextLayout): PageReading {
++  const n = layout.charCount;
++  const boxes = new Float64Array(n * 4).fill(NaN);
++  const decor = new Uint8Array(n);
++  const turned = new Uint8Array(n); // upright text 0; turned by a right angle 1
++  const runOf = new Int32Array(n).fill(-1);
++  let boxed = 0;
++  let decorBoxed = 0;
++  let heights = 0;
++
++  (layout.runs as readonly any[]).forEach((run, runIndex) => {
++    const rotated = 'rotation' in run;
++    const diagonal = rotated && isDiagonal(run.rotation);
++    run.glyphs.forEach((g: any, k: number) => {
++      const i = run.start + k;
++      if (i < 0 || i >= n) return;
++      runOf[i] = runIndex;
++      if (diagonal) decor[i] = 1;
++      if (rotated && !diagonal) turned[i] = 1;
++      if (g.empty) return;
++      let left: number, top: number, right: number, bottom: number;
++      if (rotated) {
++        const q = g.loose;
++        const xs = [q.upperLeft.x, q.upperRight.x, q.lowerLeft.x, q.lowerRight.x];
++        const ys = [q.upperLeft.y, q.upperRight.y, q.lowerLeft.y, q.lowerRight.y];
++        left = Math.min(...xs);
++        right = Math.max(...xs);
++        top = Math.min(...ys);
++        bottom = Math.max(...ys);
++      } else {
++        const b = g.loose;
++        left = b.x;
++        top = b.y;
++        right = b.x + b.width;
++        bottom = b.y + b.height;
++      }
++      if (!(right > left) || !(bottom > top)) return;
++      boxes.set([left, top, right, bottom], i * 4);
++      boxed++;
++      heights += bottom - top;
++      if (diagonal) decorBoxed++;
++    });
++  });
++  // Text turned off the axes that is most of the page is the page's text, not decoration.
++  if (decorBoxed * 2 > boxed) decor.fill(0);
++  const avgHeight = boxed ? heights / boxed : 0;
++
++  // ── lines, in the order they were drawn ──
++  const pieces: Piece[] = [];
++  const decorChars: number[] = [];
++  let cur: Piece | null = null;
++  const close = () => {
++    if (cur) pieces.push(cur);
++    cur = null;
++  };
++  for (let i = 0; i < n; i++) {
++    if (decor[i]) {
++      close();
++      decorChars.push(i);
++      continue;
++    }
++    const left = boxes[i * 4];
++    if (Number.isNaN(left)) {
++      // No box (a space PDFium made, a line's end): it goes with the line it is in.
++      if (cur) cur.end = i;
++      else cur = { start: i, end: i, left: NaN, top: NaN, right: NaN, bottom: NaN, lastLeft: NaN, lastRight: NaN, run: -1 };
++      continue;
++    }
++    const top = boxes[i * 4 + 1];
++    const right = boxes[i * 4 + 2];
++    const bottom = boxes[i * 4 + 3];
++    const h = bottom - top;
++    let same = false;
++    if (turned[i] || (cur && cur.run >= 0)) {
++      // Text turned by a right angle: its run is one piece, in the order it was written.
++      same = !!cur && cur.run === (turned[i] ? runOf[i] : -2);
++    } else if (cur && !Number.isNaN(cur.left)) {
++      const c: Piece = cur;
++      const overlap = Math.min(bottom, c.bottom) - Math.max(top, c.top);
++      const lineH = c.bottom - c.top;
++      same =
++        overlap >= 0.3 * Math.min(h, lineH) &&
++        left >= c.lastLeft - h && // not back to the left: another line beside it
++        left - c.lastRight <= 4 * Math.max(h, lineH); // not far to the right: another column
++    } else if (cur) {
++      same = true; // a line that so far had only characters without a box
++    }
++    if (!same) {
++      close();
++      cur = { start: i, end: i, left, top, right, bottom, lastLeft: left, lastRight: right, run: turned[i] ? runOf[i] : -1 };
++      continue;
++    }
++    const c: Piece = cur!;
++    c.end = i;
++    if (Number.isNaN(c.left)) {
++      c.left = left;
++      c.top = top;
++      c.right = right;
++      c.bottom = bottom;
++    } else {
++      c.left = Math.min(c.left, left);
++      c.top = Math.min(c.top, top);
++      c.right = Math.max(c.right, right);
++      c.bottom = Math.max(c.bottom, bottom);
++    }
++    c.lastLeft = left;
++    c.lastRight = right;
++  }
++  close();
++
++  // ── the reading order of the lines ──
++  const order = orderPieces(pieces);
++  const at = new Int32Array(n);
++  const pos = new Int32Array(n);
++  let p = 0;
++  for (const k of order) {
++    const piece = pieces[k];
++    for (let i = piece.start; i <= piece.end; i++) {
++      at[p] = i;
++      pos[i] = p++;
++    }
++  }
++  const readable = p;
++  for (const i of decorChars) {
++    at[p] = i;
++    pos[i] = p++;
++  }
++  return { pos, at, decor, readable, boxes, avgHeight };
++}
++
++/**
++ * A line goes after every line above it that it overlaps from side to side;
++ * among the lines free to go next, the one drawn first goes.
++ */
++function orderPieces(pieces: Piece[]): number[] {
++  const m = pieces.length;
++  const drawn = pieces.map((_, k) => k);
++  if (m < 2 || m > MAX_PIECES) return drawn;
++  const after: number[][] = pieces.map(() => []);
++  const waiting = new Int32Array(m);
++  for (let a = 0; a < m; a++) {
++    const A = pieces[a];
++    if (Number.isNaN(A.left)) continue;
++    for (let b = 0; b < m; b++) {
++      if (a === b) continue;
++      const B = pieces[b];
++      if (Number.isNaN(B.left)) continue;
++      const tol = 0.25 * Math.min(A.bottom - A.top, B.bottom - B.top);
++      const above = B.bottom <= A.top + tol && B.top < A.top;
++      if (!above) continue;
++      const across = Math.min(A.right, B.right) - Math.max(A.left, B.left);
++      if (across <= 0.5) continue;
++      after[b].push(a); // B before A
++      waiting[a]++;
++    }
++  }
++  // Kahn's ordering; the earliest drawn among those free goes next.
++  const done = new Uint8Array(m);
++  const out: number[] = [];
++  let from = 0;
++  while (out.length < m) {
++    let next = -1;
++    for (let k = from; k < m; k++) {
++      if (!done[k] && waiting[k] === 0) {
++        next = k;
++        break;
++      }
++    }
++    if (next < 0) {
++      // (Cannot happen: "above" orders lines from the top down.) Keep the drawn order.
++      return drawn;
++    }
++    done[next] = 1;
++    out.push(next);
++    for (const a of after[next]) waiting[a]--;
++    while (from < m && done[from]) from++;
++  }
++  return out;
++}
++
++/**
++ * The character nearest a point that is not decoration, as the layout finds
++ * one (inside its box first, then within 1.5 lines), or null.
++ */
++export function readableCharAt(r: PageReading, point: { x: number; y: number }): number | null {
++  const n = r.pos.length;
++  const half = (r.avgHeight * 1.5) / 2;
++  let best = -1;
++  let bestDist = Infinity;
++  for (let i = 0; i < n; i++) {
++    if (r.decor[i]) continue;
++    const left = r.boxes[i * 4];
++    if (Number.isNaN(left)) continue;
++    const top = r.boxes[i * 4 + 1];
++    const right = r.boxes[i * 4 + 2];
++    const bottom = r.boxes[i * 4 + 3];
++    if (point.x >= left && point.x <= right && point.y >= top && point.y <= bottom) return i;
++    if (point.x < left - half || point.x > right + half || point.y < top - half || point.y > bottom + half) continue;
++    const dx = point.x < left ? left - point.x : point.x > right ? point.x - right : 0;
++    const dy = point.y < top ? top - point.y : point.y > bottom ? point.y - bottom : 0;
++    if (dx + dy < bestDist) {
++      bestDist = dx + dy;
++      best = i;
++    }
++  }
++  return best >= 0 ? best : null;
++}
++
++/**
++ * The characters from reading position `from` to `to` (inclusive), without
++ * decoration, as runs of consecutive characters in reading order.
++ */
++export function readingRanges(r: PageReading, from: number, to: number): Array<[number, number]> {
++  const out: Array<[number, number]> = [];
++  const lo = Math.max(0, Math.min(from, to));
++  const hi = Math.min(r.at.length - 1, Math.max(from, to));
++  let s = -1;
++  let e = -1;
++  for (let p = lo; p <= hi; p++) {
++    const c = r.at[p];
++    if (r.decor[c]) continue;
++    if (s >= 0 && c === e + 1) {
++      e = c;
++      continue;
++    }
++    if (s >= 0) out.push([s, e]);
++    s = e = c;
++  }
++  if (s >= 0) out.push([s, e]);
++  return out;
++}
+diff --git a/packages/plugin/selection/test/reading.test.ts b/packages/plugin/selection/test/reading.test.ts
+new file mode 100644
+index 00000000..6ef4504b
+--- /dev/null
++++ b/packages/plugin/selection/test/reading.test.ts
+@@ -0,0 +1,103 @@
++import { describe, expect, it } from 'vitest';
++import type { TextLayout } from '@embedpdf/engine-core/runtime';
++import { readableCharAt, readingOf, readingRanges } from '../src/reading';
++
++/** An upright run of `text` at (x, y) in page space, 10 points high, 6 wide a letter. */
++function line(start: number, text: string, x: number, y: number) {
++  return {
++    start,
++    rect: { x, y, width: text.length * 6, height: 10 },
++    glyphs: [...text].map((ch, k) =>
++      ch === ' '
++        ? { loose: { x: x + k * 6, y, width: 6, height: 10 }, space: true as const }
++        : { loose: { x: x + k * 6, y, width: 6, height: 10 } },
++    ),
++  };
++}
++/** A run turned by `rotation` degrees: each letter a small square quad around (x, y). */
++function turned(start: number, text: string, x: number, y: number, rotation: number) {
++  return {
++    start,
++    rotation,
++    ascentFlip: false,
++    rect: { x, y, width: 40, height: 40 },
++    glyphs: [...text].map((_, k) => {
++      const cx = x + k * 5;
++      const cy = y + k * 5;
++      return {
++        loose: {
++          upperLeft: { x: cx, y: cy },
++          upperRight: { x: cx + 6, y: cy },
++          lowerLeft: { x: cx, y: cy + 6 },
++          lowerRight: { x: cx + 6, y: cy + 6 },
++        },
++      };
++    }),
++  };
++}
++function layoutOf(runs: any[]): TextLayout {
++  const charCount = runs.reduce((n, r) => Math.max(n, r.start + r.glyphs.length), 0);
++  return { charCount, runs } as unknown as TextLayout;
++}
++/** The text of the characters in reading order (decoration left out). */
++const readText = (layout: TextLayout, texts: string[]) => {
++  const all = texts.join('');
++  const r = readingOf(layout);
++  return Array.from(r.at.slice(0, r.readable), (c) => all[c]).join('');
++};
++
++describe('reading order (Lampnote)', () => {
++  it('puts a box drawn after the text around it where it stands on the page', () => {
++    // Drawn: "aaa" (top), "ccc" (bottom), then the box "bbb" between them.
++    const texts = ['aaa', 'ccc', 'bbb'];
++    const layout = layoutOf([line(0, 'aaa', 10, 10), line(3, 'ccc', 10, 50), line(6, 'bbb', 20, 30)]);
++    expect(readText(layout, texts)).toBe('aaabbbccc');
++    const r = readingOf(layout);
++    // From the box's first letter to the bottom line's last: the box, then the bottom line.
++    expect(readingRanges(r, r.pos[6], r.pos[5])).toEqual([
++      [6, 8],
++      [3, 5],
++    ]);
++  });
++
++  it('keeps two columns in the order they were drawn', () => {
++    const texts = ['L1', 'L2', 'R1', 'R2'];
++    const layout = layoutOf([line(0, 'L1', 10, 10), line(2, 'L2', 10, 30), line(4, 'R1', 200, 10), line(6, 'R2', 200, 30)]);
++    expect(readText(layout, texts)).toBe('L1L2R1R2');
++  });
++
++  it('sets a diagonal watermark apart: never hit, never selected', () => {
++    const texts = ['WM', 'hello'];
++    const layout = layoutOf([turned(0, 'WM', 12, 8, 328), line(2, 'hello', 10, 10)]);
++    const r = readingOf(layout);
++    expect(Array.from(r.decor)).toEqual([1, 1, 0, 0, 0, 0, 0]);
++    expect(readText(layout, texts)).toBe('hello');
++    expect(readingRanges(r, 0, r.at.length - 1)).toEqual([[2, 6]]);
++    // A point over both the watermark and "e": the "e".
++    expect(readableCharAt(r, { x: 18, y: 14 })).toBe(3);
++  });
++
++  it('keeps diagonal text that is most of the page as the page’s text', () => {
++    const layout = layoutOf([turned(0, 'slanted', 10, 10, 30), line(7, 'x', 100, 100)]);
++    const r = readingOf(layout);
++    expect(Array.from(r.decor).every((d) => d === 0)).toBe(true);
++    expect(r.readable).toBe(8);
++  });
++
++  it('keeps text turned by a right angle together, in the order it was written', () => {
++    const texts = ['UP', 'body'];
++    const layout = layoutOf([turned(0, 'UP', 2, 40, 270), line(2, 'body', 30, 10)]);
++    const r = readingOf(layout);
++    expect(Array.from(r.decor).every((d) => d === 0)).toBe(true);
++    const order = readText(layout, texts);
++    expect(order.includes('UP')).toBe(true);
++    expect(order.includes('body')).toBe(true);
++  });
++
++  it('a line with a lower comma stays one line', () => {
++    // "ab" then "," a little lower but overlapping, then "cd": one line, drawn order kept.
++    const layout = layoutOf([line(0, 'ab', 10, 10), { ...line(2, ',', 22, 14) }, line(3, 'cd', 28, 10)]);
++    const r = readingOf(layout);
++    expect(Array.from(r.at.slice(0, r.readable))).toEqual([0, 1, 2, 3, 4]);
++  });
++});
 diff --git a/packages/plugin/stage/src/commands.ts b/packages/plugin/stage/src/commands.ts
 index 1ccba861..47b5d60c 100644
 --- a/packages/plugin/stage/src/commands.ts
