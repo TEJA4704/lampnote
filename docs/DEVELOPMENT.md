@@ -351,6 +351,25 @@ The owner's report on his own book: a selection took in the diagonal watermark a
 
 A watermark that is upright but faint is not caught (the geometry the selection gets has no colour); a diagonal one is.
 
+## Selecting a PDF's text by dragging: tables, edges, gaps (5 December 2026, evening)
+
+The owner's second report on his own book (page 24): "if I dragged the mouse left it is selecting the left side and when dragged right then selecting right", and "the mouse is not scrolling down automatically". Both were faults, and a sweep of the same family (selecting with the mouse) found five more. Fork change 10 holds the fixes in EmbedPDF ([EMBEDPDF_FORK.md](EMBEDPDF_FORK.md)); two are Lampnote's own.
+
+| Fault | Cause | Fixed |
+| --- | --- | --- |
+| A drag from the "From my notebook" box into the table took only the table's columns on the pointer's side | The page draws the box last and the footer first. Change 9 ordered line by line: the box's short last line held back the table's left-hand cells while the right-hand ones went ahead, and the footer (starting right of the "#" column) filed that column after itself | The reading order works on blocks (a paragraph, a whole table row by row, a box), each kept as drawn, ordered as wholes. Page 24 reads: header, text, box, heading, table row by row, footer; page 16 still reads as change 9 made it |
+| A drag held at the bottom (or top) of the pages did not scroll them | Nothing scrolled during a selection | Within 28 px of the edge or past it the pages scroll, faster the further out; the selection follows onto the pages that come into sight; sideways too when zoomed in; the wheel turned during a drag is followed |
+| A drag into a margin, the gap between two pages or below a page's text left the selection where it last touched a letter | Off the letters the drag was ignored | The nearest place in the text: the line at that height, the page's start or end, the page before or after |
+| A triple click selected only a word | The second click brings the selection handles; the third landed in a handle's grab padding | A press within 400 ms and 6 px of the one before goes through a handle to the text |
+| A drag that started on a link (the contents page) selected nothing | The link took every press | A press on a link that moves 4 px is handed to the page; a plain click still follows the link |
+| A click beside the page (the grey gap) left the selection standing | Presses over a gap were left to panning | They clear the selection first |
+| Ctrl+A on a PDF did nothing (Lampnote) | The PDF view had no "select all" | `selectAll()` in `pdfView.ts`: all of the PDF's text |
+| The Edit menu's Copy on a PDF copied nothing (Lampnote) | The PDF view had no `copy()`, so it fell to the window's own copy | `copy()` runs the viewer's `selection:copy`, as Ctrl+C does |
+
+Also new: Shift+click on text extends a selection. Probe `p47-pdf-select-drag` (28 checks) does all of it with the real mouse on made PDFs and on the owner's pages 2 and 24. It never touches the clipboard: the viewer copies through `navigator.clipboard`, and the probe puts a stand-in there first and reads what the Edit menu's Copy hands it. Five older probes (`p29`, `p33`, `p36`, `p37`, `p44`) still use the real clipboard; run them where the clipboard does not matter, or keep its text and put it back (as the 5 Dec run did in PowerShell).
+
+Not changed: the floating Copy / Highlight bar stands just under a selection and covers the lines there until the selection is cleared (EmbedPDF's design), and a drag that starts on blank page space draws a box that selects marks (the pointer tool's marquee), so a text selection starts on the letters.
+
 ## What the automated run covers
 
 `npm run test:app` starts the real app (the packaged one when `LAMPNOTE_EXE` is set) and checks:

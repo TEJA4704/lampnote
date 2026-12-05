@@ -1337,6 +1337,46 @@ index a39d95b1..aa238491 100644
      });
    }
  }
+diff --git a/packages/framework/angular/stage/src/stage-ref.ts b/packages/framework/angular/stage/src/stage-ref.ts
+index bfcbe0c2..6d141a71 100644
+--- a/packages/framework/angular/stage/src/stage-ref.ts
++++ b/packages/framework/angular/stage/src/stage-ref.ts
+@@ -168,6 +168,7 @@ export class EpdfStageRef {
+   readonly matchesRule = this.binding.method('matchesRule');
+ 
+   readonly getPageAt = this.binding.method('getPageAt');
++  readonly getNearestPageAt = this.binding.method('getNearestPageAt');
+   readonly viewportToPage = this.binding.method('viewportToPage');
+   readonly pageToViewport = this.binding.method('pageToViewport');
+   readonly pageRectToViewport = this.binding.method('pageRectToViewport');
+diff --git a/packages/framework/react/src/link.tsx b/packages/framework/react/src/link.tsx
+index 89eecd3f..29a3616d 100644
+--- a/packages/framework/react/src/link.tsx
++++ b/packages/framework/react/src/link.tsx
+@@ -23,7 +23,7 @@ import { LinkToken, type Link, type LinkCapability } from '@embedpdf/plugin-link
+ import { LinkToken as LinkHostToken } from '@embedpdf/plugin-link/contract/host';
+ import {
+   hoverLink,
+-  isolatePointerDown,
++  isolateLinkPress,
+   isModifiedClick,
+   linkActivateContextOf,
+   linkAnchorOf,
+@@ -58,10 +58,12 @@ function LinkAnchor({
+   const press = useRef(onPress);
+   press.current = onPress;
+   useEffect(
+-    () => (ref.current ? isolatePointerDown(ref.current, () => press.current()) : undefined),
++    // A press that moves is handed to the page, so a drag from a link selects text (Lampnote).
++    () => (ref.current ? isolateLinkPress(ref.current, () => press.current()) : undefined),
+     [],
+   );
+-  return <a ref={ref} {...props} />;
++  // Not dragged by the browser as a link: a drag from it selects the text under it (Lampnote).
++  return <a ref={ref} draggable={false} {...props} />;
+ }
+ 
+ /**
 diff --git a/packages/framework/react/src/selection.tsx b/packages/framework/react/src/selection.tsx
 index 4af1fd7e..e9c5bfb5 100644
 --- a/packages/framework/react/src/selection.tsx
@@ -1424,6 +1464,102 @@ index aba790ee..3bc16e36 100644
      const match = commands.matchStroke(stroke, { isMac, inTextField: isFromTextField(stroke) });
      if (!match) return;
      if (match.refusal) {
+diff --git a/packages/framework/web/src/event-isolation.ts b/packages/framework/web/src/event-isolation.ts
+index 4618ed4b..dff01b96 100644
+--- a/packages/framework/web/src/event-isolation.ts
++++ b/packages/framework/web/src/event-isolation.ts
+@@ -26,6 +26,91 @@ export function isolatePointerDown(
+   return () => element.removeEventListener('pointerdown', stop);
+ }
+ 
++/** How far, in px, a press on a link travels before it is a drag that selects text. */
++const LINK_DRAG_PX = 4;
++
++/**
++ * A link's press (Lampnote). Like {@link isolatePointerDown}, the press stops
++ * at the link and `onPress` hears of it, so a click follows the link and
++ * starts no tool gesture. But a mouse or pen press that then moves (as a
++ * person drags across words to select them, starting on a contents entry or a
++ * cross-reference) is handed to the page under the link, at the point where
++ * it began: the Stage then takes it as any press on the page, and the drag
++ * selects text. The click that would end such a drag on the same link follows
++ * nothing. Returns the detach.
++ */
++export function isolateLinkPress(
++  element: HTMLElement,
++  onPress?: (event: PointerEvent) => void,
++): () => void {
++  let down: PointerEvent | null = null;
++  let handed = false;
++  const stopWatching = () => {
++    window.removeEventListener('pointermove', onMove, true);
++    window.removeEventListener('pointerup', onUp, true);
++    window.removeEventListener('pointercancel', onUp, true);
++  };
++  const onMove = (event: PointerEvent) => {
++    if (!down || event.pointerId !== down.pointerId) return;
++    if (Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < LINK_DRAG_PX) return;
++    const start = down;
++    down = null;
++    handed = true;
++    window.removeEventListener('pointermove', onMove, true);
++    // The page under the link takes the press where it began; the moves that follow reach the
++    // Stage's own window listeners as they come.
++    element.parentElement?.dispatchEvent(
++      new PointerEvent('pointerdown', {
++        bubbles: true,
++        composed: true,
++        cancelable: true,
++        clientX: start.clientX,
++        clientY: start.clientY,
++        screenX: start.screenX,
++        screenY: start.screenY,
++        pointerId: start.pointerId,
++        pointerType: start.pointerType,
++        isPrimary: start.isPrimary,
++        button: 0,
++        buttons: 1,
++        ctrlKey: start.ctrlKey,
++        shiftKey: start.shiftKey,
++        altKey: start.altKey,
++        metaKey: start.metaKey,
++      }),
++    );
++  };
++  const onUp = (event: PointerEvent) => {
++    if (down && event.pointerId !== down.pointerId) return;
++    down = null;
++    stopWatching();
++  };
++  const press = (event: PointerEvent) => {
++    event.stopPropagation();
++    onPress?.(event);
++    handed = false;
++    if (event.pointerType === 'touch' || event.button !== 0) return;
++    down = event;
++    window.addEventListener('pointermove', onMove, true);
++    window.addEventListener('pointerup', onUp, true);
++    window.addEventListener('pointercancel', onUp, true);
++  };
++  // Capture, so it runs before the framework's own click listener on the link.
++  const click = (event: MouseEvent) => {
++    if (!handed) return;
++    handed = false;
++    event.preventDefault();
++    event.stopImmediatePropagation();
++  };
++  element.addEventListener('pointerdown', press);
++  element.addEventListener('click', click, true);
++  return () => {
++    element.removeEventListener('pointerdown', press);
++    element.removeEventListener('click', click, true);
++    stopWatching();
++  };
++}
++
+ /**
+  * Stop wheel events inside `element` from reaching the page, so the browser
+  * scrolls the element itself (a list box) instead of the Stage panning or
 diff --git a/packages/framework/web/src/focusable.ts b/packages/framework/web/src/focusable.ts
 index c73a4df7..206543a2 100644
 --- a/packages/framework/web/src/focusable.ts
@@ -1476,7 +1612,7 @@ index c73a4df7..206543a2 100644
    const role = element.getAttribute('role');
    return role !== null && ARROW_ROLES.has(role);
 diff --git a/packages/framework/web/src/index.ts b/packages/framework/web/src/index.ts
-index 28d8cf18..3ce94a34 100644
+index 28d8cf18..782c4ac5 100644
 --- a/packages/framework/web/src/index.ts
 +++ b/packages/framework/web/src/index.ts
 @@ -33,7 +33,7 @@ export type {
@@ -1488,6 +1624,231 @@ index 28d8cf18..3ce94a34 100644
  export type {
    CommandShortcutOptions,
    ShortcutCommands,
+@@ -159,7 +159,7 @@ export { SNAPSHOT_BOX_DASH, snapshotBoxPaint } from './snapshot-box';
+ export type { SnapshotBoxColors } from './snapshot-box';
+ export { isUprightQuad, quadInPixels, rectInPixels, svgPoints } from './page-pixels';
+ export type { PagePoint, PageQuad, PageToPixels, PixelRect } from './page-pixels';
+-export { isolatePointerDown, isolateWheel } from './event-isolation';
++export { isolateLinkPress, isolatePointerDown, isolateWheel } from './event-isolation';
+ export { observeOutsidePress } from './outside-press';
+ export {
+   samePageBounds,
+diff --git a/packages/framework/web/src/selection-handles.ts b/packages/framework/web/src/selection-handles.ts
+index c4c27cd4..9c9048fb 100644
+--- a/packages/framework/web/src/selection-handles.ts
++++ b/packages/framework/web/src/selection-handles.ts
+@@ -37,6 +37,39 @@ export interface AttachSelectionHandleOptions {
+   arm(): { base: SurfacePoint; session: SelectionHandleSession } | null;
+ }
+ 
++/**
++ * The mouse or pen press before the one being handled, anywhere in the window
++ * (Lampnote). A handle appears at the edge of a word a double click selects,
++ * under the pointer, and its grab padding then took the third click of a
++ * triple click: the line was never selected. A press that follows another
++ * within a click's time and distance is a multi-click on the text, so the
++ * handle lets it through to the stage.
++ */
++let lastPress = { t: -Infinity, x: 0, y: 0 };
++let pressBefore = lastPress;
++let watchingPresses = false;
++const MULTI_CLICK_MS = 400;
++const MULTI_CLICK_PX = 6;
++function watchPresses(): void {
++  if (watchingPresses || typeof window === 'undefined') return;
++  watchingPresses = true;
++  window.addEventListener(
++    'pointerdown',
++    (event) => {
++      if (event.pointerType === 'touch') return;
++      pressBefore = lastPress;
++      lastPress = { t: event.timeStamp, x: event.clientX, y: event.clientY };
++    },
++    true,
++  );
++}
++// From the start: the press before a handle's first one is often the one that brought the handle.
++watchPresses();
++const isMultiClick = (event: PointerEvent): boolean =>
++  event.pointerType !== 'touch' &&
++  event.timeStamp - pressBefore.t <= MULTI_CLICK_MS &&
++  Math.hypot(event.clientX - pressBefore.x, event.clientY - pressBefore.y) <= MULTI_CLICK_PX;
++
+ /** Bind one handle element. Returns the detach fn. */
+ export function attachSelectionHandle(
+   element: HTMLElement,
+@@ -64,8 +97,10 @@ export function attachSelectionHandle(
+     active = null;
+     session.end();
+   };
++  watchPresses();
+   const onDown = (event: PointerEvent) => {
+     if (active) return;
++    if (isMultiClick(event)) return; // the next click of a double or triple click: the text's (Lampnote)
+     const armed = options.arm();
+     if (!armed) return;
+     event.preventDefault();
+diff --git a/packages/framework/web/src/stage-surface.ts b/packages/framework/web/src/stage-surface.ts
+index 55d14f0d..87eb5551 100644
+--- a/packages/framework/web/src/stage-surface.ts
++++ b/packages/framework/web/src/stage-surface.ts
+@@ -47,6 +47,8 @@ export interface StageSurfaceHost extends StageGestureHost {
+   } | null;
+   /** Viewport point → a specific page's page space, unclamped (frame-stable projection). */
+   viewportToPage(page: PageRef, screen: SurfacePoint): SurfacePoint | null;
++  /** Viewport point → the nearest page on screen and the point on it, unclamped (Lampnote). */
++  getNearestPageAt?(screen: SurfacePoint): { ref: PageRef; point: SurfacePoint } | null;
+ }
+ 
+ /**
+@@ -66,6 +68,8 @@ export interface StageSurfaceSample {
+     zoom?: number;
+   };
+   project: (page: PageRef) => SurfacePoint | null;
++  /** Off every page: the nearest page on screen and the point on it, unclamped (Lampnote). */
++  nearPage?: { ref: PageRef; point: SurfacePoint };
+   modifiers: { shift: boolean; alt: boolean; ctrl: boolean; meta: boolean };
+   clickCount: number;
+   pointerType: 'mouse' | 'pen' | 'touch';
+@@ -78,6 +82,8 @@ export interface StageSurfaceHub {
+   dispatchPointer(sample: StageSurfaceSample): void;
+   getActiveTool(): { touch?: 'draw' | 'tap' };
+   wouldClaimTouch(sample: StageSurfaceSample): boolean;
++  /** Whether the gesture under way asks the view to scroll at the viewport's edge (Lampnote). */
++  wantsEdgeScroll?(): boolean;
+ }
+ 
+ export interface StageSurfaceOptions {
+@@ -93,6 +99,14 @@ export interface StageSurfaceOptions {
+   wheelZoomFactor?: (sample: StageWheelSample) => number;
+ }
+ 
++/** Edge scroll: the band inside the viewport's edge where it starts, in px. */
++const EDGE_BAND_PX = 28;
++/** Edge scroll speeds, in viewport px a second: at the band's inner line, and the most. */
++const EDGE_MIN_SPEED = 120;
++const EDGE_MAX_SPEED = 2400;
++/** How much faster it goes for each px deeper into the band or past the edge. */
++const EDGE_SPEED_PER_PX = 18;
++
+ /** Attach the full surface binding. Returns the detach fn. */
+ export function createStageSurface(
+   element: HTMLElement,
+@@ -152,10 +166,15 @@ export function createStageSurface(
+   ): StageSurfaceSample => {
+     const rect = element.getBoundingClientRect();
+     const viewport = { x: event.clientX - rect.left, y: event.clientY - rect.top };
++    const page = stage.getPageAt(viewport) ?? undefined;
++    // Off every page during a drag: the nearest page, so a gesture that tracks
++    // the pointer (a text selection) can follow it over a gap or past the edge.
++    const nearPage = !page && phase === 'move' ? stage.getNearestPageAt?.(viewport) : undefined;
+     return {
+       phase,
+       viewport,
+-      page: stage.getPageAt(viewport) ?? undefined,
++      page,
++      ...(nearPage ? { nearPage } : {}),
+       // Page-anchored gestures (annotation move/resize) track the origin
+       // page's frame through this even when the cursor is off that page.
+       project: (page) => stage.viewportToPage(page, viewport),
+@@ -179,12 +198,93 @@ export function createStageSurface(
+   ) => {
+     hub?.dispatchPointer(sampleOf(phase, event, clickCount, gesture));
+   };
++  // Edge scroll (Lampnote): while the gesture under way asks for it (a drag
++  // that selects text), the pointer near the viewport's edge, or past it,
++  // scrolls the view, faster the further out it is, as in any editor. Each
++  // frame that scrolls hands the hub the last pointer event again, so the
++  // gesture follows the content moving under a pointer held still.
++  let edgeEvent: PointerEvent | null = null;
++  let edgeFrame = 0;
++  let edgeLast = 0;
++  const stopEdgeScroll = () => {
++    edgeEvent = null;
++    if (edgeFrame) cancelAnimationFrame(edgeFrame);
++    edgeFrame = 0;
++    edgeLast = 0;
++  };
++  /** Viewport px a second along one axis: 0 inside the band, negative towards the start. */
++  const edgeSpeed = (at: number, size: number): number => {
++    const band = Math.min(EDGE_BAND_PX, size / 4);
++    const depth = at < band ? band - at : at > size - band ? at - (size - band) : 0;
++    if (depth <= 0) return 0;
++    const speed = Math.min(EDGE_MAX_SPEED, EDGE_MIN_SPEED + depth * EDGE_SPEED_PER_PX);
++    return at < band ? -speed : speed;
++  };
++  const edgeTick = (now: number) => {
++    edgeFrame = 0;
++    const event = edgeEvent;
++    if (!event || !hub?.wantsEdgeScroll?.()) {
++      edgeLast = 0;
++      return;
++    }
++    const rect = element.getBoundingClientRect();
++    const vx = edgeSpeed(event.clientX - rect.left, rect.width);
++    const vy = edgeSpeed(event.clientY - rect.top, rect.height);
++    if (vx === 0 && vy === 0) {
++      edgeLast = 0; // out of the bands: the next move starts it again
++      return;
++    }
++    const dt = edgeLast ? Math.min(50, now - edgeLast) : 16;
++    edgeLast = now;
++    stage.panBy((-vx * dt) / 1000, (-vy * dt) / 1000);
++    forward('move', event);
++    edgeFrame = requestAnimationFrame(edgeTick);
++  };
++  const edgeMove = (event: PointerEvent) => {
++    edgeEvent = event;
++    if (!edgeFrame && hub?.wantsEdgeScroll?.()) edgeFrame = requestAnimationFrame(edgeTick);
++  };
++  // The wheel turned during such a drag scrolls the view (smoothly, over a
++  // few frames): the gesture follows the content under the pointer the same way.
++  let followUntil = 0;
++  let followFrame = 0;
++  const follow = () => {
++    followFrame = 0;
++    if (!edgeEvent || !hub?.wantsEdgeScroll?.()) return;
++    forward('move', edgeEvent);
++    if (performance.now() < followUntil) followFrame = requestAnimationFrame(follow);
++  };
++  const followWheel = () => {
++    if (!edgeEvent || !hub?.wantsEdgeScroll?.()) return;
++    followUntil = performance.now() + 450;
++    if (!followFrame) followFrame = requestAnimationFrame(follow);
++  };
++  element.addEventListener('wheel', followWheel, { passive: true });
++  cleanups.push(() => {
++    element.removeEventListener('wheel', followWheel);
++    if (followFrame) cancelAnimationFrame(followFrame);
++    followFrame = 0;
++  });
++  cleanups.push(stopEdgeScroll);
++
+   const sink: StageGestureSink | null = hub
+     ? {
+-        down: (event, clickCount) => forward('down', event, clickCount),
+-        move: (event) => forward('move', event),
+-        up: (event) => forward('up', event),
+-        cancel: (event) => forward('cancel', event),
++        down: (event, clickCount) => {
++          stopEdgeScroll();
++          forward('down', event, clickCount);
++        },
++        move: (event) => {
++          forward('move', event);
++          edgeMove(event);
++        },
++        up: (event) => {
++          stopEdgeScroll();
++          forward('up', event);
++        },
++        cancel: (event) => {
++          stopEdgeScroll();
++          forward('cancel', event);
++        },
+         hover: (event) => forward('move', event), // no owner → the hub routes to onHover
+         // Touch long-press = a word-select down (clickCount 2 keeps the
+         // word-selection contract; the `gesture` marker is the honest
 diff --git a/packages/framework/web/src/text-field-event.ts b/packages/framework/web/src/text-field-event.ts
 index aa608ec2..55d9b1ab 100644
 --- a/packages/framework/web/src/text-field-event.ts
@@ -1586,6 +1947,100 @@ index efefc6da..dfd38151 100644
  });
  
  describe('deepActiveElementOf', () => {
+diff --git a/packages/framework/web/test/link-press.test.ts b/packages/framework/web/test/link-press.test.ts
+new file mode 100644
+index 00000000..b0631d44
+--- /dev/null
++++ b/packages/framework/web/test/link-press.test.ts
+@@ -0,0 +1,88 @@
++/**
++ * A link's press (Lampnote): a click follows the link, a drag from it is
++ * handed to the page under it, so the drag selects text.
++ */
++import { afterEach, describe, expect, it, vi } from 'vitest';
++import { isolateLinkPress } from '../src/event-isolation';
++
++type Listener = (event: any) => void;
++const g = globalThis as any;
++const saved = { window: g.window, PointerEvent: g.PointerEvent };
++afterEach(() => {
++  g.window = saved.window;
++  g.PointerEvent = saved.PointerEvent;
++});
++
++function setup() {
++  const win = new Map<string, Listener>();
++  g.window = {
++    addEventListener: (type: string, fn: Listener) => win.set(type, fn),
++    removeEventListener: (type: string) => win.delete(type),
++  };
++  g.PointerEvent = class {
++    type: string;
++    constructor(type: string, init: Record<string, unknown>) {
++      this.type = type;
++      Object.assign(this, init);
++    }
++  };
++  const own = new Map<string, Listener>();
++  const handed: any[] = [];
++  const element = {
++    addEventListener: (type: string, fn: Listener) => own.set(type, fn),
++    removeEventListener: (type: string) => own.delete(type),
++    parentElement: { dispatchEvent: (event: unknown) => handed.push(event) },
++  } as unknown as HTMLElement;
++  const onPress = vi.fn();
++  const detach = isolateLinkPress(element, onPress);
++  const down = (x: number, y: number) => {
++    const event = { pointerId: 1, pointerType: 'mouse', button: 0, isPrimary: true, clientX: x, clientY: y, screenX: x, screenY: y, stopPropagation: vi.fn() };
++    own.get('pointerdown')!(event);
++    return event;
++  };
++  const click = () => {
++    const event = { preventDefault: vi.fn(), stopImmediatePropagation: vi.fn() };
++    own.get('click')!(event);
++    return event;
++  };
++  return { win, own, handed, onPress, detach, down, click };
++}
++
++describe('isolateLinkPress (Lampnote)', () => {
++  it('a click stops at the link and follows it', () => {
++    const t = setup();
++    const press = t.down(10, 10);
++    expect(press.stopPropagation).toHaveBeenCalled();
++    expect(t.onPress).toHaveBeenCalledTimes(1);
++    t.win.get('pointermove')!({ pointerId: 1, clientX: 12, clientY: 11 }); // a tremble, not a drag
++    t.win.get('pointerup')!({ pointerId: 1 });
++    expect(t.handed).toEqual([]);
++    expect(t.click().stopImmediatePropagation).not.toHaveBeenCalled();
++  });
++
++  it('a press that moves is handed to the page where it began, and its click follows nothing', () => {
++    const t = setup();
++    t.down(10, 10);
++    t.win.get('pointermove')!({ pointerId: 1, clientX: 30, clientY: 12 });
++    expect(t.handed).toHaveLength(1);
++    expect(t.handed[0]).toMatchObject({ type: 'pointerdown', clientX: 10, clientY: 10, pointerId: 1, buttons: 1, bubbles: true });
++    expect(t.win.has('pointermove')).toBe(false); // handed once
++    t.win.get('pointerup')?.({ pointerId: 1 });
++    const click = t.click();
++    expect(click.stopImmediatePropagation).toHaveBeenCalled();
++    expect(click.preventDefault).toHaveBeenCalled();
++    // The next plain click follows the link again.
++    t.down(10, 10);
++    t.win.get('pointerup')!({ pointerId: 1 });
++    expect(t.click().stopImmediatePropagation).not.toHaveBeenCalled();
++  });
++
++  it('a touch press is never handed over (a finger scrolls or taps)', () => {
++    const t = setup();
++    const event = { pointerId: 2, pointerType: 'touch', button: 0, clientX: 0, clientY: 0, stopPropagation: vi.fn() };
++    t.own.get('pointerdown')!(event);
++    expect(t.win.has('pointermove')).toBe(false);
++    t.detach();
++    expect(t.own.size).toBe(0);
++  });
++});
 diff --git a/packages/framework/web/test/roving-focus.test.ts b/packages/framework/web/test/roving-focus.test.ts
 index c245b924..3f0271cf 100644
 --- a/packages/framework/web/test/roving-focus.test.ts
@@ -1619,6 +2074,54 @@ index c245b924..3f0271cf 100644
    });
  
    it('moves with Up and Down in a vertical row, and leaves Left and Right alone', () => {
+diff --git a/packages/framework/web/test/selection-handles.test.ts b/packages/framework/web/test/selection-handles.test.ts
+index 8683488a..2442fe5e 100644
+--- a/packages/framework/web/test/selection-handles.test.ts
++++ b/packages/framework/web/test/selection-handles.test.ts
+@@ -98,3 +98,43 @@ describe('attachSelectionHandle', () => {
+     expect(harness.listeners.size).toBe(0);
+   });
+ });
++
++describe('attachSelectionHandle — a multi-click goes through to the text (Lampnote)', () => {
++  it('the second press of a double click, or the third of a triple, is not taken by the handle', () => {
++    // The window's own press watcher: installed at the first attach while a window exists.
++    let windowDown: ((event: unknown) => void) | null = null;
++    const g = globalThis as unknown as { window?: unknown };
++    const had = 'window' in g;
++    const before = g.window;
++    g.window = {
++      addEventListener: (type: string, fn: (event: unknown) => void) => {
++        if (type === 'pointerdown') windowDown = fn;
++      },
++    };
++    try {
++      const session = createSession();
++      const harness = createHarness(() => ({ base: { x: 0, y: 0 }, session }));
++      expect(windowDown).not.toBeNull();
++      const press = (t: number, x: number, extra: Record<string, unknown> = {}) => {
++        const down = { pointerId: 1, pointerType: 'mouse', timeStamp: t, clientX: x, clientY: 50, preventDefault: vi.fn(), stopPropagation: vi.fn(), ...extra };
++        windowDown!(down); // the window sees every press first (capture)
++        harness.listeners.get('pointerdown')!(down);
++        return down;
++      };
++      const first = press(1000, 100); // a press on its own: the handle's
++      expect(harness.arm).toHaveBeenCalledTimes(1);
++      expect(first.stopPropagation).toHaveBeenCalled();
++      harness.fire('pointerup', { pointerId: 1, clientX: 100, clientY: 50 });
++      const quick = press(1250, 102); // 250 ms later, 2 px away: a multi-click
++      expect(harness.arm).toHaveBeenCalledTimes(1);
++      expect(quick.stopPropagation).not.toHaveBeenCalled();
++      const late = press(2000, 102); // long after: the handle's again
++      expect(harness.arm).toHaveBeenCalledTimes(2);
++      expect(late.stopPropagation).toHaveBeenCalled();
++    } finally {
++      if (had) g.window = before;
++      else delete g.window;
++    }
++  });
++});
++
 diff --git a/packages/plugin/i18n/src/strings/de.ts b/packages/plugin/i18n/src/strings/de.ts
 index f3032b99..7c321b0c 100644
 --- a/packages/plugin/i18n/src/strings/de.ts
@@ -1724,7 +2227,7 @@ index 644af53a..1c1baf61 100644
      selection: { copy: '复制' },
      annotation: { delete: '删除', disarmStamp: '取消图章' },
 diff --git a/packages/plugin/interaction/src/controller.ts b/packages/plugin/interaction/src/controller.ts
-index 80e70091..7ce1a2f2 100644
+index 80e70091..f148a047 100644
 --- a/packages/plugin/interaction/src/controller.ts
 +++ b/packages/plugin/interaction/src/controller.ts
 @@ -232,7 +232,9 @@ export function createInteractionController(
@@ -1738,6 +2241,53 @@ index 80e70091..7ce1a2f2 100644
      },
      registerTool: (tool, options) => {
        const stored = addTool(tool, options?.replace ?? false);
+@@ -255,6 +257,7 @@ export function createInteractionController(
+     getCursor: () => state().cursor,
+     hasCursorClaim: () => claims.size > 0,
+     onCursorChanged: cursorChanged.on,
++    wantsEdgeScroll: () => !!owner?.edgeScroll?.(),
+     wouldClaimTouch: (sample) => {
+       for (const handler of eligible(sample.source)) if (handler.claimsTouch?.(sample)) return true;
+       return false;
+diff --git a/packages/plugin/interaction/src/host-contract.ts b/packages/plugin/interaction/src/host-contract.ts
+index b5cdc099..5a5c34d3 100644
+--- a/packages/plugin/interaction/src/host-contract.ts
++++ b/packages/plugin/interaction/src/host-contract.ts
+@@ -62,6 +62,12 @@ export interface PointerSample {
+   source?: string;
+   /** Project this event onto a specific page's frame, unclamped; null when the source cannot. */
+   project?(page: PageRef): Point | null;
++  /**
++   * Off every page (over a gap, beside the pages, past the viewport's edge):
++   * the page nearest the pointer, with the point projected onto it unclamped.
++   * Absent over a page, and from sources that cannot say (Lampnote).
++   */
++  nearPage?: { ref: PageRef; point: Point };
+ }
+ 
+ /**
+@@ -85,6 +91,12 @@ export interface InteractionHandler {
+   onHover?(sample: PointerSample): void;
+   /** Touch consent, second rung: a pure read asked before a touch contact is classified. */
+   claimsTouch?(sample: PointerSample): boolean;
++  /**
++   * While this handler owns a gesture: whether the pointer near or past the
++   * viewport's edge should scroll the view, as a drag that selects text does
++   * in any editor. Asked on every frame of the drag (Lampnote).
++   */
++  edgeScroll?(): boolean;
+ }
+ 
+ /**
+@@ -104,6 +116,8 @@ export interface InteractionHostCapability extends InteractionCapability {
+   dispatchPointer(sample: PointerSample): void;
+   /** Touch-arbitration pre-flight: would any eligible handler claim this contact. Pure. */
+   wouldClaimTouch(sample: PointerSample): boolean;
++  /** Whether the gesture under way asks the view to scroll at the viewport's edge (see {@link InteractionHandler.edgeScroll}). */
++  wantsEdgeScroll(): boolean;
+   /** Register a pointer handler; `source` scopes it to one lens. */
+   registerHandler(handler: InteractionHandler, options?: { source?: string }): Unsubscribe;
+   /** Push or clear a cursor claim on the priority stack (hover feedback). */
 diff --git a/packages/plugin/interaction/test/interaction.test.ts b/packages/plugin/interaction/test/interaction.test.ts
 index 6f1255c0..a0af1ee2 100644
 --- a/packages/plugin/interaction/test/interaction.test.ts
@@ -1768,14 +2318,14 @@ index 6f1255c0..a0af1ee2 100644
      const { kernel, hub } = await boot();
      const log: string[] = [];
 diff --git a/packages/plugin/selection/src/controller.ts b/packages/plugin/selection/src/controller.ts
-index 0248a5cc..1e79b3d0 100644
+index 0248a5cc..bc0dd8a6 100644
 --- a/packages/plugin/selection/src/controller.ts
 +++ b/packages/plugin/selection/src/controller.ts
 @@ -29,6 +29,7 @@ import type {
  } from './contract';
  import type { SelectionSegment } from './geometry';
  import type { SelectionHostCapability } from './host-contract';
-+import { readableCharAt, readingOf, readingRanges } from './reading';
++import { caretAt, readableCharAt, readingOf, readingRanges } from './reading';
  import {
    clearSelection,
    contentChangedPagesOf,
@@ -1935,7 +2485,65 @@ index 0248a5cc..1e79b3d0 100644
      if (previous.selection === next.selection && previous.segments === next.segments) return;
      const model = readModel();
      changed.emit({ range: model.snapshot.range, pages: model.pages });
-@@ -397,8 +493,61 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
+@@ -364,6 +460,9 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
+     return true;
+   }
+ 
++  /** The last point a drag reached on a page whose geometry was still loading (Lampnote). */
++  let pendingExtend: { page: PageRef; point: Point } | null = null;
++
+   function extendTo(target: PageRef | number, point: Point): void {
+     ctx.assertAllowed(SELECT_SCOPE, 'selection.extendTo');
+     const page = ctx.pageOf(target).ref;
+@@ -371,12 +470,44 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
+     if (!current) return;
+     const textLayout = geometryFor(page);
+     if (!textLayout) {
+-      void ensureLoaded(page); // extended onto a page not loaded yet: lands on arrival
++      // Extended onto a page not loaded yet (a drag that scrolls the view
++      // there): it lands on arrival, even if the pointer has stopped.
++      const wanted = { page, point };
++      pendingExtend = wanted;
++      void ensureLoaded(page).then(() => {
++        if (pendingExtend !== wanted) return;
++        pendingExtend = null;
++        if (state().selecting && state().selection && geometryFor(page)) extendTo(page, point);
++      });
+       return;
+     }
++    pendingExtend = null;
+     const glyph = glyphAt(textLayout, point);
+-    if (glyph == null) return; // off-text: keep the last focus
+-    recompute({ anchor: current.anchor, focus: { page, glyph } });
++    if (glyph != null) {
++      recompute({ anchor: current.anchor, focus: { page, glyph } });
++      return;
++    }
++    // Off the letters (Lampnote): a margin, a gap between lines, past the
++    // text's top or end, or off the page: the nearest place in the text.
++    const reading = readingOf(textLayout);
++    const caret = caretAt(reading, point);
++    if (caret == null) return; // a page without text: keep the last focus
++    let focus: GlyphPosition;
++    if (typeof caret === 'number') focus = { page, glyph: caret };
++    else {
++      const index = pageIndexOf(page);
++      const anchorIndex = pageIndexOf(current.anchor.page);
++      const before = index > anchorIndex ? pageAtIndex(index - 1) : undefined;
++      const next = index < anchorIndex ? pageAtIndex(index + 1) : undefined;
++      if (caret === 'before') {
++        // Above a later page's text: the selection ends with the page before it.
++        focus = before ? { page: before, glyph: OPEN_END } : { page, glyph: reading.at[0] };
++      } else {
++        // Below an earlier page's text: the selection starts with the page after it.
++        focus = next ? { page: next, glyph: 0 } : { page, glyph: reading.at[reading.readable - 1] };
++      }
++    }
++    recompute({ anchor: current.anchor, focus });
+   }
+ 
+   // ── text extraction ──
+@@ -397,8 +528,61 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
  
    async function readText(options?: OperationOptions): Promise<string> {
      ctx.assertAllowed(COPY_SCOPE, 'selection.readText');
@@ -1999,7 +2607,7 @@ index 0248a5cc..1e79b3d0 100644
    }
  
    async function readTextInRange(range: TextRange, options?: OperationOptions): Promise<string> {
-@@ -520,6 +669,7 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
+@@ -520,6 +704,7 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
  
      // ── host lens ──
      ensureLoaded,
@@ -2007,6 +2615,76 @@ index 0248a5cc..1e79b3d0 100644
      isLoaded: (page) => geometry.getStatus(page) === 'ready',
      isOverText: (page, point) => {
        const textLayout = geometryFor(page);
+diff --git a/packages/plugin/selection/src/handler.ts b/packages/plugin/selection/src/handler.ts
+index 8717d2f5..e3adfb5e 100644
+--- a/packages/plugin/selection/src/handler.ts
++++ b/packages/plugin/selection/src/handler.ts
+@@ -24,6 +24,10 @@ export interface TextSelectHandlerOptions {
+  *  - single-click + drag → caret selection from the anchor (extends across pages)
+  *  - double-click        → select the word
+  *  - triple-click        → select the visual line
++ *  - shift-click on text → extend the standing selection to the point (Lampnote)
++ *  - drag off the text   → the nearest place in it: a margin, a gap, another
++ *                          page; near or past the viewport's edge the view
++ *                          scrolls (Lampnote)
+  *  - down off-text       → deselect, and don't capture (so it can't block)
+  *  - hover               → I-beam only when over text, else the pointer cursor
+  */
+@@ -50,7 +54,12 @@ export function createTextSelectHandler(
+     onPointerDown: (sample) => {
+       anchor = null;
+       dragging = false;
+-      if (!sample.page) return false; // over a gap — let a lower handler (e.g. scroll) try
++      if (!sample.page) {
++        // Over a gap: a press beside the pages clears the selection, as one on blank
++        // page space does (Lampnote); a lower handler (e.g. scroll) still takes it.
++        if (!sample.modifiers.shift && selection.hasSelection?.()) selection.clear();
++        return false;
++      }
+       if (!selection.canSelect()) return false; // nothing here can engage — stay out of the way
+       const { ref: page, point } = sample.page;
+       const clicks = sample.clickCount ?? 1;
+@@ -70,6 +79,15 @@ export function createTextSelectHandler(
+         if (selected && sample.gesture === 'long-press') feedback?.selection();
+         return true;
+       }
++      // Shift+click on text with a selection standing: the selection grows (or
++      // shrinks) to the point, from its own start, and a drag from there goes
++      // on moving its end, as in any editor (Lampnote).
++      if (sample.modifiers.shift && selection.hasSelection() && selection.isOverText(page, point)) {
++        selection.extendTo(page, point);
++        anchor = { page, point, viewportX: sample.viewport.x, viewportY: sample.viewport.y };
++        dragging = true;
++        return true;
++      }
+       // Single click: clear immediately (clicking deselects), then record an
+       // anchor only if over text, but begin no selection until the drag
+       // threshold is met.
+@@ -81,8 +99,14 @@ export function createTextSelectHandler(
+       anchor = { page, point, viewportX: sample.viewport.x, viewportY: sample.viewport.y };
+       return true;
+     },
++    // A drag that selects scrolls the view when the pointer nears or passes
++    // the viewport's edge, so it can go on into pages out of sight (Lampnote).
++    edgeScroll: () => dragging,
+     onPointerMove: (sample) => {
+-      if (!sample.page || !anchor) return;
++      // Off every page (a gap between pages, past the viewport's edge): the
++      // nearest page, so the selection follows the pointer there too (Lampnote).
++      const at = sample.page ?? sample.nearPage;
++      if (!at || !anchor) return;
+       if (!dragging) {
+         const travelled = Math.hypot(
+           sample.viewport.x - anchor.viewportX,
+@@ -94,7 +118,7 @@ export function createTextSelectHandler(
+         dragging = true;
+         selection.beginGestureAt(anchor.page, anchor.point); // open the selection at the anchor
+       }
+-      selection.extendTo(sample.page.ref, sample.page.point);
++      selection.extendTo(at.ref, at.point);
+     },
+     onPointerUp: () => {
+       anchor = null;
 diff --git a/packages/plugin/selection/src/host-contract.ts b/packages/plugin/selection/src/host-contract.ts
 index 3df55e9c..8b1638a8 100644
 --- a/packages/plugin/selection/src/host-contract.ts
@@ -2028,10 +2706,10 @@ index 3df55e9c..8b1638a8 100644
    /** Is a page-space point on (or near) text? Drives the I-beam cursor. */
 diff --git a/packages/plugin/selection/src/reading.ts b/packages/plugin/selection/src/reading.ts
 new file mode 100644
-index 00000000..973759e7
+index 00000000..880901b8
 --- /dev/null
 +++ b/packages/plugin/selection/src/reading.ts
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,434 @@
 +/**
 + * A page's characters in reading order (Lampnote).
 + *
@@ -2042,11 +2720,13 @@ index 00000000..973759e7
 + * selected everything drawn in between and skipped the box itself; a
 + * pointer over the watermark's letters started the selection on them.
 + *
-+ * Here the page's lines are put in the order a reader takes them: a line
-+ * comes after every line that stands above it in the same column (above it,
-+ * and overlapping it from side to side). Lines with no such tie keep the
-+ * order they were drawn in, so columns, tables and anything already in
-+ * order stay as they are. Text turned off the page's axes (a diagonal
++ * Here the page's lines are put in the order a reader takes them. Lines
++ * drawn one after another as text flows make a block (a paragraph, a table
++ * row by row, a box), which keeps its drawn order; a block comes after every
++ * block with a line standing above one of its lines in the same column (above
++ * it, and overlapping it from side to side). Blocks with no such tie keep the
++ * order they were drawn in, so columns, tables and anything already in order
++ * stay as they are (see `orderPieces`). Text turned off the page's axes (a diagonal
 + * watermark or stamp) is set apart as decoration: it is never hit by the
 + * pointer, selected or copied, unless it is most of the page's text.
 + */
@@ -2065,6 +2745,18 @@ index 00000000..973759e7
 +  readonly boxes: Float64Array;
 +  /** The average height of a character with a box. */
 +  readonly avgHeight: number;
++  /** The page's lines (decoration left out), in the order they were drawn. */
++  readonly lines: readonly ReadingLine[];
++}
++
++/** A line of the page: its characters (`start` to `end`, as drawn) and its box in page space. */
++export interface ReadingLine {
++  readonly start: number;
++  readonly end: number;
++  readonly left: number;
++  readonly top: number;
++  readonly right: number;
++  readonly bottom: number;
 +}
 +
 +interface Piece {
@@ -2228,55 +2920,128 @@ index 00000000..973759e7
 +    at[p] = i;
 +    pos[i] = p++;
 +  }
-+  return { pos, at, decor, readable, boxes, avgHeight };
++  const lines: ReadingLine[] = pieces
++    .filter((piece) => !Number.isNaN(piece.left))
++    .map(({ start, end, left, top, right, bottom }) => ({ start, end, left, top, right, bottom }));
++  return { pos, at, decor, readable, boxes, avgHeight, lines };
++}
++
++/** Whether line `b` stands above line `a` in the same column (above it, and overlapping it from side to side). */
++function standsAbove(b: Piece, a: Piece): boolean {
++  if (Number.isNaN(a.left) || Number.isNaN(b.left)) return false;
++  const tol = 0.25 * Math.min(a.bottom - a.top, b.bottom - b.top);
++  if (!(b.bottom <= a.top + tol && b.top < a.top)) return false;
++  return Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5;
++}
++
++/** Whether line `next`, drawn right after `prev`, goes on the same flow of text (a block). */
++function flowsOn(prev: Piece, next: Piece, blockLeft: number, blockRight: number): boolean {
++  const prevH = prev.bottom - prev.top;
++  const nextH = next.bottom - next.top;
++  const overlap = Math.min(prev.bottom, next.bottom) - Math.max(prev.top, next.top);
++  // On the same line: going on to the right (the next cell of a table row, the next part of a line).
++  if (overlap >= 0.3 * Math.min(prevH, nextH)) return next.left >= prev.left;
++  // The next line: just below (no wider a gap than a line and a half) and under the block.
++  const h = Math.max(prevH, nextH);
++  const gap = next.top - prev.bottom;
++  if (gap < -0.25 * h || gap > 1.5 * h) return false;
++  return Math.min(blockRight, next.right) - Math.max(blockLeft, next.left) > 0;
 +}
 +
 +/**
-+ * A line goes after every line above it that it overlaps from side to side;
-+ * among the lines free to go next, the one drawn first goes.
++ * The lines in reading order.
++ *
++ * Lines drawn one after another as text flows (each on the same line to the
++ * right of the one before, or on the next line under it) make a block: a
++ * paragraph, a whole table row by row, a box. A block keeps the order it was
++ * drawn in, and the blocks are put in order as wholes: a block goes after every
++ * block that has a line above one of its lines, overlapping it from side to
++ * side; among the blocks free to go, the one drawn first goes. So a box drawn
++ * after everything else (a browser draws a bordered note last) lands where it
++ * stands, a footer drawn first goes last, columns side by side keep their order,
++ * and a table is never split. (Ordering line by line let a table's cells go
++ * apart: a box drawn last whose short last line stood over only the table's
++ * left-hand columns held those back while the right-hand cells went ahead, so a
++ * drag from the box into the table took only the columns on the pointer's side.)
 + */
 +function orderPieces(pieces: Piece[]): number[] {
 +  const m = pieces.length;
 +  const drawn = pieces.map((_, k) => k);
 +  if (m < 2 || m > MAX_PIECES) return drawn;
-+  const after: number[][] = pieces.map(() => []);
-+  const waiting = new Int32Array(m);
++
++  // ── blocks, in the order they were drawn ──
++  const blocks: number[][] = [];
++  const blockOf = new Int32Array(m);
++  let current: number[] | null = null;
++  let last: Piece | null = null;
++  let left = 0;
++  let right = 0;
++  for (let k = 0; k < m; k++) {
++    const P = pieces[k];
++    if (Number.isNaN(P.left)) {
++      // Characters without a box (a line's end): they go with the block they are in.
++      if (!current) blocks.push((current = []));
++      current.push(k);
++      blockOf[k] = blocks.length - 1;
++      continue;
++    }
++    if (current && last && flowsOn(last, P, left, right)) {
++      current.push(k);
++      left = Math.min(left, P.left);
++      right = Math.max(right, P.right);
++    } else if (current && !last) {
++      current.push(k); // a block that so far had only characters without a box
++      left = P.left;
++      right = P.right;
++    } else {
++      blocks.push((current = [k]));
++      left = P.left;
++      right = P.right;
++    }
++    last = P;
++    blockOf[k] = blocks.length - 1;
++  }
++  const count = blocks.length;
++  if (count < 2) return drawn;
++
++  // ── which block goes before which: one with a line above a line of the other ──
++  // (Where each has a line above the other, as a box floated beside a paragraph
++  // does, neither waits: the drawn order decides.)
++  const above = new Uint8Array(count * count); // above[b * count + a]: block b has a line above one of a's
 +  for (let a = 0; a < m; a++) {
-+    const A = pieces[a];
-+    if (Number.isNaN(A.left)) continue;
 +    for (let b = 0; b < m; b++) {
-+      if (a === b) continue;
-+      const B = pieces[b];
-+      if (Number.isNaN(B.left)) continue;
-+      const tol = 0.25 * Math.min(A.bottom - A.top, B.bottom - B.top);
-+      const above = B.bottom <= A.top + tol && B.top < A.top;
-+      if (!above) continue;
-+      const across = Math.min(A.right, B.right) - Math.max(A.left, B.left);
-+      if (across <= 0.5) continue;
-+      after[b].push(a); // B before A
-+      waiting[a]++;
++      const A = blockOf[a];
++      const B = blockOf[b];
++      if (A === B || above[B * count + A]) continue;
++      if (standsAbove(pieces[b], pieces[a])) above[B * count + A] = 1;
 +    }
 +  }
-+  // Kahn's ordering; the earliest drawn among those free goes next.
-+  const done = new Uint8Array(m);
++  const after: number[][] = blocks.map(() => []);
++  const waiting = new Int32Array(count);
++  for (let A = 0; A < count; A++) {
++    for (let B = 0; B < count; B++) {
++      if (A === B || !above[B * count + A] || above[A * count + B]) continue;
++      after[B].push(A);
++      waiting[A]++;
++    }
++  }
++
++  // ── Kahn's ordering of the blocks; the earliest drawn among those free goes next ──
++  const done = new Uint8Array(count);
 +  const out: number[] = [];
-+  let from = 0;
-+  while (out.length < m) {
++  for (let placed = 0; placed < count; placed++) {
 +    let next = -1;
-+    for (let k = from; k < m; k++) {
-+      if (!done[k] && waiting[k] === 0) {
-+        next = k;
++    for (let B = 0; B < count; B++) {
++      if (!done[B] && waiting[B] === 0) {
++        next = B;
 +        break;
 +      }
 +    }
-+    if (next < 0) {
-+      // (Cannot happen: "above" orders lines from the top down.) Keep the drawn order.
-+      return drawn;
-+    }
++    // Blocks that wait on each other round a circle: the earliest drawn of them goes.
++    if (next < 0) for (let B = 0; B < count && next < 0; B++) if (!done[B]) next = B;
 +    done[next] = 1;
-+    out.push(next);
-+    for (const a of after[next]) waiting[a]--;
-+    while (from < m && done[from]) from++;
++    out.push(...blocks[next]);
++    for (const A of after[next]) waiting[A]--;
 +  }
 +  return out;
 +}
@@ -2310,6 +3075,53 @@ index 00000000..973759e7
 +}
 +
 +/**
++ * Where a drag that has left the text stands in it, as a text editor takes
++ * it: above all the page's text, its start ('before'); below it, its end
++ * ('after'); otherwise the character nearest from side to side in the line at
++ * that height (the nearest line when the point is between lines). So a
++ * pointer in a margin, in the gap between two lines or beside a table still
++ * moves the selection, instead of leaving it where it last touched a letter.
++ * Null when the page has no text.
++ */
++export function caretAt(r: PageReading, point: { x: number; y: number }): number | 'before' | 'after' | null {
++  const lines = r.lines;
++  if (lines.length === 0 || r.readable === 0) return null;
++  let top = Infinity;
++  let bottom = -Infinity;
++  for (const line of lines) {
++    top = Math.min(top, line.top);
++    bottom = Math.max(bottom, line.bottom);
++  }
++  if (point.y < top) return 'before';
++  if (point.y > bottom) return 'after';
++  let best = lines[0];
++  let bestDy = Infinity;
++  let bestDx = Infinity;
++  for (const line of lines) {
++    const dy = point.y < line.top ? line.top - point.y : point.y > line.bottom ? point.y - line.bottom : 0;
++    const dx = point.x < line.left ? line.left - point.x : point.x > line.right ? point.x - line.right : 0;
++    if (dy < bestDy - 0.01 || (Math.abs(dy - bestDy) <= 0.01 && dx < bestDx)) {
++      best = line;
++      bestDy = dy;
++      bestDx = dx;
++    }
++  }
++  let char = -1;
++  let charDx = Infinity;
++  for (let i = best.start; i <= best.end; i++) {
++    const left = r.boxes[i * 4];
++    if (Number.isNaN(left) || r.decor[i]) continue;
++    const right = r.boxes[i * 4 + 2];
++    const dx = point.x < left ? left - point.x : point.x > right ? point.x - right : 0;
++    if (dx < charDx || (dx === charDx && point.x > right)) {
++      char = i;
++      charDx = dx;
++    }
++  }
++  return char >= 0 ? char : best.start;
++}
++
++/**
 + * The characters from reading position `from` to `to` (inclusive), without
 + * decoration, as runs of consecutive characters in reading order.
 + */
@@ -2332,15 +3144,75 @@ index 00000000..973759e7
 +  if (s >= 0) out.push([s, e]);
 +  return out;
 +}
+diff --git a/packages/plugin/selection/test/handler.test.ts b/packages/plugin/selection/test/handler.test.ts
+index 39c357b7..d3c3f09e 100644
+--- a/packages/plugin/selection/test/handler.test.ts
++++ b/packages/plugin/selection/test/handler.test.ts
+@@ -101,3 +101,55 @@ describe('text-select handler — haptic trigger', () => {
+     expect(calls).toContain('word');
+   });
+ });
++
++describe('text-select handler — dragging off the text, and Shift+click (Lampnote)', () => {
++  const move = (over: Partial<PointerSample>): PointerSample => ({
++    phase: 'move',
++    viewport: { x: 60, y: 60 },
++    modifiers: { shift: false, alt: false, ctrl: false, meta: false },
++    ...over,
++  });
++
++  it('a drag that leaves the pages follows the nearest page, and asks the view to scroll at the edge', () => {
++    const { selection } = makeSelection(true);
++    const extendTo = vi.fn();
++    (selection as unknown as { extendTo: typeof extendTo }).extendTo = extendTo;
++    const handler = createTextSelectHandler(selection, interaction);
++    expect(handler.edgeScroll?.()).toBe(false);
++    handler.onPointerDown(down());
++    expect(handler.edgeScroll?.()).toBe(false); // a press is not yet a drag
++    const near = { ref: toPageRef(2), point: { x: 50, y: -12 } };
++    handler.onPointerMove?.(move({ page: undefined, nearPage: near }));
++    expect(extendTo).toHaveBeenCalledWith(near.ref, near.point);
++    expect(handler.edgeScroll?.()).toBe(true);
++    handler.onPointerUp?.(move({ phase: 'up' }));
++    expect(handler.edgeScroll?.()).toBe(false);
++  });
++
++  it('Shift+click on text extends the standing selection instead of clearing it', () => {
++    const { selection, calls } = makeSelection(true);
++    (selection as unknown as { hasSelection: () => boolean }).hasSelection = () => true;
++    const handler = createTextSelectHandler(selection, interaction);
++    const shift = { shift: true, alt: false, ctrl: false, meta: false };
++    expect(handler.onPointerDown(down({ modifiers: shift }))).toBe(true);
++    expect(calls).toEqual(['begin', 'extend']);
++    handler.onPointerMove?.(move({ page: { ref: toPageRef(1), point: { x: 120, y: 260 } } }));
++    expect(calls).toEqual(['begin', 'extend', 'extend']); // the drag goes on moving the end
++  });
++
++  it('Shift+click with nothing selected starts over, as a click does', () => {
++    const { selection, calls } = makeSelection(true);
++    (selection as unknown as { hasSelection: () => boolean }).hasSelection = () => false;
++    const handler = createTextSelectHandler(selection, interaction);
++    handler.onPointerDown(down({ modifiers: { shift: true, alt: false, ctrl: false, meta: false } }));
++    expect(calls).toEqual(['begin', 'clear']);
++  });
++
++  it('a press beside the pages (a gap) clears a standing selection and leaves the press to others', () => {
++    const { selection, calls } = makeSelection(true);
++    (selection as unknown as { hasSelection: () => boolean }).hasSelection = () => true;
++    const handler = createTextSelectHandler(selection, interaction);
++    expect(handler.onPointerDown(down({ page: undefined }))).toBe(false);
++    expect(calls).toEqual(['clear']);
++  });
++});
 diff --git a/packages/plugin/selection/test/reading.test.ts b/packages/plugin/selection/test/reading.test.ts
 new file mode 100644
-index 00000000..6ef4504b
+index 00000000..f9cb029f
 --- /dev/null
 +++ b/packages/plugin/selection/test/reading.test.ts
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,190 @@
 +import { describe, expect, it } from 'vitest';
 +import type { TextLayout } from '@embedpdf/engine-core/runtime';
-+import { readableCharAt, readingOf, readingRanges } from '../src/reading';
++import { caretAt, readableCharAt, readingOf, readingRanges } from '../src/reading';
 +
 +/** An upright run of `text` at (x, y) in page space, 10 points high, 6 wide a letter. */
 +function line(start: number, text: string, x: number, y: number) {
@@ -2434,6 +3306,93 @@ index 00000000..6ef4504b
 +    expect(order.includes('body')).toBe(true);
 +  });
 +
++  it('a box drawn last, its last line narrow, goes before a table under it, and the table stays row by row', () => {
++    // As a browser prints a page: the text above, a heading, a table row by
++    // row, and last the bordered box between the text and the heading, whose
++    // last line is short (it does not reach the table's right-hand cells).
++    const parts: Array<[string, number, number]> = [
++      ['above', 10, 10],
++      ['Heading', 10, 130],
++      ['#', 10, 150],
++      ['Name', 40, 150],
++      ['Code', 200, 150],
++      ['Page', 260, 150],
++      ['1', 10, 170],
++      ['Two Sum', 40, 170],
++      ['#1', 200, 170],
++      ['149', 260, 170],
++      ['From my notebook', 14, 40],
++      ['Before any clever idea ask: would a dict', 20, 60],
++      ['Say the key out loud: what am I looking', 20, 80],
++      ['Most bugs', 20, 100],
++    ];
++    let start = 0;
++    const runs = parts.map(([text, x, y]) => {
++      const run = line(start, text, x, y);
++      start += text.length;
++      return run;
++    });
++    const texts = parts.map(([text]) => text);
++    expect(readText(layoutOf(runs), texts)).toBe(
++      'above' +
++        'From my notebook' +
++        'Before any clever idea ask: would a dict' +
++        'Say the key out loud: what am I looking' +
++        'Most bugs' +
++        'Heading' +
++        '#NameCodePage' +
++        '1Two Sum#1149',
++    );
++  });
++
++  it('a footer drawn first, narrower than the table, still goes last, and the table stays whole', () => {
++    // The owner's page 24 as PDFium reads it: the header, the footer (drawn
++    // early, starting right of the table's first column), the text, the
++    // heading and the table row by row, and last the box.
++    const parts: Array<[string, number, number]> = [
++      ['Header', 200, 10],
++      ['Fun fact', 40, 300],
++      ['text', 10, 30],
++      ['Heading', 10, 130],
++      ['#', 10, 150],
++      ['Name', 40, 150],
++      ['Code', 200, 150],
++      ['1', 10, 170],
++      ['Two Sum', 40, 170],
++      ['C1', 200, 170],
++      ['From my notebook', 14, 70],
++      ['Most bugs', 20, 90],
++    ];
++    let start = 0;
++    const runs = parts.map(([text, x, y]) => {
++      const run = line(start, text, x, y);
++      start += text.length;
++      return run;
++    });
++    expect(readText(layoutOf(runs), parts.map(([text]) => text))).toBe(
++      'Header' + 'text' + 'From my notebook' + 'Most bugs' + 'Heading' + '#NameCode' + '1Two SumC1' + 'Fun fact',
++    );
++  });
++
++  it('finds where a drag off the letters stands: margins, gaps between lines, past the text', () => {
++    const texts = ['first line', 'second line', 'L', 'R'];
++    const layout = layoutOf([
++      line(0, 'first line', 10, 10), // characters 0 to 9, x 10 to 70
++      line(10, 'second line', 10, 30), // 10 to 20
++      line(21, 'L', 10, 60), // a table row: two cells far apart
++      line(22, 'R', 200, 60),
++    ]);
++    const r = readingOf(layout);
++    expect(readText(layout, texts)).toBe('first linesecond lineLR');
++    expect(caretAt(r, { x: 30, y: 2 })).toBe('before'); // above all the text
++    expect(caretAt(r, { x: 30, y: 90 })).toBe('after'); // below it
++    expect(caretAt(r, { x: 300, y: 14 })).toBe(9); // right of the first line: its last letter
++    expect(caretAt(r, { x: 0, y: 34 })).toBe(10); // left of the second: its first
++    expect(caretAt(r, { x: 43, y: 28 })).toBe(15); // nearer the second line than the first
++    expect(caretAt(r, { x: 150, y: 64 })).toBe(22); // between the cells, nearer the right one
++    expect(caretAt(layoutOf([]) && readingOf(layoutOf([])), { x: 1, y: 1 })).toBe(null); // no text
++  });
++
 +  it('a line with a lower comma stays one line', () => {
 +    // "ab" then "," a little lower but overlapping, then "cd": one line, drawn order kept.
 +    const layout = layoutOf([line(0, 'ab', 10, 10), { ...line(2, ',', 22, 14) }, line(3, 'cd', 28, 10)]);
@@ -2487,6 +3446,52 @@ index 1ccba861..47b5d60c 100644
  
      // ── view rotation: how the pages show, nothing written to the PDF ──
      {
+diff --git a/packages/plugin/stage/src/contract.ts b/packages/plugin/stage/src/contract.ts
+index d4b22ae0..9247ad6e 100644
+--- a/packages/plugin/stage/src/contract.ts
++++ b/packages/plugin/stage/src/contract.ts
+@@ -678,6 +678,12 @@ export interface StageCapability {
+     /** The hit page's zoom relative to its 100% baseline. */
+     zoom: number;
+   } | null;
++  /**
++   * The page on screen nearest a viewport point (the one under it, else the
++   * closest box), with the point projected onto it unclamped; null when no
++   * page is on screen. For a drag that leaves the pages (Lampnote).
++   */
++  getNearestPageAt(point: ViewportPoint): { ref: PageRef; point: Point } | null;
+   /**
+    * Project a viewport point onto one page (its ref or its index), unclamped;
+    * null when the page is not on screen or not in the document.
+diff --git a/packages/plugin/stage/src/read/pages.ts b/packages/plugin/stage/src/read/pages.ts
+index 7ca8a2a1..a7a1fb76 100644
+--- a/packages/plugin/stage/src/read/pages.ts
++++ b/packages/plugin/stage/src/read/pages.ts
+@@ -282,6 +282,24 @@ export function createPageReads(
+         }
+         return null;
+       },
++      getNearestPageAt: (point) => {
++        let best: VisiblePage | null = null;
++        let bestDistance = Infinity;
++        for (const page of visiblePages()) {
++          const dx = Math.max(page.screenX - point.x, 0, point.x - (page.screenX + page.transform.viewWidth));
++          const dy = Math.max(page.screenY - point.y, 0, point.y - (page.screenY + page.transform.viewHeight));
++          const distance = Math.hypot(dx, dy);
++          if (distance < bestDistance) {
++            best = page;
++            bestDistance = distance;
++          }
++        }
++        if (!best) return null;
++        return {
++          ref: best.ref,
++          point: best.transform.viewToPage({ x: point.x - best.screenX, y: point.y - best.screenY }),
++        };
++      },
+       viewportToPage: (page, point) => {
+         // `getPageAt` without the containment check: project onto one page's
+         // plane, valid outside its bounds, through the same inverse transform.
 diff --git a/packages/plugin/stage/test/commands.test.ts b/packages/plugin/stage/test/commands.test.ts
 index 43c74a57..45e98749 100644
 --- a/packages/plugin/stage/test/commands.test.ts

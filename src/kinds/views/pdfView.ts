@@ -1929,6 +1929,18 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       run('search:find');
       return true;
     },
+    // Ctrl+A selects all of the PDF's text, as in any reader; the Edit menu's Copy copies the
+    // selected text, as Ctrl+C does (it fell to the window's own copy, which had nothing to copy).
+    selectAll() {
+      try {
+        viewer?.forDocument(docId).tryGet('selection')?.selectAll();
+      } catch {
+        /* no document yet, or its text may not be selected */
+      }
+    },
+    copy() {
+      run('selection:copy');
+    },
     selectedText: () => selected,
     save,
     fullScreen: () => fullScreen(!isFull()),
