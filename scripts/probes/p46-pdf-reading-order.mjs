@@ -8,6 +8,8 @@
 // Checked with the real mouse on a page made the same way, and on the owner's sample book (page
 // 16, a copy in the probe's own folder). The text is read from the viewer, not the clipboard.
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { launch, report, wait } from '../lib/launch.mjs';
 import { epdf } from '../lib/epdf.mjs';
 
@@ -49,7 +51,8 @@ const madePdf = rawPdf({
   4: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   5: `<< /Length ${Buffer.byteLength(content, 'latin1')} >>\nstream\n${content}\nendstream`,
 });
-const SAMPLE = 'C:/Users/teja4/Downloads/Think-in-Patterns-sample.pdf';
+// The owner's sample book, where it was saved (LAMPNOTE_SAMPLE_PDF names another place); skipped when absent.
+const SAMPLE = process.env.LAMPNOTE_SAMPLE_PDF ?? path.join(os.homedir(), 'Downloads', 'Think-in-Patterns-sample.pdf');
 const files = { 'made.pdf': madePdf };
 const haveSample = fs.existsSync(SAMPLE);
 if (haveSample) files['sample.pdf'] = fs.readFileSync(SAMPLE); // a copy, in the probe's folder
