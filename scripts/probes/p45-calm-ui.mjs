@@ -179,6 +179,44 @@ try {
   const gearAgain = (await appIcon('settings')) ?? '';
   r.note('the pack removed: Lucide draws everything again', /d="/.test(gearAgain) && !/M5 5h14v14H5z/.test(gearAgain) && !fs.existsSync(path.join(h.userData, 'icon-packs', 'test-squares.json')), gearAgain.slice(0, 60));
 
+  // ================= the built-in packs: Fluent and Phosphor, chosen in Settings as a person does
+  const builtIns = { fluent: JSON.parse(fs.readFileSync(new URL('../../src/ui/packs/fluent.json', import.meta.url), 'utf8')), phosphor: JSON.parse(fs.readFileSync(new URL('../../src/ui/packs/phosphor.json', import.meta.url), 'utf8')) };
+  const choosePack = async (id) => {
+    await openSettingsLook();
+    await L((v) => { const s = document.querySelector('.modal select[aria-label="Icon pack"]'); s.value = v; s.dispatchEvent(new Event('change')); }, id);
+    await E.until(async () => (await L(() => window.__lampnote.settings.iconPack)) === id, 4000);
+    await wait(500);
+  };
+  const listed = await (async () => { await openSettingsLook(); return L(() => [...document.querySelectorAll('.modal select[aria-label="Icon pack"] option')].map((o) => o.textContent)); })();
+  r.note('Settings offers Lucide, Fluent and Phosphor, all built in', ['Lucide (built in)', 'Fluent (built in)', 'Phosphor (built in)'].every((x) => listed.includes(x)), listed);
+  for (const id of ['fluent', 'phosphor']) {
+    await choosePack(id);
+    const info = await L(() => ({ info: document.querySelector('.pack-info')?.textContent ?? '', remove: [...document.querySelectorAll('.modal button')].some((b) => b.textContent.trim() === 'Remove this pack' && b.offsetParent) }));
+    await calm();
+    await wait(1500);
+    await E.ready();
+    await E.until(() => E.SR(`return !!sr.querySelector('img[src^="blob:"]') && !!sr.querySelector('[data-bar="main"] button')`), 10000);
+    await wait(500);
+    const gear = (await appIcon('settings')) ?? '';
+    const glass = (await barIcon('Search')) ?? '';
+    const want = (n) => builtIns[id].icons[n][0].slice(0, 24);
+    r.note(`${builtIns[id].name} chosen: the app and the PDF bar draw it (its maker and licence shown; a built-in pack cannot be removed)`, gear.includes(want('settings')) && glass.includes(want('search')) && /fill="currentColor"/.test(glass) && new RegExp(`${builtIns[id].author}.*MIT`).test(info.info) && !info.remove, { info, gear: gear.slice(0, 50), glass: glass.slice(0, 50) });
+  }
+  // a pack of one's own may not take a built-in pack's name
+  const fakeFluent = path.join(h.work, 'fake-fluent.json');
+  fs.writeFileSync(fakeFluent, JSON.stringify({ 'lampnote-icon-pack': 1, name: 'Fluent', icons: { search: ['M4 4h16v16H4z'] } }));
+  await openSettingsLook();
+  await clearToasts();
+  await pick(fakeFluent);
+  await press('Add from a file…');
+  await E.until(async () => (await toasts()).length > 0, 4000);
+  const nameRefused = (await toasts()).join(' ');
+  r.note('…and a pack of one\'s own named "Fluent" is refused (the built-in one stays)', /built in/.test(nameRefused) && !fs.existsSync(path.join(h.userData, 'icon-packs', 'fluent.json')), nameRefused.slice(0, 140));
+  await choosePack('lucide');
+  await calm();
+  await wait(1500);
+  if (!process.env.LAMPNOTE_EXE) r.note('the licences of the Fluent and Phosphor icons ship with the app', ['fluent-icons.txt', 'phosphor-icons.txt'].every((f) => /MIT License/.test(fs.readFileSync(new URL(`../../dist/licenses/${f}`, import.meta.url), 'utf8'))));
+
   // ================= the reading-mode hint, once
   // (Removing the pack made the viewer again: its bar is waited for, as a person sees it come.)
   await E.ready();

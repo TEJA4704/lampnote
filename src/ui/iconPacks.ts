@@ -1,10 +1,11 @@
-// Icon packs in use: the one chosen in Settings → Look → Icons is read from the data folder's
-// icon-packs folder, checked (path data only) and handed to ./icons.ts. Adding a pack from a file
-// or an https address, and taking one away. A pack that cannot be used is said, and Lucide stays.
+// Icon packs in use: the one chosen in Settings → Look → Icons is built in (Lucide, Fluent,
+// Phosphor) or read from the data folder's icon-packs folder, checked (path data only) and handed
+// to ./icons.ts. Adding a pack from a file or an https address, and taking one away. A pack that
+// cannot be used is said, and Lucide stays.
 import { backend } from '../backend/api';
 import { on } from '../app/bus';
 import { setSetting, settings } from '../app/settings';
-import { LUCIDE_PACK, checkPack, setIconPack, type IconPack } from './icons';
+import { ICON_NAMES, LUCIDE_PACK, checkPack, setIconPack, type IconPack } from './icons';
 import { toast } from './overlays';
 
 export interface PackInfo {
@@ -14,14 +15,40 @@ export interface PackInfo {
   license?: string;
   licenseUrl?: string;
   count: number;
+  /** Ships with Lampnote (cannot be removed). */
+  builtIn?: boolean;
   /** Why it cannot be used, when it cannot. */
   problem?: string;
 }
 
-/** Lucide (built in) and every pack in the folder, usable or not. */
+/**
+ * Packs that ship with Lampnote, beside Lucide: made with scripts/make-icon-pack.mjs from Fluent
+ * (Microsoft's Windows icons, 24 px regular) and Phosphor (regular), both MIT; their licences are
+ * in ./packs and in the app's licenses folder, the name maps in scripts/icon-maps. Each is read
+ * only when chosen (a file of its own in the built app).
+ */
+const BUILT_IN: Record<string, () => Promise<unknown>> = {
+  fluent: () => import('./packs/fluent.json').then((m) => m.default),
+  phosphor: () => import('./packs/phosphor.json').then((m) => m.default),
+};
+export const isBuiltInPack = (id: string) => id === 'lucide' || id in BUILT_IN;
+async function builtIn(id: string): Promise<{ pack: IconPack | null; why: string }> {
+  try {
+    return checkPack(await BUILT_IN[id](), id);
+  } catch {
+    return { pack: null, why: 'It could not be read.' };
+  }
+}
+
+/** The built-in packs (Lucide first) and every pack in the folder, usable or not. */
 export async function listPacks(): Promise<PackInfo[]> {
-  const out: PackInfo[] = [{ ...LUCIDE_PACK, count: 0 }];
+  const out: PackInfo[] = [{ ...LUCIDE_PACK, count: ICON_NAMES.length, builtIn: true }];
+  for (const id of Object.keys(BUILT_IN)) {
+    const { pack, why } = await builtIn(id);
+    out.push(pack ? { id, name: pack.name, author: pack.author, license: pack.license, licenseUrl: pack.licenseUrl, count: Object.keys(pack.icons).length, builtIn: true } : { id, name: id, count: 0, builtIn: true, problem: why });
+  }
   for (const f of await backend().listIconPacks().catch(() => [])) {
+    if (isBuiltInPack(f.id)) continue; // (a file with a built-in pack's name, from before: the built-in one is used)
     let raw: unknown = null;
     try {
       raw = JSON.parse(f.json);
@@ -39,6 +66,13 @@ export async function listPacks(): Promise<PackInfo[]> {
 export async function loadIconPack(): Promise<void> {
   const id = settings.iconPack;
   if (!id || id === 'lucide') return setIconPack(null);
+  if (id in BUILT_IN) {
+    const { pack, why } = await builtIn(id);
+    if (!pack) toast(`The icon pack "${id}" is not used: ${why} Lucide is used instead.`, undefined, 9000);
+    // (Chosen again while it was being read: the newer choice wins.)
+    if (settings.iconPack === id) setIconPack(pack);
+    return;
+  }
   const found = (await backend().listIconPacks().catch(() => [])).find((p) => p.id === id);
   if (!found) {
     toast(`The icon pack "${id}" is no longer in the icon-packs folder, so Lucide is used.`);
@@ -75,7 +109,7 @@ export async function addPack(from: { url: string } | 'file'): Promise<string | 
 }
 
 export async function removePack(id: string) {
-  if (id === 'lucide') return;
+  if (isBuiltInPack(id)) return;
   await backend().removeIconPack(id);
   if (settings.iconPack === id) setSetting('iconPack', 'lucide');
 }

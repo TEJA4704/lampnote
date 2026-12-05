@@ -6,3 +6,4 @@ scripts/out/
 *.lampnote-tmp
 native/target/
 native/lampnote-native.node
+.icon-sets/

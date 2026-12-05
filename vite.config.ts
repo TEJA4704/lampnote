@@ -12,6 +12,8 @@ const licences = (): Plugin => ({
     cpSync('node_modules/@embedpdf/pdfium/LICENSE', 'dist/licenses/embedpdf-pdfium.txt');
     cpSync('node_modules/@embedpdf/pdfium/LICENSE.pdfium', 'dist/licenses/pdfium.txt');
     cpSync('src/vendor/foliate-js/LICENSE', 'dist/licenses/foliate-js.txt');
+    cpSync('src/ui/packs/LICENSE-fluent.txt', 'dist/licenses/fluent-icons.txt');
+    cpSync('src/ui/packs/LICENSE-phosphor.txt', 'dist/licenses/phosphor-icons.txt');
   },
 });
 

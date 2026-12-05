@@ -1082,7 +1082,7 @@ async function keepIconPack(text) {
     return { error: 'It is not a Lampnote icon pack ("lampnote-icon-pack": 1, a name and icons are needed).' };
   }
   const id = obj.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'pack';
-  if (id === 'lucide') return { error: 'Lucide is built in; this pack needs a name of its own.' };
+  if (['lucide', 'fluent', 'phosphor'].includes(id)) return { error: `${obj.name} is built in; this pack needs a name of its own.` };
   const dir = path.join(userData(), 'icon-packs');
   await fsp.mkdir(dir, { recursive: true });
   await fsp.writeFile(path.join(dir, `${id}.json`), text, 'utf8');

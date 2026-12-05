@@ -29,6 +29,8 @@ for (const [kind, deps] of [['in the app', pkg.dependencies], ['in the app or us
 // Code kept in the repository, not from npm. Each folder has a NOTICE.md and its LICENSE.
 const vendored = [
   { name: 'Foliate.js', version: 'commit 78914ae', licence: 'MIT', home: 'https://github.com/johnfactotum/foliate-js', where: 'in the app: books and comics (`src/vendor/foliate-js`)' },
+  { name: 'Fluent System Icons (Microsoft)', version: '@fluentui/svg-icons 1.1.347, 160 icons', licence: 'MIT (Copyright (c) 2020 Microsoft Corporation)', home: 'https://github.com/microsoft/fluentui-system-icons', where: 'in the app: the built-in Fluent icon pack (`src/ui/packs/fluent.json`, made with scripts/icon-maps/fluent.json)' },
+  { name: 'Phosphor Icons', version: '@phosphor-icons/core 2.1.1, 160 icons', licence: 'MIT (Copyright (c) 2023 Phosphor Icons)', home: 'https://github.com/phosphor-icons/core', where: 'in the app: the built-in Phosphor icon pack (`src/ui/packs/phosphor.json`, made with scripts/icon-maps/phosphor.json)' },
   {
     name: "EmbedPDF, as changed by Lampnote (the packages named `…-lampnote.tgz` in `vendor/embedpdf`)",
     version: '3.5.0 with the changes listed in vendor/embedpdf/CHANGES.txt',
@@ -70,7 +72,7 @@ const lines = [
   '',
   '## Kept in this repository, or inside a package above',
   '',
-  'The full licence texts of PDF.js, PDFium and Foliate.js are copied into the app when it is built (`licenses/` beside its pages).',
+  'The full licence texts of EmbedPDF, PDFium, Foliate.js and the Fluent and Phosphor icons are copied into the app when it is built (`licenses/` beside its pages).',
   '',
   '| Code | Version | Licence | Where |',
   '|---|---|---|---|',

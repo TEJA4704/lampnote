@@ -7,6 +7,7 @@ import { defaults, runtime, setSetting, settings, type Settings } from '../app/s
 import { h, icon } from './dom';
 import { openModal, promptDialog, toast } from './overlays';
 import { addPack, listPacks, removePack } from './iconPacks';
+import { ICON_NAMES } from './icons';
 import { applyTheme } from './shell';
 import { THEMES } from '../app/themes';
 import { ZOOM_STEPS } from './zoom';
@@ -104,10 +105,10 @@ function openSettings(section?: string) {
   const drawPacks = async () => {
     const packs = await listPacks();
     packSel.textContent = '';
-    for (const p of packs) packSel.append(h('option', { value: p.id, selected: settings.iconPack === p.id, disabled: !!p.problem }, p.id === 'lucide' ? 'Lucide (built in)' : p.problem ? `${p.name} (cannot be used)` : p.name));
+    for (const p of packs) packSel.append(h('option', { value: p.id, selected: settings.iconPack === p.id, disabled: !!p.problem }, p.problem ? `${p.name} (cannot be used)` : p.builtIn ? `${p.name} (built in)` : p.name));
     const cur = packs.find((p) => p.id === settings.iconPack) ?? packs[0];
-    packInfo.textContent = [cur.author, cur.license ? `${cur.license} licence` : '', cur.id !== 'lucide' && cur.count ? `${cur.count} icons, the rest drawn by Lucide` : ''].filter(Boolean).join(' · ');
-    removeBtn.hidden = cur.id === 'lucide';
+    packInfo.textContent = [cur.author, cur.license ? `${cur.license} licence` : '', cur.id !== 'lucide' && cur.count && cur.count < ICON_NAMES.length ? `${cur.count} icons, the rest drawn by Lucide` : ''].filter(Boolean).join(' · ');
+    removeBtn.hidden = !!cur.builtIn;
     preview.replaceChildren(...['folder', 'search', 'settings', 'highlighter', 'pencilLine', 'type', 'comment', 'image', 'signature', 'zoomIn', 'undo', 'trash'].map((n) => icon(n, 18)));
   };
   packSel.onchange = () => {
