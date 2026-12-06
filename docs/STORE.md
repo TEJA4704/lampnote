@@ -15,6 +15,7 @@ Everything needed to submit Lampnote to the Microsoft Store, ready to paste into
 | Submission | Submitted 30 Nov 2026 (submission 1); **passed and live on 1 Dec 2026** |
 | Store page | `https://apps.microsoft.com/detail/9P1G1VPRG11S` (linked from the README). Also `winget install 9P1G1VPRG11S --source msstore` |
 | An update | Raise `version` in `package.json`, run `npm run dist:store`, then in Partner Center choose "Update" on the live submission and replace the package |
+| 1.1.1 update (6 Dec 2026) | The package comes from the "Store package" workflow run of tag v1.1.1 (artifact "store-package"). Paste the texts below: short description, description, What's new, product features, search terms, notes for certification |
 | 1.1 (PDFs, books, comics, pictures) | The package lists Lampnote under "Open with" for PDFs, books and comics (`build/appx-extensions.xml`, through `build.appx.customExtensionsPath`); it cannot become their default program. Paste the 1.1 texts below into the update |
 
 ## Building the package
@@ -77,13 +78,13 @@ Answer the questionnaire as a general productivity tool: no violence, no gamblin
 
 **Short description** (one sentence, shown in search results)
 
-> A calm Markdown editor that never changes a line you did not touch.
+> A calm Markdown editor that also reads and marks up PDFs, e-books and the text files you work with.
 
-**Description**
+**Description** (for the 1.1.1 update, 6 Dec 2026)
 
-> Lampnote is a quiet place to read and write Markdown.
+> Lampnote is a calm place to write Markdown, and to read and mark up PDFs, e-books and the plain-text files you work with.
 >
-> You write in one calm column. Headings, tables, charts, diagrams and maths appear as you type, and the symbols of Markdown hide until the cursor is on them. The file on disk stays plain Markdown, byte for byte: line endings, encoding and the final newline are never touched, so other tools and Git see only the changes you made.
+> You write in one quiet column. Headings, tables, charts, diagrams and maths appear as you type, and the symbols of Markdown hide until the cursor is on them. The file on disk stays plain Markdown, byte for byte: line endings, encoding and the final newline are never touched, so other tools and Git see only the changes you made.
 >
 > WRITE
 > • Live preview, reading view and source view
@@ -111,37 +112,42 @@ Answer the questionnaire as a general productivity tool: no violence, no gamblin
 >
 > READ
 > • PDFs, e-books (EPUB, FB2, MOBI, AZW3 without copy protection), comics (CBZ, CBT, CB7) and pictures
-> • PDFs page by page or two side by side, fit width or page, contents, find, select and copy, full screen, print, sepia or dark pages
+> • PDFs page by page or two side by side, fit width or page, contents, find, full screen, reading mode, print, and pages in your theme's colours
+> • Select text in reading order, even across tables and boxes; drag past the edge and the pages scroll
+> • Select an area: copy any part of a page as a picture, or the words in it
 > • Books in your theme's colours and type
 > • A map beside every file, pins, and Back and Forward through the places you read, so you never lose your place
 >
 > CHANGE A PDF
 > • Highlight, type, draw, add a picture, sign, fill in forms
+> • Change the PDF's own words (Latin-alphabet text)
 > • Turn, remove, move, add and copy pages
 > • Black out words and areas for good, in a new PDF
 > • Make a copy with a password, or without one
 > • Every change is added to the end of the file, so the PDF as it was is always still inside it, and you can go back
 >
 > LOOK
-> • Fifteen themes, light and dark
+> • Fifteen themes, light and dark, each checked for readable text and a visible keyboard focus
+> • Lucide, Fluent or Phosphor icons, or an icon pack of your own
 > • Three text widths and a menu bar that folds away
 >
 > PRIVATE BY DEFAULT
 > • No account, no telemetry, no cloud
 > • A document cannot run scripts or load code from the internet, and neither can a PDF or a book
-> • The optional AI helper works with a model on your own PC, or with your own key for Claude, Gemini, Groq, OpenRouter, Mistral, Cerebras, OpenAI or Grok. Nothing is sent until you ask.
+> • The optional AI helper works with a model on your own PC (Ollama, LM Studio, Jan, GPT4All or llama.cpp), or with your own key for Claude, Gemini, Groq, OpenRouter, Mistral, Cerebras, OpenAI or Grok. Nothing is sent until you ask.
 >
 > Lampnote is free and open source (MIT licence). The source code is at github.com/TEJA4704/lampnote.
 
-**What's new in this version**
+**What's new in this version** (1.1.1; the Store had 0.1.1, so this covers 1.0, 1.1 and 1.1.1; under the 1,500-character limit)
 
-> First release in the Microsoft Store.
-
-For the 1.1 update (it also carries 1.0, which did not go to the Store on its own):
-
-> Lampnote now reads PDFs, e-books, comics and pictures, and changes PDFs. PDFs page by page or two side by side, with contents, find, full screen, print and dark pages; highlight, type, draw, sign and fill in forms; turn, remove, move and add pages; black out for good; copies with or without a password. A change is only ever added to the end of the PDF, so you can always go back. EPUB, FB2, MOBI and AZW3 books in your theme; CBZ, CBT and CB7 comics. A map, pins and Back and Forward keep your place in long documents, and each file reopens where you left it. Nothing in a PDF or a book runs.
+> A big update: Lampnote now reads and changes PDFs, and reads e-books, comics and pictures.
 >
-> Also new: CSV, JSON, XML, YAML, TOML, INI, logs and code each open in a view made for them, with a value bar like a spreadsheet's formula bar; CSV files and logs of many gigabytes open in under a second.
+> • PDFs page by page or side by side, with contents, find, full screen, reading mode, print and pages in your theme's colours. Highlight, type, draw, sign, fill in forms, change the PDF's own words, turn, move and add pages, black out for good, add or remove a password. Every change is added to the end of the file, so you can always go back.
+> • Select text in reading order (tables and boxes come out whole), and drag a box to copy any part of a page as a picture or as text.
+> • E-books (EPUB, FB2, MOBI, AZW3), comics (CBZ, CBT, CB7) and pictures, in your theme.
+> • CSV, JSON, XML, YAML, TOML, INI and logs each in a view made for them; files of many gigabytes open in under a second.
+> • A calmer look: one icon family (or Fluent, Phosphor, or your own), hints readable in every theme, a visible keyboard focus everywhere.
+> • The AI helper also finds LM Studio, Jan, GPT4All and llama.cpp on your PC.
 
 **Product features** (up to 20, one per line)
 
@@ -151,21 +157,23 @@ For the 1.1 update (it also carries 1.0, which did not go to the Store on its ow
 - Earlier versions of every document, without Git
 - Live reload and merge of outside changes
 - PDF, HTML and slide export
+- CSV, JSON, XML, YAML and logs in views made for them
+- CSV and log files of many gigabytes
+- Reads PDFs, EPUB, MOBI and AZW3 books, comics and pictures
+- Highlight, sign, fill in and black out PDFs
+- Change a PDF's own words; turn, remove and move pages
+- Select PDF text in reading order, tables and boxes whole
+- Copy any area of a page as a picture or as text
+- Never lose your place: map, pins, Back and Forward
 - Fifteen light and dark themes
-- Optional AI helper with a model on your PC or your own key
+- Lucide, Fluent or Phosphor icons, or your own pack
+- Optional AI helper: a model on your PC or your own key
 - No account, no telemetry
-- Open source
-- CSV, JSON, XML, YAML and logs in views made for them (1.0)
-- CSV and log files of many gigabytes (1.0)
-- Reads PDFs, EPUB, MOBI and AZW3 books, comics and pictures (1.1)
-- Highlight, sign, fill in and black out PDFs; turn, remove and move pages (1.1)
-- Never lose your place: map, pins, Back and Forward (1.0, readers in 1.1)
+- Open source (MIT)
 
 **Search terms** (up to 7)
 
-markdown, markdown editor, notes, writing, mermaid, md viewer, text editor
-
-For 1.1, proposed: markdown editor, pdf editor, pdf reader, epub reader, csv viewer, notes, text editor (the owner decides).
+markdown editor, pdf editor, pdf reader, epub reader, csv viewer, notes, text editor
 
 **Screenshots** (at least one; 1366 × 768 or larger, PNG)
 
@@ -183,7 +191,7 @@ Paste into "Notes for certification", so the reviewer is not surprised:
 
 > Lampnote is a desktop Markdown editor built with Electron, so the package declares the runFullTrust capability. It needs it to open and save Markdown files in any folder the user chooses, to watch those files for changes made by other programs, and to run the user's own Git and Pandoc programs when the user asks.
 >
-> No account or sign-in is needed to test the app. Open any .md file, or use File → New document. From 1.1 it also opens PDFs, e-books, comics and pictures (File → Open), and can mark, fill in and change PDFs (the Edit button above a PDF); it adds itself to "Open with" for those types and never makes itself their default program.
+> No account or sign-in is needed to test the app. Open any .md file, or use File → New document. It also opens PDFs, e-books, comics and pictures (File → Open), and can mark, fill in and change PDFs (the tools in the bar above a PDF; More tools holds the rest); it adds itself to "Open with" for those types and never makes itself their default program.
 >
 > The AI helper is optional and off until the user chooses a service and enters their own API key. It can be left off for testing.
 >

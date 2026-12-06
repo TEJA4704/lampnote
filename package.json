@@ -131,7 +131,8 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "shortcutName": "Lampnote",
-      "include": "build/installer.nsh"
+      "include": "build/installer.nsh",
+      "license": "build/license.txt"
     },
     "appx": {
       "identityName": "ProServIQ.Lampnote",
@@ -164,6 +165,16 @@
     ],
     "asarUnpack": [
       "native/lampnote-native.node"
+    ],
+    "extraResources": [
+      {
+        "from": "THIRD_PARTY_NOTICES.md",
+        "to": "THIRD_PARTY_NOTICES.md"
+      },
+      {
+        "from": "LICENSE",
+        "to": "LICENSE.txt"
+      }
     ]
   },
   "overrides": {

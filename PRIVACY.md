@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 2 December 2026
+Last updated: 6 December 2026
 
 Lampnote is a Markdown editor and reader that runs on your own computer. It has no account, no telemetry, no advertising and no analytics. The people who make Lampnote receive nothing from the app: not your documents, not your settings, not how you use it.
 
@@ -19,7 +19,7 @@ Lampnote contacts the internet only when you ask it to. This program will not tr
 
 | You do this | What is sent, and to whom |
 |---|---|
-| Use the AI helper with a model on your own computer (Ollama) | Nothing leaves your computer. |
+| Use the AI helper with a model on your own computer (Ollama, LM Studio, Jan, GPT4All or llama.cpp) | Nothing leaves your computer. To find such a program, Lampnote asks the addresses those programs use on your computer (`localhost`), and nothing else. |
 | Use the AI helper with a service you chose and your own key (for example Anthropic, Google Gemini, Groq, OpenRouter, Mistral, Cerebras, OpenAI, xAI, or an address you typed) | The text you ask about, your instruction, and your key go to that service. Lampnote has no server in between. That service's own privacy policy and terms apply to what it receives. Some free tiers may use what you send to improve their products. |
 | Allow pictures from the internet in a document (off by default) | Your computer fetches the picture from the address written in the document. The site that hosts it sees the request, as with any web page. |
 | Click a link | It opens in your web browser. |

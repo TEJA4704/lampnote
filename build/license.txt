@@ -1,0 +1,51 @@
+LAMPNOTE - LICENSE AGREEMENT
+
+Lampnote is free and open-source software. You may use it, copy it, change
+it and share it under the MIT License below. Please read it, then choose
+"I Agree" to install Lampnote.
+
+-------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2026 TEJA4704
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------
+
+SOFTWARE BY OTHERS INSIDE LAMPNOTE
+
+Lampnote includes open-source parts made by others, each under its own
+license: among them EmbedPDF and PDFium (PDFs), foliate-js (books),
+CodeMirror (the editor), Electron, and the Lucide, Fluent and Phosphor
+icons. Their licenses are installed with Lampnote, in the file
+THIRD_PARTY_NOTICES.md in its "resources" folder, and are also at
+https://github.com/TEJA4704/lampnote
+
+YOUR PRIVACY, IN SHORT
+
+- No account, no telemetry, no advertising, no analytics.
+- Your documents, settings and notes stay on this computer.
+- Nothing is sent anywhere unless you ask the AI helper something, and then
+  only to the service you chose, with your own key (or to a model on this
+  computer, which sends nothing at all).
+
+The full privacy policy is in PRIVACY.md at
+https://github.com/TEJA4704/lampnote
