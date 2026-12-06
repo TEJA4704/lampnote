@@ -810,8 +810,9 @@ try {
       const ids = ai.services.map((p) => p.id);
       const free = ai.services.filter((p) => p.free === true).map((p) => p.id);
       check(
+        // (Mistral's free mode stopped including the API in November 2026: it is no longer marked free.)
         'AI services: Claude, Gemini, Groq, OpenRouter, Mistral, Cerebras, OpenAI, Grok and "another service" are offered; the free ones are marked',
-        ['anthropic', 'gemini', 'groq', 'openrouter', 'mistral', 'cerebras', 'openai', 'xai', 'custom'].every((x) => ids.includes(x)) && free.join(' ') === 'gemini groq openrouter mistral cerebras',
+        ['anthropic', 'gemini', 'groq', 'openrouter', 'mistral', 'cerebras', 'openai', 'xai', 'custom'].every((x) => ids.includes(x)) && free.join(' ') === 'gemini groq openrouter cerebras',
         `free: ${free.join(' ')}`,
       );
       check('A saved key is reported as saved and never sent back to the page', ai.hasKeyAfter === true && ai.leaked === false && ai.removed === false);

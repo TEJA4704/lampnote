@@ -57,14 +57,42 @@ function explain(err) {
   return String((err && err.message) || err);
 }
 
+/**
+ * Programs on this computer that serve models the OpenAI way, besides Ollama, at the address
+ * each uses unless told otherwise (6 Dec 2026, the owner: "does local select all the providers
+ * like LM Studio if installed?"). "This computer" lists the models of every one that is running;
+ * a model of one of them is named "<program>::<model>", an Ollama model by its own name.
+ */
+const LOCAL_PROGRAMS = [
+  { id: 'lmstudio', name: 'LM Studio', base: 'http://localhost:1234/v1' },
+  { id: 'jan', name: 'Jan', base: 'http://localhost:1337/v1' },
+  { id: 'gpt4all', name: 'GPT4All', base: 'http://localhost:4891/v1' },
+  { id: 'llamacpp', name: 'llama.cpp', base: 'http://localhost:8080/v1' },
+];
+const localOf = (model) => {
+  const m = /^([a-z0-9]+)::(.+)$/.exec(String(model || ''));
+  const program = m && LOCAL_PROGRAMS.find((p) => p.id === m[1]);
+  return program ? { program, model: m[2] } : null;
+};
+
+async function localModels(baseUrl) {
+  // Each asked at once, none waited on for more than a moment: a program not running answers nothing.
+  const ollama = fetch(String(baseUrl || 'http://localhost:11434').replace(/\/$/, '') + '/api/tags', { signal: AbortSignal.timeout(1500) })
+    .then((r) => (r.ok ? r.json() : { models: [] }))
+    .then((j) => (j.models || []).map((m) => m.name).filter((name) => !/embed/i.test(name)).sort())
+    .catch(() => []);
+  const others = LOCAL_PROGRAMS.map((p) =>
+    fetch(p.base + '/models', { signal: AbortSignal.timeout(1200) })
+      .then((r) => (r.ok ? r.json() : { data: [] }))
+      .then((j) => (Array.isArray(j) ? j : j.data || j.models || []).map((m) => (typeof m === 'string' ? m : m.id || m.name)).filter((id) => typeof id === 'string' && id && !/embed/i.test(id)).sort().map((id) => `${p.id}::${id}`))
+      .catch(() => []),
+  );
+  // Embedding models cannot hold a conversation, so they are left out of the list.
+  return (await Promise.all([ollama, ...others])).flat();
+}
+
 async function models(provider, baseUrl, dir) {
-  if (provider === 'ollama') {
-    const r = await fetch(String(baseUrl || 'http://localhost:11434').replace(/\/$/, '') + '/api/tags').catch(() => null);
-    if (!r || !r.ok) return [];
-    const j = await r.json();
-    // Embedding models cannot hold a conversation, so they are left out of the list.
-    return (j.models || []).map((m) => m.name).filter((name) => !/embed/i.test(name)).sort();
-  }
+  if (provider === 'ollama') return localModels(baseUrl);
   if (provider === 'anthropic') {
     if (!hasKey(dir)) return [];
     try {
@@ -101,7 +129,11 @@ async function setProviderKey(dir, provider, key) {
 
 async function start(req, baseUrl, dir, emit) {
   const send = (e) => emit({ id: req.id, ...e });
-  if (req.provider === 'ollama') return startOllama(req, baseUrl, send);
+  if (req.provider === 'ollama') {
+    const local = localOf(req.model);
+    if (local) return compat.startAt(local.program.base, { name: local.program.name, local: true }, { ...req, model: local.model }, send);
+    return startOllama(req, baseUrl, send);
+  }
   if (compat.isProvider(req.provider)) return compat.start(req, baseUrl, dir, send);
   if (req.provider !== 'anthropic') return send({ type: 'error', text: 'The AI helper is turned off.' });
   if (!hasKey(dir)) return send({ type: 'error', text: 'No Anthropic API key is saved yet. Add one in Settings.' });

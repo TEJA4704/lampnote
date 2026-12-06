@@ -278,19 +278,24 @@ export function createPdfView(doc: Doc, second = false): RichView {
   const timing = ((window as any).__lampnotePdfTiming = { source: '', opened: 0 });
 
   // ---- the theme ----
+  /** Each colour: a theme variable (`--text`) or any CSS colour (a `color-mix(...)` of them). */
   function probeColours(vars: Record<string, string>): Record<string, string> {
     const probe = h('span', { style: { position: 'absolute', visibility: 'hidden' } });
     (document.querySelector('.app') ?? document.body).append(probe);
     const out: Record<string, string> = {};
     for (const [name, v] of Object.entries(vars)) {
-      probe.style.color = `var(${v})`;
+      probe.style.color = v.startsWith('--') ? `var(${v})` : v;
       out[name] = getComputedStyle(probe).color;
     }
     probe.remove();
     return out;
   }
   function themeOf() {
-    const t = probeColours({ accent: '--accent', background: '--bg', surface: '--bg', 'surface-raised': '--surface', text: '--text', 'text-muted': '--muted', border: '--border', hover: '--surface', canvas: '--surface' });
+    // Hover: a little of the text colour in the bars' and menus' own colour. It was that colour
+    // itself, so a row or button under the mouse looked no different (the owner, 6 Dec 2026, on
+    // More tools; it was so in every menu and bar of the viewer, in all fifteen themes).
+    const hover = `color-mix(in srgb, var(--text) ${isDark() ? 16 : 10}%, var(--surface))`;
+    const t = probeColours({ accent: '--accent', background: '--bg', surface: '--bg', 'surface-raised': '--surface', text: '--text', 'text-muted': '--muted', border: '--border', hover, canvas: '--surface' });
     const dark = isDark();
     return { preference: dark ? 'dark' : 'light', accent: t.accent, [dark ? 'dark' : 'light']: t } as any;
   }
@@ -1280,6 +1285,40 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
       /* not allowed for this PDF (a protected one, say): its own message is shown */
     }
   }
+  /**
+   * The area's box as a picture (PNG) to the clipboard. The box stays, so its text can be copied
+   * or the picture saved too (the viewer's own Copy let it go); Esc or a click elsewhere lets it go.
+   */
+  async function copyAreaPicture() {
+    if (!viewer || !docId) return;
+    const snap = viewer.forDocument(docId).tryGet('render')?.getSnapshot?.();
+    if (!snap) return;
+    try {
+      const png = Promise.resolve(snap.image).then((image: any) => image.blob());
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+      toast('Copied the area as a picture.');
+    } catch {
+      toast('The picture of this area could not be copied.');
+    }
+  }
+  /** The text inside the area's box, in reading order, to the clipboard (as the viewer's Copy writes it). */
+  async function copyAreaText() {
+    if (!viewer || !docId) return;
+    try {
+      const doc = viewer.forDocument(docId);
+      const snap = doc.tryGet('render')?.getSnapshot?.();
+      const sel = doc.tryGet('selection');
+      if (!snap || !sel) return;
+      if (!sel.canCopy()) return void toast('This PDF does not allow its text to be copied.');
+      const text: string = await sel.readTextIn(snap.page, snap.rect);
+      if (!text.trim()) return void toast('There are no words in this area (it may be a picture). Copy picture takes it as it looks.');
+      await navigator.clipboard.writeText(text);
+      const words = text.trim().split(/\s+/).length;
+      toast(`Copied the text in the area (${words} ${words === 1 ? 'word' : 'words'}).`);
+    } catch {
+      toast('The text of this area could not be copied.');
+    }
+  }
   async function takeTool(mode: string, tool: string) {
     if (!viewer) return;
     try {
@@ -1355,12 +1394,30 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
         { id: 'lampnote:more-tools', label: 'More tools', icon: 'dots', menu: 'lampnote-more', visible: () => !second },
         // Back to the size a PDF opens at, beside the zoom's minus and plus.
         { id: 'lampnote:zoom-default', label: 'Default size', icon: 'zoomDefault', shortcut: 'Ctrl+0', run: () => run('zoom:automatic') },
+        // Select an area (the owner, 6 Dec 2026: "select and copy … the letters or contents or
+        // diagrams"): drag a box on a page, then copy it as a picture, copy the text in it, or
+        // save the picture. The viewer's snapshot tool, by a name that says what it is for; a
+        // second click puts it down.
+        {
+          id: 'lampnote:area',
+          label: 'Select an area (copy it as a picture, or its text)',
+          icon: 'screenshot',
+          run: () => run(activeTool() === 'snapshot' ? 'tool:pointer' : 'tool:snapshot'),
+          active: () => activeTool() === 'snapshot',
+        },
+        { id: 'lampnote:area-picture', label: 'Copy picture', icon: 'photo', run: () => void copyAreaPicture() },
+        { id: 'lampnote:area-text', label: 'Copy text', icon: 'copy', run: () => void copyAreaText() },
+        { id: 'lampnote:area-save', label: 'Save picture', icon: 'download', run: () => run('snapshot:save') },
         { id: 'mode:view', label: 'Done', icon: 'check' },
       ],
       layout: (layout: any) => {
         let l = layout
           .tabs('never')
           .replace('view:fullscreen', 'lampnote:fullscreen')
+          // Under an area's box: Copy picture, Copy text, Save picture.
+          .replace('snapshot:copy', 'lampnote:area-picture')
+          .add('lampnote:area-text', { to: 'snapshot', after: 'lampnote:area-picture' })
+          .replace('snapshot:save', 'lampnote:area-save')
           .add('lampnote:clean-copy', { to: 'document', after: 'document:download' })
           .add('lampnote:earlier', { to: 'document', after: 'lampnote:clean-copy' })
           .add('lampnote:protect', { to: 'document', after: 'lampnote:earlier' })
@@ -1387,7 +1444,7 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
               { id: 'view', items: [{ command: 'panel:thumbnails', importance: 5 }, 'panel:outline'], importance: 3 },
               { id: 'zoom', items: [{ custom: 'zoom', command: 'menu:zoom', variants: ['inline', 'button'] }, { command: 'lampnote:zoom-default', importance: 3 }], importance: 4 },
               { id: 'look', items: [{ command: 'lampnote:layout', variants: ['icon+label', 'icon'], importance: 4 }, { command: 'lampnote:colours', importance: 2 }], importance: 3 },
-              { id: 'tools', items: ['tool:pan', 'tool:pointer'], importance: 2 },
+              { id: 'tools', items: ['tool:pan', 'tool:pointer', 'lampnote:area'], importance: 2 },
             ],
             center: [
               { id: 'edit-text', items: [{ command: 'lampnote:edit-text', variants: ['icon+label', 'icon'], importance: 4 }], importance: 4 },
@@ -1729,6 +1786,13 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
         return done();
       }
       if (viewerMenuOpen()) return;
+      // An area's box (Select an area) goes first, and the tool stays in hand for the next box
+      // (one Esc let the box go and put the tool down at once).
+      const render = docId ? viewer?.forDocument?.(docId)?.tryGet?.('render') : null;
+      if (render?.getSnapshot?.()) {
+        render.clearSnapshot();
+        return done();
+      }
       // Then, one at a time: the tool in hand is put down; an open panel closes; the kind of
       // tools in use is left (Done); full screen or reading mode is left.
       const tool = viewer?.tryGet?.('interaction')?.getActiveToolId?.();

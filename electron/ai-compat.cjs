@@ -23,7 +23,7 @@ const PROVIDERS = [
     base: 'https://generativelanguage.googleapis.com/v1beta/openai',
     keyUrl: 'https://aistudio.google.com/apikey',
     free: true,
-    note: 'Free tier on the Flash models, with daily limits. On the free tier Google may use what you send to improve its products, so keep private documents away from it.',
+    note: 'Free tier on some models (Flash, Flash-Lite, Gemini 4 Hydrogen, Gemma), with daily limits; the most capable ones are paid. Use a key from a project without billing: a project on prepaid billing answers nothing once its credit is used up, free models included. On the free tier Google may use what you send to improve its products, so keep private documents away from it.',
   },
   {
     id: 'groq',
@@ -46,8 +46,8 @@ const PROVIDERS = [
     name: 'Mistral',
     base: 'https://api.mistral.ai/v1',
     keyUrl: 'https://console.mistral.ai/api-keys',
-    free: true,
-    note: 'Has a free mode. Its limits are set per account and shown in the Mistral console.',
+    free: false,
+    note: 'Paid per use. Since November 2026 the free mode of Mistral covers only its own apps, not the API: a key answers only after you add prepaid credits (pay-as-you-go) or take a plan with API use (Pro, Education or Team).',
   },
   {
     id: 'cerebras',
@@ -154,6 +154,13 @@ async function explain(r, provider) {
   const name = provider.id === 'custom' ? 'The service' : provider.name;
   // Some services answer a wrong key with "400" instead of "401".
   if (r.status === 401 || r.status === 403 || (r.status === 400 && /api[ _-]?key/i.test(detail))) return `${name} did not accept the key. Check it in Settings → AI helper.${tail}`;
+  // Two kinds of "402" that say what to do (checked 6 Dec 2026).
+  if (provider.id === 'mistral' && (r.status === 402 || /subscription/i.test(detail))) {
+    return `Mistral: this account's plan does not include the API (its free mode no longer does). In the Mistral console, add prepaid credits (pay-as-you-go) or choose a plan with API use.${tail}`;
+  }
+  if (provider.id === 'gemini' && /prepayment credits are depleted/i.test(detail)) {
+    return `Google Gemini: this key's project pays in advance and its credit is used up, so nothing answers, free models included. Top it up in Google AI Studio, or make a key in a project without billing to use the free tier.${tail}`;
+  }
   if (r.status === 402) return `${name} says this account has no credit left.${tail}`;
   if (r.status === 404) return `${name} does not know that model. Pick another one in Settings → AI helper.${tail}`;
   if (r.status === 429) {
@@ -165,7 +172,9 @@ async function explain(r, provider) {
   return `${name} answered with an error (${r.status}).${tail}`;
 }
 
-const NOT_CHAT = /embed|whisper|tts|speech|audio|transcri|image|imagen|dall-e|sora|veo|video|moderation|rerank|guard|aqa/i;
+// Models that do not answer a chat: pictures, sound, speech, reading scans, filling in code,
+// live voice, music, robots, agents of their own (checked against Mistral's and Gemini's lists, 6 Dec 2026).
+const NOT_CHAT = /embed|whisper|tts|speech|audio|transcri|image|imagen|dall-e|sora|veo|video|moderation|rerank|guard|aqa|ocr|fim|realtime|(^|[-/])live(-|$)|translate|lyria|nano-banana|genie|robotics|computer-use|deep-research|antigravity|decision/i;
 
 async function models(id, customUrl, dir) {
   const provider = byId(id);
@@ -181,10 +190,11 @@ async function models(id, customUrl, dir) {
   if (!r.ok) throw new Error(await explain(r, provider));
   const j = await r.json().catch(() => ({}));
   const list = Array.isArray(j) ? j : j.data || j.models || [];
-  const ids = [...new Set(list.map((m) => (typeof m === 'string' ? m : m.id || m.name)).filter((s) => typeof s === 'string' && s))];
+  // Gemini names its models "models/…": the name alone is what a request takes.
+  const ids = [...new Set(list.map((m) => (typeof m === 'string' ? m : m.id || m.name)).filter((s) => typeof s === 'string' && s).map((s) => (id === 'gemini' ? s.replace(/^models\//, '') : s)))];
   const chat = ids.filter((s) => !NOT_CHAT.test(s)).sort((a, b) => a.localeCompare(b));
-  // Models that cost nothing come first where the name says so.
-  const isFree = (s) => /:free$/.test(s);
+  // Models that cost nothing come first where the name says so (Gemini: the families of its free tier).
+  const isFree = (s) => /:free$/.test(s) || (id === 'gemini' && /flash|hydrogen|gemma/.test(s));
   return [...chat.filter(isFree), ...chat.filter((s) => !isFree(s))];
 }
 
@@ -194,13 +204,27 @@ async function start(req, customUrl, dir, send) {
   if (req.provider !== 'custom' && !hasKey(dir, req.provider)) {
     return send({ type: 'error', text: `No key for ${provider.name} is saved yet. Add one in Settings → AI helper.` });
   }
+  let base;
+  try {
+    base = baseFor(req.provider, customUrl);
+  } catch (err) {
+    return send({ type: 'error', text: String((err && err.message) || err) });
+  }
+  return stream(base, headers(dir, req.provider), provider, req, send);
+}
+
+/** A model of a program on this computer that serves models the OpenAI way (LM Studio, Jan…): no key. */
+function startAt(base, program, req, send) {
+  return stream(base, { 'Content-Type': 'application/json' }, { id: 'local', name: program.name, free: true, local: true }, req, send);
+}
+
+async function stream(base, head, provider, req, send) {
   const controller = new AbortController();
   running.set(req.id, () => controller.abort());
   try {
-    const base = baseFor(req.provider, customUrl);
     // No length limit is sent: each service has its own ceiling and its own name for the setting.
     const body = { model: req.model, stream: true, messages: [{ role: 'system', content: req.system }, ...req.messages] };
-    const r = await fetch(base + '/chat/completions', { method: 'POST', headers: headers(dir, req.provider), signal: controller.signal, body: JSON.stringify(body) });
+    const r = await fetch(base + '/chat/completions', { method: 'POST', headers: head, signal: controller.signal, body: JSON.stringify(body) });
     if (!r.ok || !r.body) throw new Error(await explain(r, provider));
 
     const reader = r.body.getReader();
@@ -248,7 +272,8 @@ async function start(req, customUrl, dir, send) {
     running.delete(req.id);
     if (aborted) return send({ type: 'done' });
     const msg = String((err && err.message) || err);
-    send({ type: 'error', text: /fetch failed|ECONNREFUSED|ENOTFOUND|network/i.test(msg) ? `Could not reach ${provider.name}. Check the internet connection.` : msg });
+    const unreachable = /fetch failed|ECONNREFUSED|ENOTFOUND|network/i.test(msg);
+    send({ type: 'error', text: unreachable ? (provider.local ? `${provider.name} is not running. Start it (and its server), then try again.` : `Could not reach ${provider.name}. Check the internet connection.`) : msg });
   }
 }
 
@@ -264,4 +289,4 @@ function list(dir) {
   return PROVIDERS.map((p) => ({ id: p.id, name: p.name, free: p.free, note: p.note, keyUrl: p.keyUrl, hasKey: hasKey(dir, p.id) }));
 }
 
-module.exports = { PROVIDERS, list, hasKey, setKey, models, start, stop, isProvider: (id) => !!byId(id) };
+module.exports = { PROVIDERS, list, hasKey, setKey, models, start, startAt, stop, isProvider: (id) => !!byId(id) };

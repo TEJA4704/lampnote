@@ -130,11 +130,12 @@ try {
   await E.menu('Menu', 'Take a Snapshot');
   const o = await E.origin();
   await h.drag({ x: o.x + o.w / 2 - 150, y: o.y + 80 }, { x: o.x + o.w / 2 + 100, y: o.y + 220 }, 8);
-  await until(async () => (await E.shown()).includes('Save Image'), 4000);
-  await E.click('Save Image');
+  // (Lampnote's strip under the box says "Save picture" since 6 Dec 2026, beside Copy picture and Copy text.)
+  await until(async () => (await E.shown()).includes('Save picture'), 4000);
+  await E.click('Save picture');
   await until(() => fs.existsSync(F('part.png')), 8000);
   const png = fs.existsSync(F('part.png')) ? fs.readFileSync(F('part.png')) : Buffer.alloc(0);
-  r.note('Take a Snapshot, then Save Image: a PNG is written where Lampnote was told', png.length > 200 && png.subarray(1, 4).toString() === 'PNG', `${png.length} bytes`);
+  r.note('Take a Snapshot, then Save picture: a PNG is written where Lampnote was told', png.length > 200 && png.subarray(1, 4).toString() === 'PNG', `${png.length} bytes`);
   await h.page.keyboard.press('Escape');
   await E.click('Pointer');
 

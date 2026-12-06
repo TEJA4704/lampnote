@@ -16,3 +16,5 @@ b91a4ab6 Selection: the reading order works on blocks, so a table is never split
 f7debf6f web: a multi-click is not taken by a selection handle
 bc50bab9 web, react: a drag that starts on a link selects text
 ad902bfa Selection: a click beside the pages clears it; presses watched from the start
+545c129a Selection: the text inside a box; chosen rows and pressed buttons answer the pointer
+e5087024 viewer-chrome: the zoom field's buttons answer the pointer

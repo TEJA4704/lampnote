@@ -8,6 +8,7 @@ import { h, icon } from './dom';
 import { openModal, promptDialog, toast } from './overlays';
 import { addPack, listPacks, removePack } from './iconPacks';
 import { ICON_NAMES } from './icons';
+import { modelName } from '../features/aiPicker';
 import { applyTheme } from './shell';
 import { THEMES } from '../app/themes';
 import { ZOOM_STEPS } from './zoom';
@@ -261,7 +262,7 @@ function openSettings(section?: string) {
       modelSel.append(h('option', { value: settings.aiModel }, settings.aiModel || 'No models found'));
       modelNote.textContent ||=
         forService === 'ollama'
-          ? 'No models were found on this computer. Start Ollama and pull a model (for example: ollama pull llama3.2), then reopen Settings. Or pick a service with a free tier above; a free key takes a minute to get.'
+          ? 'No models were found on this computer. Start Ollama (and pull a model, for example: ollama pull llama3.2), or LM Studio, Jan, GPT4All or llama.cpp with its local server on, then reopen Settings. Or pick a service with a free tier above; a free key takes a minute to get.'
           : forService === 'custom'
             ? 'Type the address below (and a key, if the service needs one) to list its models.'
             : `Save your ${service()?.name ?? ''} key below to list the models.`;
@@ -276,7 +277,7 @@ function openSettings(section?: string) {
       else setSetting('aiModel', '');
     }
     if (!settings.aiModel) modelSel.append(h('option', { value: '', selected: true }, 'Choose a model…'));
-    for (const mdl of models) modelSel.append(h('option', { value: mdl, selected: mdl === settings.aiModel }, mdl));
+    for (const mdl of models) modelSel.append(h('option', { value: mdl, selected: mdl === settings.aiModel }, modelName(mdl)));
   };
   modelSel.onchange = () => {
     setSetting('aiModel', modelSel.value);
@@ -290,7 +291,7 @@ function openSettings(section?: string) {
     const group = (label: string, list: AiProviderInfo[]) => {
       if (list.length) provider.append(h('optgroup', { label }, list.map((p) => opt(p.id, p.name + (p.hasKey ? '  ✓ key saved' : '')))));
     };
-    provider.append(h('optgroup', { label: 'On this computer' }, opt('ollama', 'A model on this computer (Ollama): private, no cost')));
+    provider.append(h('optgroup', { label: 'On this computer' }, opt('ollama', 'A model on this computer (Ollama, LM Studio, Jan, GPT4All, llama.cpp): private, no cost')));
     group('Your own key: free to start', services.filter((p) => p.free === true));
     group('Your own key: paid per use', services.filter((p) => p.free === false));
     group('Other', services.filter((p) => p.free === null));
@@ -322,7 +323,7 @@ function openSettings(section?: string) {
     removeKey.style.display = p?.hasKey ? '' : 'none';
     if (id === 'off') return;
     if (id === 'ollama') {
-      about.append(h('span', { class: 'ai-badge free' }, 'Free and private'), ' Runs on this computer with the Ollama program. What you send never leaves this computer.');
+      about.append(h('span', { class: 'ai-badge free' }, 'Free and private'), ' Runs on this computer, with Ollama or with LM Studio, Jan, GPT4All or llama.cpp (their local server on, at its usual address). What you send never leaves this computer.');
       return;
     }
     if (!p) return;

@@ -25,7 +25,14 @@ const SHORT: Record<string, string> = {
 
 export const serviceName = (id: string) => SHORT[id] ?? id;
 /** Some services prefix every model with "models/"; that part says nothing. */
-export const modelName = (model: string) => model.replace(/^models\//, '');
+/** Programs on this computer besides Ollama whose models "This computer" lists (see electron/ai.cjs). */
+const LOCAL_PROGRAMS: Record<string, string> = { lmstudio: 'LM Studio', jan: 'Jan', gpt4all: 'GPT4All', llamacpp: 'llama.cpp' };
+/** A model's name as a person reads it: a local program's model with the program's name after it. */
+export const modelName = (model: string) => {
+  const local = /^([a-z0-9]+)::(.+)$/.exec(model);
+  if (local && LOCAL_PROGRAMS[local[1]]) return `${local[2]} · ${LOCAL_PROGRAMS[local[1]]}`;
+  return model.replace(/^models\//, '');
+};
 
 /** What the switcher button says. */
 export function currentModelLabel(): string {
@@ -216,7 +223,7 @@ export function openModelPicker(anchor: HTMLElement) {
   };
   const emptyHint = (id: string) =>
     id === 'ollama'
-      ? 'No models were found on this computer. Start Ollama and pull a model (for example: ollama pull llama3.2), then press the refresh button. Or pick a service with a free tier on the left.'
+      ? 'No models were found on this computer. Start Ollama (and pull a model, for example: ollama pull llama3.2), or LM Studio, Jan, GPT4All or llama.cpp with its local server on, then press the refresh button. Or pick a service with a free tier on the left.'
       : id === 'custom'
         ? 'No models were listed. Check the address (and the key, if the service needs one) under "Keys and services…".'
         : 'This service listed no models for your key.';
