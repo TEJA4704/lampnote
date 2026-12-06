@@ -25,7 +25,7 @@ const MONO = 'Consolas, monospace';
 
 export const THEMES: ThemeInfo[] = [
   // light
-  { id: 'paper', name: 'Paper', blurb: 'warm, serif', dark: false, bg: '#f7f2e8', fg: '#2a2622', accent: '#b4532a', font: SERIF },
+  { id: 'paper', name: 'Paper', blurb: 'warm, serif', dark: false, bg: '#f7f2e8', fg: '#2a2622', accent: '#b0522a', font: SERIF },
   { id: 'mist', name: 'Mist', blurb: 'cool, sans', dark: false, bg: '#f5f8fc', fg: '#14243a', accent: '#1f6fb5', font: SANS },
   { id: 'github', name: 'GitHub', blurb: 'like a README', dark: false, bg: '#ffffff', fg: '#1f2328', accent: '#0969da', font: SANS },
   { id: 'chalk', name: 'Chalk', blurb: 'pure white, light headings', dark: false, bg: '#ffffff', fg: '#33383e', accent: '#2b7499', font: SANS },

@@ -219,15 +219,19 @@ try {
   await until(E.dirty, 4000);
   const heldBytes = fs.readFileSync(F('held.pdf'));
   // Another program opens it and lets nobody else write (as some viewers and backup tools do).
-  const holder = spawn('powershell', ['-NoProfile', '-Command', `$f = [System.IO.File]::Open('${F('held.pdf').replace(/'/g, "''")}', 'Open', 'Read', 'Read'); Write-Output held; [Console]::In.ReadLine() | Out-Null; $f.Close()`], { stdio: ['pipe', 'pipe', 'ignore'] });
+  const holder = spawn('powershell', ['-NoProfile', '-Command', `$f = [System.IO.File]::Open('${F('held.pdf').replace(/'/g, "''")}', 'Open', 'Read', 'Read'); Write-Output held; [Console]::In.ReadLine() | Out-Null; $f.Close()`], { stdio: ['pipe', 'pipe', 'pipe'] });
+  let holderSaid = '';
+  holder.stderr.on('data', (d) => (holderSaid += String(d)));
   const isHeld = await new Promise((ok) => {
     holder.stdout.on('data', (d) => /held/.test(String(d)) && ok(true));
-    setTimeout(() => ok(false), 15000);
+    setTimeout(() => ok(false), 30000); // PowerShell can be slow to start on a busy machine
   });
   if (isHeld) {
     await clearToasts();
     await L(() => void window.__lampnote.run('file.save'));
-    await until(async () => (await toasts()).length > 0 || !(await E.dirty()), 10000);
+    // (Windows can take seconds to refuse a held file when the machine is busy, after other checks
+    // wrote many files and its malware scan is catching up: up to 30 s is waited.)
+    await until(async () => (await toasts()).length > 0 || !(await E.dirty()), 30000);
     const told = await toasts();
     r.note('a PDF another program holds open, marked, then Save: said plainly, nothing lost (the mark stays, still unsaved)', told.some((t) => /in use by another program/i.test(t)) && (await E.dirty()) && (await marks()) === 1 && fs.readFileSync(F('held.pdf')).equals(heldBytes), told);
     r.note('…in words for a person (no code names of errors)', told.length > 0 && !told.some((t) => /EBUSY|EPERM|errno|resource busy/.test(t)), told);
@@ -240,7 +244,7 @@ try {
     r.note('…once the other program lets go, Save writes it', freed >= 0 && keeps(heldBytes, fs.readFileSync(F('held.pdf'))) && fs.readFileSync(F('held.pdf')).length > heldBytes.length, await toasts());
   } else {
     holder.kill();
-    r.note('info: the file could not be held open by another program here; that check was skipped', null);
+    r.note('info: the file could not be held open by another program here; that check was skipped', null, holderSaid.trim().slice(0, 200) || 'PowerShell said nothing in 30 s');
   }
 
   r.note('no errors in the window', h.errors.length === 0, h.errors.slice(0, 4));
@@ -254,7 +258,14 @@ try {
   } catch {
     /* gone already */
   }
-  fs.rmSync(work, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
-  fs.rmSync(userData, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
+  // (A folder Windows still holds a moment after the app quits is left for the system to clear:
+  // a crash here hid the probe's own report.)
+  for (const dir of [work, userData]) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
+    } catch {
+      /* still held: left in the temp folder */
+    }
+  }
 }
 process.exit(r.done() ? 1 : 0);

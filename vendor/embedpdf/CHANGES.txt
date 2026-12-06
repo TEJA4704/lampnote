@@ -18,3 +18,6 @@ bc50bab9 web, react: a drag that starts on a link selects text
 ad902bfa Selection: a click beside the pages clears it; presses watched from the start
 545c129a Selection: the text inside a box; chosen rows and pressed buttons answer the pointer
 e5087024 viewer-chrome: the zoom field's buttons answer the pointer
+6951de93 Chrome: the zoom field shows the keyboard; words on a chosen tint read; links say their page
+0fa8774a Chrome: words on the chosen tint a little deeper (4.5:1 in the dark themes too)
+dd59a1a8 Chrome: a chosen thing under the pointer keeps its words readable in dark themes

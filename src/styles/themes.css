@@ -30,6 +30,9 @@
   --shadow: 0 10px 38px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
+/* In every theme, --muted and --faint are words too: at least 4.6:1 on --bg, --surface,
+   --surface-2 and --accent-soft (the 6 Dec 2026 sweep: --faint was about 2.5:1 everywhere). */
+
 /* Paper: warm, serif, book-like. */
 :root,
 :root[data-theme='paper'],
@@ -38,10 +41,10 @@
   --surface: #f0eadd;
   --surface-2: #e7dfcf;
   --text: #2a2622;
-  --muted: #6e665a;
-  --faint: #a29a8a;
+  --muted: #696156;
+  --faint: #666056;
   --border: #ddd4c2;
-  --accent: #b4532a;
+  --accent: #b0522a; /* a shade darker than #b4532a: 4.6:1 on the background (6 Dec 2026) */
   --accent-soft: #f1dccd;
   --selection: rgba(180, 83, 42, 0.18);
   --highlight: #f6e3a1;
@@ -65,8 +68,8 @@
   --surface: #ebf1f8;
   --surface-2: #dfe8f3;
   --text: #14243a;
-  --muted: #55687f;
-  --faint: #8ea0b6;
+  --muted: #54677e;
+  --faint: #53647a;
   --border: #d4dfec;
   --accent: #1f6fb5;
   --accent-soft: #d7e7f7;
@@ -93,8 +96,8 @@
   --surface: #252523;
   --surface-2: #2f2f2c;
   --text: #ebe7dd;
-  --muted: #a9a497;
-  --faint: #77736a;
+  --muted: #aaa598;
+  --faint: #aaa69d;
   --border: #3a3a36;
   --accent: #5dcaa5;
   --accent-soft: #1f4035;
@@ -130,7 +133,7 @@
   --surface-2: #eaeef2;
   --text: #1f2328;
   --muted: #59636e;
-  --faint: #8c959f;
+  --faint: #636a72;
   --border: #d1d9e0;
   --accent: #0969da;
   --accent-soft: #ddf4ff;
@@ -161,8 +164,8 @@
   --surface: #151b23;
   --surface-2: #212830;
   --text: #f0f6fc;
-  --muted: #9198a1;
-  --faint: #656c76;
+  --muted: #939aa3;
+  --faint: #949ba4;
   --border: #3d444d;
   --accent: #4493f8;
   --accent-soft: #12305c;
@@ -200,8 +203,8 @@
   --surface: #f6f7f8;
   --surface-2: #eceef0;
   --text: #33383e;
-  --muted: #68707a;
-  --faint: #a3aab2;
+  --muted: #636a74;
+  --faint: #646a71;
   --border: #e3e6e9;
   --accent: #2b7499;
   --accent-soft: #e1f0f7;
@@ -232,8 +235,8 @@
   --surface: #f6f3ec;
   --surface-2: #ebe7de;
   --text: #2e2e2e;
-  --muted: #6a6763;
-  --faint: #a09c95;
+  --muted: #696662;
+  --faint: #676561;
   --border: #e3dfd6;
   --accent: #1769c2;
   --accent-soft: #dbe9f8;
@@ -264,7 +267,7 @@
   --surface-2: #dedacd;
   --text: #1c1b19;
   --muted: #5c5850;
-  --faint: #948f84;
+  --faint: #625e57;
   --border: #cfcabb;
   --accent: #8a1f1f;
   --accent-soft: #ecd6d0;
@@ -295,8 +298,8 @@
   --surface: #eadfc5;
   --surface-2: #e0d3b6;
   --text: #45372a;
-  --muted: #705e48;
-  --faint: #a89679;
+  --muted: #695843;
+  --faint: #675745;
   --border: #d6c7a8;
   --accent: #8a5420;
   --accent-soft: #ead6b4;
@@ -322,8 +325,8 @@
   --surface: #f6eae9;
   --surface-2: #eedddc;
   --text: #3a2a30;
-  --muted: #765d64;
-  --faint: #b09aa0;
+  --muted: #755c63;
+  --faint: #705e64;
   --border: #ead6d6;
   --accent: #b03561;
   --accent-soft: #f7dbe4;
@@ -349,8 +352,8 @@
   --surface: #eeede7;
   --surface-2: #e3e1d9;
   --text: #2a2a28;
-  --muted: #66645e;
-  --faint: #9c9a92;
+  --muted: #64625c;
+  --faint: #63625d;
   --border: #d9d6cc;
   --accent: #3d5a80;
   --accent-soft: #dde5ef;
@@ -385,7 +388,7 @@
   --surface-2: #1f2a46;
   --text: #dde5f4;
   --muted: #94a1bd;
-  --faint: #66738f;
+  --faint: #8e9ab1;
   --border: #2b3757;
   --accent: #7aa7f7;
   --accent-soft: #1b2f57;
@@ -416,8 +419,8 @@
   --surface: #2e3135;
   --surface-2: #383c41;
   --text: #d9dbde;
-  --muted: #a0a5ab;
-  --faint: #767b82;
+  --muted: #a5a9af;
+  --faint: #a6a9ae;
   --border: #43484e;
   --accent: #e3a857;
   --accent-soft: #4a3a1f;
@@ -448,7 +451,7 @@
   --surface-2: #213228;
   --text: #dbe8df;
   --muted: #9bb0a2;
-  --faint: #6a8072;
+  --faint: #93a599;
   --border: #2c4034;
   --accent: #d9b65c;
   --accent-soft: #3d3516;
@@ -479,7 +482,7 @@
   --surface-2: #2f2944;
   --text: #e7e2f3;
   --muted: #a79fc0;
-  --faint: #776f92;
+  --faint: #9f98b5;
   --border: #3a3355;
   --accent: #c59cf2;
   --accent-soft: #3a2a59;

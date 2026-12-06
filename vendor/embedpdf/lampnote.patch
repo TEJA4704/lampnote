@@ -2329,6 +2329,26 @@ index 6f1255c0..a0af1ee2 100644
    it('lens scoping: a source-bound handler only sees its own lens; unstamped samples route everywhere', async () => {
      const { kernel, hub } = await boot();
      const log: string[] = [];
+diff --git a/packages/plugin/link/src/controller.ts b/packages/plugin/link/src/controller.ts
+index bb2b9e66..e7261125 100644
+--- a/packages/plugin/link/src/controller.ts
++++ b/packages/plugin/link/src/controller.ts
+@@ -179,8 +179,13 @@ export function createLinkController(ctx: PluginContext<void>) {
+     switch (target.kind) {
+       case 'uri':
+         return target.uri;
+-      case 'goto':
+-        return 'Go to destination';
++      case 'goto': {
++        // Where it goes, when the document has that page (Lampnote): a contents page's links
++        // all read "Go to destination" to a screen reader and in their tooltips.
++        const resolution = resolve(target);
++        const index = resolution.kind === 'destination' ? ctx.getPage(resolution.destination.page)?.index : undefined;
++        return index == null ? 'Go to destination' : `Go to page ${index + 1}`;
++      }
+       case 'named':
+         return target.name;
+       default:
 diff --git a/packages/plugin/selection/src/contract.ts b/packages/plugin/selection/src/contract.ts
 index f4679401..7c9b9020 100644
 --- a/packages/plugin/selection/src/contract.ts
@@ -3860,20 +3880,66 @@ index 4f3472ec..b4e814bc 100644
        },
        find: '尋找',
 diff --git a/packages/viewer/chrome/src/styles.css b/packages/viewer/chrome/src/styles.css
-index 9b8b7ab7..e393fe05 100644
+index 9b8b7ab7..538c2bb3 100644
 --- a/packages/viewer/chrome/src/styles.css
 +++ b/packages/viewer/chrome/src/styles.css
-@@ -139,6 +139,8 @@
+@@ -95,6 +95,9 @@
+   /* The pressed and chosen look: a tint of the accent on the surface, stronger in dark, where a
+      light tint barely shows. */
+   --embedpdf-accent-tint: color-mix(in srgb, var(--epdf-accent) 8%, var(--epdf-surface));
++  /* The chosen look under the pointer (Lampnote): a deeper tint here; in dark, where words are
++     light, the tint steps back toward the surface instead, so they keep their contrast. */
++  --embedpdf-selected-hover: color-mix(in srgb, var(--embedpdf-accent-tint) 80%, var(--epdf-accent));
+ }
+ 
+ .dark {
+@@ -114,6 +117,7 @@
+     color-mix(in srgb, var(--epdf-text) 28%, transparent)
+   );
+   --embedpdf-accent-tint: color-mix(in srgb, var(--epdf-accent) 25%, var(--epdf-surface));
++  --embedpdf-selected-hover: color-mix(in srgb, var(--embedpdf-accent-tint) 65%, var(--epdf-surface));
+ }
+ 
+ /* Each utility reads the variables where it's used, so a variable set in a part of the viewer
+@@ -139,6 +143,10 @@
    --color-hover: var(--epdf-hover);
    --color-active: color-mix(in srgb, var(--epdf-hover) 90%, var(--epdf-text));
    --color-selected: var(--embedpdf-accent-tint);
 +  /* The current choice under the pointer: a deeper tint, so a chosen row answers the pointer too (Lampnote). */
-+  --color-selected-hover: color-mix(in srgb, var(--embedpdf-accent-tint) 80%, var(--epdf-accent));
++  /* Words on the chosen tint: the accent a little toward the text, so they read at 4.5:1 (Lampnote). */
++  --color-accent-text: color-mix(in srgb, var(--epdf-accent) 55%, var(--epdf-text));
++  --color-selected-hover: var(--embedpdf-selected-hover);
    --color-canvas: var(--epdf-canvas);
    --color-tooltip: var(--epdf-tooltip);
    --color-tooltip-fg: var(--epdf-tooltip-text);
+diff --git a/packages/viewer/chrome/src/ui/annotation-style.tsx b/packages/viewer/chrome/src/ui/annotation-style.tsx
+index 28b019f4..5d7aca85 100644
+--- a/packages/viewer/chrome/src/ui/annotation-style.tsx
++++ b/packages/viewer/chrome/src/ui/annotation-style.tsx
+@@ -311,7 +311,7 @@ function OptionRow({
+           aria-label={title}
+           disabled={disabled}
+           onClick={onClick}
+-          className={`flex w-full flex-col items-start rounded px-2 py-1.5 text-start text-sm ${disabled ? 'text-fg-muted cursor-not-allowed' : 'hover:bg-hover'} ${selected ? 'bg-selected' : ''} ${selected && !disabled ? 'text-accent' : ''} ${!selected && !disabled ? 'text-fg' : ''}`}
++          className={`flex w-full flex-col items-start rounded px-2 py-1.5 text-start text-sm ${disabled ? 'text-fg-muted cursor-not-allowed' : 'hover:bg-hover'} ${selected ? 'bg-selected' : ''} ${selected && !disabled ? 'text-accent-text' : ''} ${!selected && !disabled ? 'text-fg' : ''}`}
+         >
+           {children}
+           {hint && <span className="text-fg-muted text-xs">{hint}</span>}
+diff --git a/packages/viewer/chrome/src/ui/form-design-panel.tsx b/packages/viewer/chrome/src/ui/form-design-panel.tsx
+index e1ae4784..732f03e1 100644
+--- a/packages/viewer/chrome/src/ui/form-design-panel.tsx
++++ b/packages/viewer/chrome/src/ui/form-design-panel.tsx
+@@ -365,7 +365,7 @@ function Buttons({ field }: { field: FormField & { kind: 'radio' | 'checkbox' }
+                 aria-pressed={isChosen(place)}
+                 onClick={() => design.select(place)}
+                 className={`hover:bg-hover flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm ${
+-                  isChosen(place) ? 'bg-selected text-accent' : 'text-fg'
++                  isChosen(place) ? 'bg-selected text-accent-text' : 'text-fg'
+                 }`}
+               >
+                 <Icon name={radio ? 'formRadio' : 'formCheckbox'} size={14} className="shrink-0" />
 diff --git a/packages/viewer/chrome/src/ui/menu.tsx b/packages/viewer/chrome/src/ui/menu.tsx
-index 852e021d..f509ffb9 100644
+index 852e021d..19793811 100644
 --- a/packages/viewer/chrome/src/ui/menu.tsx
 +++ b/packages/viewer/chrome/src/ui/menu.tsx
 @@ -543,9 +543,10 @@ const ROW_CLASS = `${ROW_BASE} text-fg-secondary hover:bg-hover focus-visible:bg
@@ -3885,12 +3951,12 @@ index 852e021d..f509ffb9 100644
 + * the tint (Lampnote: a chosen row did not answer the pointer at all).
   */
 -const CHOSEN_ROW_CLASS = `${ROW_BASE} bg-selected text-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2`;
-+const CHOSEN_ROW_CLASS = `${ROW_BASE} bg-selected text-accent hover:bg-selected-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2`;
++const CHOSEN_ROW_CLASS = `${ROW_BASE} bg-selected text-accent-text hover:bg-selected-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2`;
  
  /**
   * The tooltip of a row that can't run: why, beside the row. A row shows its label and its
 diff --git a/packages/viewer/chrome/src/ui/toolbar.tsx b/packages/viewer/chrome/src/ui/toolbar.tsx
-index 34744bc5..e0e03992 100644
+index 34744bc5..1e8a3551 100644
 --- a/packages/viewer/chrome/src/ui/toolbar.tsx
 +++ b/packages/viewer/chrome/src/ui/toolbar.tsx
 @@ -40,8 +40,15 @@ import { useTooltip, type TooltipContent } from './tooltip';
@@ -3899,7 +3965,7 @@ index 34744bc5..e0e03992 100644
  const BTN_HOVER = 'hover:bg-hover hover:ring hover:ring-accent';
 -const BTN_ACTIVE = 'border-none bg-selected text-accent shadow ring ring-accent';
 +// The pointer over a pressed button deepens its tint: it answered the pointer with nothing (Lampnote).
-+const BTN_ACTIVE = 'border-none bg-selected text-accent shadow ring ring-accent hover:bg-selected-hover';
++const BTN_ACTIVE = 'border-none bg-selected text-accent-text shadow ring ring-accent hover:bg-selected-hover';
  const BTN_DISABLED = 'cursor-not-allowed opacity-50 hover:bg-transparent hover:ring-0';
 +/**
 + * A button inside the zoom field, whose own colour is the hover colour: the pointer over it takes
@@ -3910,6 +3976,24 @@ index 34744bc5..e0e03992 100644
  /** A primary button: filled in the accent, a darker fill while it's pressed. */
  const BTN_PRIMARY = 'bg-accent text-on-accent hover:bg-accent-hover';
  const BTN_PRIMARY_ACTIVE = 'border-none bg-accent-active text-on-accent shadow';
+@@ -210,7 +217,7 @@ function ZoomControls() {
+     <MenuAnchor menuId="zoom" className="relative block">
+       {(zoomOpen) => (
+         <div className="bg-hover flex items-center rounded">
+-          {/* editable zoom percentage */}
++          {/* editable zoom percentage (a ring while the keyboard is in it: Lampnote, it showed nothing) */}
+           <form
+             onSubmit={submit}
+             className="flex min-w-0 flex-nowrap items-center overflow-hidden whitespace-nowrap"
+@@ -221,7 +228,7 @@ function ZoomControls() {
+               inputMode="numeric"
+               pattern="\d*"
+               aria-label={t('commands.zoom.level')}
+-              className="h-6 w-8 min-w-0 shrink border-0 bg-transparent p-0 text-end text-sm outline-none focus:outline-none"
++              className="h-6 w-8 min-w-0 shrink rounded-sm border-0 bg-transparent p-0 text-end text-sm outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+               value={inputValue}
+               onChange={(event) => setInputValue(event.target.value.replace(/[^0-9]/g, ''))}
+               onBlur={() => {
 @@ -239,7 +246,7 @@ function ZoomControls() {
                aria-expanded={zoomOpen}
                aria-label={zoomMenu.label}
