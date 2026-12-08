@@ -44,11 +44,13 @@ export function epdf(h) {
       await wait(step);
     }
   }
+  // (The viewer keeps an invisible copy of each bar to measure what fits: aria-hidden, inert,
+  // visibility hidden. Its buttons are never the ones a person sees, so they are left out.)
   const NAME = `(b) => (b.getAttribute('aria-label') || b.title || b.textContent.trim())`;
   /** The middle of a button, tab or menu row of the viewer, by its name (or the start of its words). */
   const control = (label) =>
     SR(
-      `const name = ${NAME}; const all = [...sr.querySelectorAll('button, [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="tab"], [role="option"]')].filter((b) => b.offsetParent && !b.disabled && b.getAttribute('aria-disabled') !== 'true');
+      `const name = ${NAME}; const all = [...sr.querySelectorAll('button, [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="tab"], [role="option"]')].filter((b) => b.offsetParent && !b.closest('[aria-hidden="true"], [inert]') && getComputedStyle(b).visibility !== 'hidden' && !b.disabled && b.getAttribute('aria-disabled') !== 'true');
        const b = all.find((b) => name(b) === a) ?? all.find((b) => b.textContent.trim().startsWith(a)); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 };`,
       label,
     );
@@ -102,7 +104,7 @@ export function epdf(h) {
       return ok;
     },
     /** The names of the viewer's buttons, tabs and menu rows on screen now. */
-    shown: () => SR(`const name = ${NAME}; return [...sr.querySelectorAll('button, [role="menuitem"], [role="tab"]')].filter((b) => b.offsetParent).map(name).filter(Boolean)`),
+    shown: () => SR(`const name = ${NAME}; return [...sr.querySelectorAll('button, [role="menuitem"], [role="tab"]')].filter((b) => b.offsetParent && !b.closest('[aria-hidden="true"], [inert]') && getComputedStyle(b).visibility !== 'hidden').map(name).filter(Boolean)`),
     /**
      * Where the pages' own viewport is on the screen: of the clipped boxes holding a page picture,
      * the one the size the stage says its viewport is (the first picture alone is a thumbnail
