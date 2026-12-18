@@ -124,7 +124,7 @@ Node 22 or newer, and Rust (stable, from [rustup.rs](https://rustup.rs)) for the
 
 ## Where it stands
 
-This is version 1.1.1, written for one person's daily use and then opened up. Be kind to it.
+This is version 1.1.2, written for one person's daily use and then opened up. Be kind to it.
 
 - **Checked automatically before each release, on the packaged app and again after running the installer on a clean machine:** file fidelity, live reload of outside changes, versions, PDF export, Git, the safety limits on documents, the menu bar, themes, and the AI helper against a stand-in service.
 - **Checked by longer probes** (59 of them, about 1,600 checks, with the real mouse and keyboard): hostile and broken PDFs, books and comics (nothing runs, nothing is fetched, every file unchanged), a 2,288-page PDF (first page in about 1.3 seconds, the same page after a restart, a mark saved in under a second), every PDF tool with each saved file read again by a second PDF engine, selecting in reading order, and, in all fifteen themes, what shows under the mouse and the keyboard and how readable every word of the menus and bars is.

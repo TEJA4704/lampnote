@@ -15,7 +15,8 @@ Everything needed to submit Lampnote to the Microsoft Store, ready to paste into
 | Submission | Submitted 30 Nov 2026 (submission 1); **passed and live on 1 Dec 2026** |
 | Store page | `https://apps.microsoft.com/detail/9P1G1VPRG11S` (linked from the README). Also `winget install 9P1G1VPRG11S --source msstore` |
 | An update | Raise `version` in `package.json`, run `npm run dist:store`, then in Partner Center choose "Update" on the live submission and replace the package |
-| 1.1.1 update (6 Dec 2026) | The package comes from the "Store package" workflow run of tag v1.1.1 (artifact "store-package"). Paste the texts below: short description, description, What's new, product features, search terms, notes for certification |
+| 1.1.2 update (18 Dec 2026) | The package comes from the "Store package" workflow run of tag v1.1.2 (artifact "store-package"). Only **What's new** changes (the 1.1.2 text below); every other text stays as it is |
+| 1.1.1 update (6 Dec 2026) | Uploaded by the owner on 7 Dec 2026; the listing shows its texts (checked with `winget show`, 18 Dec). The package came from the "Store package" workflow run of tag v1.1.1. Texts below: short description, description, What's new, product features, search terms, notes for certification |
 | 1.1 (PDFs, books, comics, pictures) | The package lists Lampnote under "Open with" for PDFs, books and comics (`build/appx-extensions.xml`, through `build.appx.customExtensionsPath`); it cannot become their default program. Paste the 1.1 texts below into the update |
 
 ## Building the package
@@ -138,7 +139,14 @@ Answer the questionnaire as a general productivity tool: no violence, no gamblin
 >
 > Lampnote is free and open source (MIT licence). The source code is at github.com/TEJA4704/lampnote.
 
-**What's new in this version** (1.1.1; the Store had 0.1.1, so this covers 1.0, 1.1 and 1.1.1; under the 1,500-character limit)
+**What's new in this version** (1.1.2, 18 Dec 2026; paste this one for the 1.1.2 update)
+
+> A small update with two fixes.
+>
+> • Very large tables: row numbers in the millions are shown in full. They could be cut off on the left.
+> • PDFs: "Select an area" now comes first among the everyday tools in the middle of the PDF bar, so it stays in sight instead of moving into the overflow menu.
+
+**What's new in 1.1.1** (kept for the record; the Store had 0.1.1, so this covered 1.0, 1.1 and 1.1.1; under the 1,500-character limit)
 
 > A big update: Lampnote now reads and changes PDFs, and reads e-books, comics and pictures.
 >

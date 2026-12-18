@@ -1444,11 +1444,13 @@ Save a new PDF instead: the file as Lampnote read it, with ${what.toLowerCase()}
               { id: 'view', items: [{ command: 'panel:thumbnails', importance: 5 }, 'panel:outline'], importance: 3 },
               { id: 'zoom', items: [{ custom: 'zoom', command: 'menu:zoom', variants: ['inline', 'button'] }, { command: 'lampnote:zoom-default', importance: 3 }], importance: 4 },
               { id: 'look', items: [{ command: 'lampnote:layout', variants: ['icon+label', 'icon'], importance: 4 }, { command: 'lampnote:colours', importance: 2 }], importance: 3 },
-              { id: 'tools', items: ['tool:pan', 'tool:pointer', 'lampnote:area'], importance: 2 },
+              { id: 'tools', items: ['tool:pan', 'tool:pointer'], importance: 2 },
             ],
             center: [
               { id: 'edit-text', items: [{ command: 'lampnote:edit-text', variants: ['icon+label', 'icon'], importance: 4 }], importance: 4 },
-              { id: 'everyday', items: EVERYDAY.map((t) => ({ command: `lampnote:take-${t.tool}`, importance: t.in === 'place' ? 4 : 3 })), importance: 4 },
+              // Select an area first: it reads, the others mark (with them it stays in sight at
+              // usual widths; beside Pan and Pointer it went into the overflow menu at 1360 px).
+              { id: 'everyday', items: [{ command: 'lampnote:area', importance: 4 }, ...EVERYDAY.map((t) => ({ command: `lampnote:take-${t.tool}`, importance: t.in === 'place' ? 4 : 3 }))], importance: 4 },
               { id: 'style', items: [{ command: 'panel:style', importance: 2 }], importance: 2 },
               { id: 'history', items: [{ command: 'history:undo', importance: 3 }, { command: 'history:redo', importance: 2 }], importance: 3 },
               { id: 'more', items: [{ command: 'lampnote:more-tools', variants: ['icon+label', 'icon'], importance: 3 }], importance: 3 },

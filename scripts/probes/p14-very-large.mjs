@@ -71,6 +71,15 @@ try {
   await wait(800);
   const end = await shownRows();
   r.note('Ctrl+End shows the last row', end.some((t) => t.includes(`Name ${N}`)), end.slice(-2));
+  // The row numbers were cut short at the end of a very large file (9 Dec 2026: "0,145,023" for
+  // 10,145,023): the column was sized when the file opened, while it was still being counted.
+  const cut = await L(() =>
+    [...document.querySelectorAll('.editor-host.active .tv-row:not([hidden]) .tv-num')]
+      .filter((n) => n.textContent && n.scrollWidth > n.clientWidth)
+      .map((n) => `${n.textContent} (${n.scrollWidth} > ${n.clientWidth})`),
+  );
+  const lastNum = await L(() => [...document.querySelectorAll('.editor-host.active .tv-row:not([hidden]) .tv-num')].map((n) => n.textContent).filter(Boolean).pop());
+  r.note('the row numbers at the end are whole, not cut short', cut.length === 0 && String(lastNum).replace(/\D/g, '') === String(N), { cut: cut.slice(0, 3), lastNum });
   await h.page.keyboard.press('Control+Home');
   await wait(500);
 

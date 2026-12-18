@@ -79,6 +79,25 @@ export function createTableView(doc: Doc): RichView {
   const visible = () => Math.ceil(viewH() / ROW_H) + 1;
   const maxTop = () => Math.max(0, source.count() * ROW_H - viewH() + ROW_H / 2);
 
+  /**
+   * The row-number column's width for a table of `count` rows, from the number as it is shown
+   * (10,145,043: eight digits and two separators). A very large file is still being counted when it
+   * opens, so the column widens as the count grows (draw()), never cutting a number short.
+   */
+  function numWidth(count: number): number {
+    const shown = (count + 1).toLocaleString();
+    const digits = shown.replace(/\D/g, '').length;
+    return Math.max(48, 18 + 8 * digits + 4 * (shown.length - digits));
+  }
+  function widenNumbers(count: number) {
+    const need = numWidth(count);
+    if (need <= numW) return;
+    const d = need - numW;
+    numW = need;
+    lefts = lefts.map((x) => x + d);
+    canvas.style.width = (parseFloat(canvas.style.width) || 0) + d + 'px';
+  }
+
   function measure() {
     const cols = source.columns();
     const types = source.types();
@@ -109,7 +128,7 @@ export function createTableView(doc: Doc): RichView {
       return Math.round(Math.max(MIN_W, Math.min(MAX_W, w)));
     });
     probe.remove();
-    numW = Math.max(48, 18 + 8 * String(source.count() + 1).length);
+    numW = numWidth(source.count());
     lefts = [];
     let x = numW;
     for (const w of widths) {
@@ -139,6 +158,7 @@ export function createTableView(doc: Doc): RichView {
     if (!el.isConnected) return;
     if (blind) measure();
     const count = source.count();
+    widenNumbers(count);
     top = Math.max(0, Math.min(top, maxTop()));
     const first = Math.floor(top / ROW_H);
     const offset = top - first * ROW_H;
@@ -206,7 +226,7 @@ export function createTableView(doc: Doc): RichView {
       const y = HEAD_H + i * ROW_H - offset;
       rowEl.style.transform = `translateY(${y}px)`;
       rowEl.style.width = canvas.style.width;
-      const key = r ? `${r.key}|${r.state}|${c0}-${c1}|${at === active.at ? active.col : -1}|${r.cells.join('\u0001').length}|${r.cells.slice(c0, c1).join('\u0001')}` : `wait${at}|${c0}-${c1}`;
+      const key = r ? `${r.key}|${r.state}|${c0}-${c1}|${numW}|${at === active.at ? active.col : -1}|${r.cells.join('\u0001').length}|${r.cells.slice(c0, c1).join('\u0001')}` : `wait${at}|${c0}-${c1}|${numW}`;
       rowEl.className = 'tv-row' + (at % 2 ? ' odd' : '') + (r ? ' ' + r.state : ' waiting') + (at === active.at ? ' here' : '');
       if (rowEl.dataset.key === key) continue;
       rowEl.dataset.key = key;
